@@ -2,7 +2,8 @@
 //! value-keyed items: item identity, a uniform-row viewport, and what a pointer
 //! gesture over one of those rows asks for.
 //!
-//! [`List`](crate::List) presents such a set as a column of rows, and
+//! [`List`](crate::List) presents such a set as a column of rows,
+//! [`Table`](crate::Table) presents one with columns and headers, and
 //! [`Select`](crate::Select) presents one as a dropdown panel. What they
 //! present differs, but what they *are* — an ordered collection of value-keyed
 //! items, some disabled — is the same. That
@@ -163,6 +164,7 @@ impl<T: Clone + PartialEq> WheelHold<T> {
         );
         self.offset = offset;
         viewport.record_painted_offset(offset);
+        viewport.declared_requested = requested;
     }
 }
 
@@ -276,11 +278,13 @@ impl From<String> for ListItem<String> {
     }
 }
 
-/// Everything a custom row-rendering closure — [`List::paint_item`] or
-/// [`Select::paint_item`] — knows about the row it is drawing.
+/// Everything a custom row-rendering closure — [`List::paint_item`],
+/// [`Select::paint_item`], or [`Table::paint_item`] — knows about the row it is
+/// drawing.
 ///
 /// [`List::paint_item`]: crate::List::paint_item
 /// [`Select::paint_item`]: crate::Select::paint_item
+/// [`Table::paint_item`]: crate::Table::paint_item
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListItemState<'a, T> {
     /// Position in the list as declared, counting from 0.
@@ -609,6 +613,10 @@ pub struct RowViewport {
     rows_per_item: u16,
     painted_offset: usize,
     pending_offset: Option<usize>,
+    declared_requested: Option<usize>,
+    /// Whether a key move answered a bound offset since the last paint, so
+    /// the app's live offset is newer than the painted view.
+    moved_bound: bool,
 }
 
 impl RowViewport {
@@ -620,6 +628,8 @@ impl RowViewport {
             rows_per_item: if row_height == 0 { 1 } else { row_height },
             painted_offset: 0,
             pending_offset: None,
+            declared_requested: None,
+            moved_bound: false,
         }
     }
 
@@ -637,11 +647,49 @@ impl RowViewport {
         self.painted_offset
     }
 
+    /// The offset the view is at: the painted one, moved by any wheel notches
+    /// not yet painted.
+    #[must_use]
+    pub fn current_offset(&self) -> usize {
+        self.pending_offset.unwrap_or(self.painted_offset)
+    }
+
+    /// Scroll the view as little as keeps `cursor` visible in `area`, and
+    /// answer the offset it lands on for a key move to emit.
+    ///
+    /// Builds on a bound `requested` offset once the app has had a key move to
+    /// apply since the last paint, or has changed it since
+    /// [`WheelHold::settle`] declared it; otherwise on
+    /// [`current_offset`](Self::current_offset), the painted view plus any
+    /// unpainted wheel notches. So keys batched before a redraw build on each
+    /// other's moves, while a cursor the app set without its offset does not
+    /// make the view jump.
+    pub fn scroll_to_cursor(
+        &mut self,
+        area: Rect,
+        len: usize,
+        requested: Option<usize>,
+        cursor: Option<usize>,
+    ) -> usize {
+        let base = match requested {
+            Some(live)
+                if self.moved_bound || self.declared_requested.is_some_and(|d| d != live) =>
+            {
+                live
+            }
+            _ => self.current_offset(),
+        };
+        self.moved_bound |= requested.is_some();
+        self.cursor_visible_offset(area, len, base, cursor)
+    }
+
     /// Record the offset this frame is about to paint, so later events
     /// hit-test against it.
     pub const fn record_painted_offset(&mut self, offset: usize) {
         self.painted_offset = offset;
         self.pending_offset = None;
+        self.declared_requested = None;
+        self.moved_bound = false;
     }
 
     /// How many whole items fit in `area`. This is the unit paging and
@@ -690,7 +738,7 @@ impl RowViewport {
         area: Rect,
         ctx: &mut EventCtx<'_>,
     ) -> Option<usize> {
-        let current = self.pending_offset.unwrap_or(self.painted_offset);
+        let current = self.current_offset();
         let next = linear_nav::wheel_offset(
             items.len(),
             self.visible_items(area),
@@ -722,6 +770,21 @@ impl RowViewport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A custom component that records its paint directly, without
+    /// [`WheelHold::settle`], still has batched keys build on each other.
+    #[test]
+    fn scroll_to_cursor_builds_on_a_bound_move_without_settle() {
+        let area = Rect::new(0, 0, 10, 3);
+        let mut viewport = RowViewport::new(1);
+        viewport.record_painted_offset(7);
+        assert_eq!(viewport.scroll_to_cursor(area, 20, Some(0), Some(0)), 0);
+        assert_eq!(
+            viewport.scroll_to_cursor(area, 20, Some(0), Some(1)),
+            0,
+            "the app now holds the first move's offset"
+        );
+    }
 
     #[test]
     fn index_of_and_disabled_at_answer_by_value_and_position() {
