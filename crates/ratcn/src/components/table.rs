@@ -555,6 +555,8 @@ struct ColViewport {
     painted_offset: usize,
     pending_offset: Option<usize>,
     declared_requested: Option<usize>,
+    /// Whether a key move answered a bound offset since the last paint.
+    moved_bound: bool,
 }
 
 impl ColViewport {
@@ -611,6 +613,7 @@ impl ColViewport {
         self.painted_offset = offset;
         self.pending_offset = None;
         self.declared_requested = requested;
+        self.moved_bound = false;
     }
 
     /// The offset the view is at, counting wheel notches not yet painted.
@@ -618,14 +621,20 @@ impl ColViewport {
         self.pending_offset.unwrap_or(self.painted_offset)
     }
 
-    /// The offset that shows `column`, moving the view as little as possible:
-    /// builds on a bound `requested` offset when the app has updated it since
-    /// declaration, otherwise on [`current_offset`](Self::current_offset).
-    fn offset_showing(&self, requested: Option<usize>, column: usize) -> usize {
-        let base = match (requested, self.declared_requested) {
-            (Some(live), Some(declared)) if live != declared => live,
+    /// The offset that shows `column`, moving the view as little as possible,
+    /// for a key move to emit: builds on a bound `requested` offset once the
+    /// app has had a key move to apply since the last paint or has changed it
+    /// since declaration, otherwise on [`current_offset`](Self::current_offset).
+    fn scroll_to_column(&mut self, requested: Option<usize>, column: usize) -> usize {
+        let base = match requested {
+            Some(live)
+                if self.moved_bound || self.declared_requested.is_some_and(|d| d != live) =>
+            {
+                live
+            }
             _ => self.current_offset(),
         };
+        self.moved_bound |= requested.is_some();
         self.cursor_visible_offset(base, Some(column))
     }
 
@@ -1519,19 +1528,24 @@ impl<T: Clone + PartialEq + 'static, S, M> Table<T, S, M> {
     }
     /// The top-row offset that shows `cursor`, moving the view as little as it
     /// must, or keeps it for `None`.
-    fn top_showing(&self, state: &S, cursor: Option<usize>) -> usize {
+    fn top_showing(&mut self, state: &S, cursor: Option<usize>) -> usize {
         let requested = self.scroll.as_ref().map(|(read, _)| read(state));
         self.viewport
-            .offset_for_cursor(self.body, self.items.len(), requested, cursor)
+            .scroll_to_cursor(self.body, self.items.len(), requested, cursor)
     }
-    fn move_to(&self, state: &S, index: usize) -> EventResult<M> {
-        let Some((_, on_change)) = &self.focused else {
+    fn move_to(&mut self, state: &S, index: usize) -> EventResult<M> {
+        if self.focused.is_none() {
             return EventResult::Ignored;
-        };
-        EventResult::Emit(on_change(
-            TableCursor::Row(self.items[index].value().clone()),
-            self.top_showing(state, Some(index)),
-        ))
+        }
+        let top = self.top_showing(state, Some(index));
+        self.focused
+            .as_ref()
+            .map_or(EventResult::Ignored, |(_, on_change)| {
+                EventResult::Emit(on_change(
+                    TableCursor::Row(self.items[index].value().clone()),
+                    top,
+                ))
+            })
     }
     /// Move the column cursor to the wholly visible cell under `x` in the
     /// cursor row, without scrolling, so a pointer resting on a clipped edge
@@ -1568,7 +1582,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Table<T, S, M> {
         self.active_column(state)
             .or_else(|| self.header_column(state))
     }
-    fn key(&self, key: KeyEvent, state: &S) -> EventResult<M> {
+    fn key(&mut self, key: KeyEvent, state: &S) -> EventResult<M> {
         if self.sort_key.is_some_and(|chord| chord.matches(&key)) {
             return self
                 .sort_column(state)
@@ -1596,24 +1610,28 @@ impl<T: Clone + PartialEq + 'static, S, M> Table<T, S, M> {
                 1,
                 |_| false,
             ) {
-                Some(NavOutcome::Move(i)) => {
-                    EventResult::Emit(on_change(i, self.col_viewport.offset_showing(requested, i)))
-                }
+                Some(NavOutcome::Move(i)) => EventResult::Emit(on_change(
+                    i,
+                    self.col_viewport.scroll_to_column(requested, i),
+                )),
                 Some(NavOutcome::Stay) => EventResult::Consumed,
                 None => EventResult::Ignored,
             };
         }
-        let Some((_, on_change)) = &self.focused else {
+        if self.focused.is_none() {
             return EventResult::Ignored;
-        };
+        }
         if on_header {
             return self.header_key(key, state);
         }
-        let climb = || {
-            EventResult::Emit(on_change(
-                TableCursor::Header,
-                self.top_showing(state, None),
-            ))
+        let climb = |table: &mut Self| {
+            let top = table.top_showing(state, None);
+            table
+                .focused
+                .as_ref()
+                .map_or(EventResult::Ignored, |(_, on_change)| {
+                    EventResult::Emit(on_change(TableCursor::Header, top))
+                })
         };
         let step = linear_nav::step_key(key, Axis::Vertical);
         match list_core::key_intent(
@@ -1627,17 +1645,17 @@ impl<T: Clone + PartialEq + 'static, S, M> Table<T, S, M> {
             Some(KeyIntent::Commit(i)) => self.select(i),
             // A step up from the first row climbs onto the header.
             Some(KeyIntent::Stay) if step == Some(Step::Backward) && self.header_is_a_place() => {
-                climb()
+                climb(self)
             }
             Some(KeyIntent::Stay) => EventResult::Consumed,
             // With no enabled row to land on, a step lands on the header.
-            None if step.is_some() && self.header_is_a_place() => climb(),
+            None if step.is_some() && self.header_is_a_place() => climb(self),
             None => EventResult::Ignored,
         }
     }
     /// A key while the cursor is on the header: commit keys sort, keys that go
     /// down come into the rows, and keys that go up have nowhere to go.
-    fn header_key(&self, key: KeyEvent, state: &S) -> EventResult<M> {
+    fn header_key(&mut self, key: KeyEvent, state: &S) -> EventResult<M> {
         if !key.modifiers.any() && matches!(key.code, KeyCode::Enter | KeyCode::Char(' ')) {
             return match self.header_column(state).map(|i| self.sort_by(state, i)) {
                 Some(EventResult::Emit(message)) => EventResult::Emit(message),
@@ -4016,6 +4034,36 @@ mod tests {
             wstate.column = expected.0;
             wstate.scroll_x = expected.1;
         }
+    }
+
+    /// A key move back to the declared offset still counts for the next key
+    /// before a redraw, as it does in a `List`.
+    #[test]
+    fn a_key_after_a_move_back_to_the_declared_offset_builds_on_it() {
+        let mut driver = focused_driver();
+        let mut state = State {
+            cursor: Some(TableCursor::Row(9)),
+            scroll: 0,
+            ..State::default()
+        };
+        driver.render(&state, |ctx| {
+            let table = Table::new(
+                (0u8..20).map(|i| ListItem::new(i, i.to_string())),
+                [Constraint::Length(4)],
+            )
+            .item_focus(|s: &State| s.cursor, on_cursor)
+            .scroll(|s| s.scroll, Msg::Scroll);
+            ctx.component("table", table, Rect::new(0, 0, 8, 3));
+        });
+        assert_eq!(
+            driver.event(key(KeyCode::Home), &state),
+            EventResult::Emit(Msg::Move(0, 0))
+        );
+        state.cursor = Some(TableCursor::Row(0));
+        assert_eq!(
+            driver.event(key(KeyCode::Down), &state),
+            EventResult::Emit(Msg::Move(1, 0))
+        );
     }
 
     /// A key that follows a wheel before the next frame builds on where the

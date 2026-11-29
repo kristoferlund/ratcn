@@ -805,14 +805,14 @@ impl<T: Clone + PartialEq + 'static, S, M> List<T, S, M> {
         list_core::index_of(&self.items, &read(state)?)
     }
 
-    fn move_focus(&self, index: usize, state: &S, area: Rect) -> EventResult<M> {
+    fn move_focus(&mut self, index: usize, state: &S, area: Rect) -> EventResult<M> {
         let Some((_, on_change)) = &self.focused_item else {
             return EventResult::Ignored;
         };
         let requested = self.scroll.as_ref().map(|(read, _)| read(state));
-        let offset =
-            self.viewport
-                .offset_for_cursor(area, self.items.len(), requested, Some(index));
+        let offset = self
+            .viewport
+            .scroll_to_cursor(area, self.items.len(), requested, Some(index));
         EventResult::Emit(on_change(self.items[index].value().clone(), offset))
     }
 
@@ -854,7 +854,7 @@ impl<T: Clone + PartialEq + 'static, S, M> List<T, S, M> {
         }
     }
 
-    fn handle_key(&self, key: KeyEvent, state: &S, area: Rect) -> EventResult<M> {
+    fn handle_key(&mut self, key: KeyEvent, state: &S, area: Rect) -> EventResult<M> {
         if self.focused_item.is_none() {
             return EventResult::Ignored;
         }
@@ -2682,6 +2682,41 @@ mod tests {
             driver.event(key(KeyCode::Up), &state),
             EventResult::Emit(Msg::Moved(18, 17)),
             "row 18 is already visible after End moved the view to 17"
+        );
+    }
+
+    /// A key move that lands the app's offset back on the declared value still
+    /// counts: the next key before a redraw builds on it, not on the painted
+    /// view.
+    #[test]
+    fn a_key_after_a_move_back_to_the_declared_offset_builds_on_it() {
+        #[derive(Debug, PartialEq)]
+        enum Msg {
+            Moved(usize, usize),
+            Scrolled(usize),
+        }
+        let mut state = (9usize, 0usize);
+        let mut driver = Driver::<(usize, usize), Msg>::new(20, 3);
+        let area = driver.area();
+        driver.render(&state, |ctx| {
+            ctx.component(
+                ChildId::Static("list"),
+                List::new((0..20).map(|i| ListItem::new(i, format!("Item {i}"))))
+                    .item_focus(|s: &(usize, usize)| Some(s.0), Msg::Moved)
+                    .scroll(|s| s.1, Msg::Scrolled),
+                area,
+            );
+        });
+        assert_eq!(driver.row(0).trim_end(), "Item 7");
+        assert_eq!(
+            driver.event(key(KeyCode::Home), &state),
+            EventResult::Emit(Msg::Moved(0, 0))
+        );
+        state = (0, 0);
+        assert_eq!(
+            driver.event(key(KeyCode::Down), &state),
+            EventResult::Emit(Msg::Moved(1, 0)),
+            "Home moved the view to 0, which happens to be the declared offset"
         );
     }
 

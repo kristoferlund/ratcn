@@ -21,9 +21,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   already holds, so a long list can be declared without copying its items
   every frame.
 - `list_core::RowViewport::current_offset` and
-  `list_core::RowViewport::offset_for_cursor`: the pending view a custom
-  list-like component's key moves build on, counting unpainted wheel notches
-  and prior key moves.
+  `list_core::RowViewport::scroll_to_cursor`: the offset a custom list-like
+  component's key move emits, building on unpainted wheel notches and earlier
+  key moves.
 - `list_core::PressedItem`, so a custom item component can hold a click to the
   item that was pressed, as `List`, `Select` and `Tabs` now do.
 

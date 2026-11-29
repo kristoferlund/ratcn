@@ -614,6 +614,9 @@ pub struct RowViewport {
     painted_offset: usize,
     pending_offset: Option<usize>,
     declared_requested: Option<usize>,
+    /// Whether a key move answered a bound offset since the last paint, so
+    /// the app's live offset is newer than the painted view.
+    moved_bound: bool,
 }
 
 impl RowViewport {
@@ -626,6 +629,7 @@ impl RowViewport {
             painted_offset: 0,
             pending_offset: None,
             declared_requested: None,
+            moved_bound: false,
         }
     }
 
@@ -650,23 +654,32 @@ impl RowViewport {
         self.pending_offset.unwrap_or(self.painted_offset)
     }
 
-    /// The offset that keeps `cursor` visible in `area`: builds on a bound
-    /// `requested` offset when the app has updated it since declaration (such
-    /// as across batched keys before a redraw), otherwise on
-    /// [`current_offset`](Self::current_offset) (the painted view plus any
-    /// unpainted wheel notches).
-    #[must_use]
-    pub fn offset_for_cursor(
-        &self,
+    /// Scroll the view as little as keeps `cursor` visible in `area`, and
+    /// answer the offset it lands on for a key move to emit.
+    ///
+    /// Builds on a bound `requested` offset once the app has had a key move to
+    /// apply since the last paint, or has changed it since
+    /// [`WheelHold::settle`] declared it; otherwise on
+    /// [`current_offset`](Self::current_offset), the painted view plus any
+    /// unpainted wheel notches. So keys batched before a redraw build on each
+    /// other's moves, while a cursor the app set without its offset does not
+    /// make the view jump.
+    pub fn scroll_to_cursor(
+        &mut self,
         area: Rect,
         len: usize,
         requested: Option<usize>,
         cursor: Option<usize>,
     ) -> usize {
-        let base = match (requested, self.declared_requested) {
-            (Some(live), Some(declared)) if live != declared => live,
+        let base = match requested {
+            Some(live)
+                if self.moved_bound || self.declared_requested.is_some_and(|d| d != live) =>
+            {
+                live
+            }
             _ => self.current_offset(),
         };
+        self.moved_bound |= requested.is_some();
         self.cursor_visible_offset(area, len, base, cursor)
     }
 
@@ -676,6 +689,7 @@ impl RowViewport {
         self.painted_offset = offset;
         self.pending_offset = None;
         self.declared_requested = None;
+        self.moved_bound = false;
     }
 
     /// How many whole items fit in `area`. This is the unit paging and
@@ -756,6 +770,21 @@ impl RowViewport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A custom component that records its paint directly, without
+    /// [`WheelHold::settle`], still has batched keys build on each other.
+    #[test]
+    fn scroll_to_cursor_builds_on_a_bound_move_without_settle() {
+        let area = Rect::new(0, 0, 10, 3);
+        let mut viewport = RowViewport::new(1);
+        viewport.record_painted_offset(7);
+        assert_eq!(viewport.scroll_to_cursor(area, 20, Some(0), Some(0)), 0);
+        assert_eq!(
+            viewport.scroll_to_cursor(area, 20, Some(0), Some(1)),
+            0,
+            "the app now holds the first move's offset"
+        );
+    }
 
     #[test]
     fn index_of_and_disabled_at_answer_by_value_and_position() {
