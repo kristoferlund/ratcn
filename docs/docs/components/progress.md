@@ -24,6 +24,10 @@ widget, with no runtime required.
   </div>
 </div>
 
+::: info Built on Ratatui's `Gauge`
+The drawing is [Ratatui's `Gauge`](https://docs.rs/ratatui/latest/ratatui/widgets/struct.Gauge.html). ratcn adds the theme colors, label, and value.
+:::
+
 ```rust
 use ratcn::ProgressWidget;
 
