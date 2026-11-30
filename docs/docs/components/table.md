@@ -19,6 +19,10 @@ footers, optional column focus, and sortable columns.
   </div>
 </div>
 
+::: info Built on Ratatui's `Table`
+The drawing is [Ratatui's `Table`](https://docs.rs/ratatui/latest/ratatui/widgets/struct.Table.html). ratcn adds the layer that fits it to the theme, focus, and app-owned state.
+:::
+
 ```rust
 use ratatui::layout::Constraint;
 use ratcn::{Table, TableCursor, TableSort};
