@@ -21,6 +21,10 @@ needs no `Ratcn` runtime, just `frame.render_widget(...)`.
   </div>
 </div>
 
+::: info Built on Ratatui's `BarChart`
+The drawing is [Ratatui's `BarChart`](https://docs.rs/ratatui/latest/ratatui/widgets/struct.BarChart.html). ratcn adds the theme colors and grouping.
+:::
+
 ```rust
 use ratatui::widgets::Bar;
 use ratcn::BarChartWidget;
