@@ -2442,15 +2442,14 @@ impl<State, Msg> Ratcn<State, Msg> {
             .flatten()
     }
 
-    /// Where Tab or Shift+Tab would move focus from `focus`, or `None` if that
-    /// step would not move it.
+    /// The next or previous target in Tab order on the last rendered surface,
+    /// or `None` if the step would not move focus.
     ///
-    /// Use this to drive traversal from a key of the app's own, such as an
-    /// arrow that [`handle_event`](Self::handle_event) returned as `Ignored`:
-    /// the target is the one Tab ([`Step::Forward`]) or Shift+Tab
-    /// ([`Step::Backward`]) would pick, [`TabWrap`] and an open modal included.
-    /// Nothing is emitted and nothing changes; the app stores the returned
-    /// [`FocusState`] as it would one from a focus message.
+    /// [`Step::Forward`] follows Tab order and [`Step::Backward`] reverses it.
+    /// Both respect [`TabWrap`] and stay inside an open modal. Unlike sending
+    /// Tab through [`handle_event`](Self::handle_event), this query never
+    /// dispatches a key to components or emits a message. The app stores the
+    /// returned [`FocusState`] as it would one from a focus message.
     ///
     /// `None` means: nothing has rendered yet, nothing else can hold focus, or
     /// the step leaves the tree under [`TabWrap::Escape`].
