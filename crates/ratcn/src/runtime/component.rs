@@ -800,9 +800,12 @@ impl<'a, State> PaintCtx<'a, State> {
     /// read from `ctx` must be taken as arguments or moved in.
     ///
     /// Inside a [`viewport`](DeclareCtx::viewport), the buffer covers exactly
-    /// `area`, in the paint's own coordinates: a write outside it lands
-    /// nowhere, and the call costs what `area` does, however tall the content
-    /// around it. Layer paint outside a viewport receives `area` clipped to
+    /// `area`, in the paint's own coordinates, and the call costs what `area`
+    /// does, however tall the content around it. It is an ordinary ratatui
+    /// [`Buffer`], not a sandbox: a widget clips to it, a string running past
+    /// its right edge is cut off, and [`Buffer::cell_mut`] outside it returns
+    /// `None`, but a write that starts outside it — `set_string` at a position
+    /// left of or below `area`, or indexing `buffer[(x, y)]` there — panics. Layer paint outside a viewport receives `area` clipped to
     /// the render area, and a buffer covering just that: it lays out against
     /// the part that shows. Layer paint lands above everything declared
     /// outside the layer and, like [`widget`](Self::widget), touches only the

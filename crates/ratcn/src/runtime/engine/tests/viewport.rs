@@ -446,7 +446,7 @@ fn content_below_the_visible_rows_leaves_the_frame_beneath_it_alone() {
 
 /// A raw write inside a viewport pays for the area it names, not for the
 /// whole logical content: the buffer it is handed covers exactly that area,
-/// so a write outside it lands nowhere.
+/// so the non-panicking accessors find nothing outside it.
 #[test]
 fn with_buffer_inside_a_viewport_covers_only_the_area_it_names() {
     let mut driver = Driver::<State, Msg>::new(4, 2);
@@ -466,6 +466,25 @@ fn with_buffer_inside_a_viewport_covers_only_the_area_it_names() {
 
     assert_eq!(driver.row(0), "ok  ");
     assert_eq!(driver.row(1), "    ", "a write outside the named area");
+}
+
+/// The buffer inside a viewport is not a sandbox: a write that starts
+/// outside the area it names panics, as on any ratatui `Buffer`. The docs
+/// once promised such a write would land nowhere (#62); this pins what
+/// they now say, so a caller knows to clip a write that may start outside.
+#[test]
+#[should_panic(expected = "index outside of buffer")]
+fn with_buffer_inside_a_viewport_panics_on_a_write_starting_outside_the_area() {
+    let mut driver = Driver::<State, Msg>::new(6, 3);
+    driver.render(&State, |ctx| {
+        ctx.viewport(Rect::new(0, 0, 6, 3), 3, 0, |ctx| {
+            ctx.paint(|ctx| {
+                ctx.with_buffer(Rect::new(1, 0, 2, 1), |_, buffer| {
+                    buffer.set_string(0, 0, "XYZ", Style::default());
+                });
+            });
+        });
+    });
 }
 
 /// A layer opened inside a viewport escaped that clip, and paints where
