@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Canvas` and `CanvasWidget`: a drawing surface of `Pixels`, two half-block
   pixels per cell, with points, lines, rectangles, and circles, and pointer
   events in pixel coordinates. Try `cargo run -p canvas`.
+- `CanvasMarker::Octant`: 2 × 4 pixels per cell, two colors per cell, for four
+  times the detail where the terminal draws octants.
 - Key releases: `Event::KeyRelease`, `SessionOptions::key_releases` to ask a
   kitty-protocol terminal for them, and `Canvas::on_key_release`. Crossterm on
   Windows already reports releases, so apps there now receive them too;

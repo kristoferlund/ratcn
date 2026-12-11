@@ -64,14 +64,31 @@ ratatui's `Clear` first, as the demo's toolbar does.
 There are no sprites, images, text, or collision. Those belong to whatever you
 build on top, and `set` is enough to build them.
 
+## Finer pixels
+
+`.marker(CanvasMarker::Octant)` packs 2 × 4 pixels into each cell instead of
+1 × 2, so the same area holds four times as many. The catch is color: a cell
+shows two colors, so where its eight pixels hold more, they are split into the
+two groups of most similar colors. Pixel art, charts, and line drawings lose
+little; gradients and photographs lose more.
+
+```rust
+Canvas::new(draw).marker(CanvasMarker::Octant)
+```
+
+Octants are Unicode 16 characters. Terminals that draw block characters
+themselves, such as Ghostty, show them; elsewhere they need a font that has
+them, so offer half blocks as a fallback.
+
 ## The pointer
 
 `.on_mouse(...)` hears every pointer event on the canvas, as a `CanvasMouse`
 whose `x` and `y` are pixels from the canvas's top-left corner. Return a
 message, or `None` to let the event pass.
 
-A terminal reports the pointer by cell, not by pixel, so `y` is always the
-upper of the cell's two pixels.
+A terminal reports the pointer by cell, not by pixel, so `x` and `y` are the
+cell's top-left pixel: with half blocks, `y` is always the upper of the cell's
+two pixels.
 
 A press you answer with a message captures the pointer until its release, so a
 drag that leaves the canvas keeps reporting, with coordinates past its edges.
