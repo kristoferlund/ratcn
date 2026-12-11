@@ -2,6 +2,7 @@
 //! to a path whose target is not in the tree.
 
 use super::*;
+use crate::test_support::{key as press, release};
 use crate::{ButtonSize, ButtonWidget};
 use ratatui::widgets::Widget;
 
@@ -1340,14 +1341,6 @@ impl Component<FocusTestState, FocusTestMsg> for ReleaseScope {
     }
 }
 
-fn press(code: KeyCode) -> Event {
-    Event::Key(KeyEvent::new(code))
-}
-
-fn release(code: KeyCode) -> Event {
-    Event::KeyRelease(KeyEvent::new(code))
-}
-
 /// Two release-hearing scopes, `other` above `scope`, each around a leaf.
 fn render_release_scopes(
     driver: &mut Driver<FocusTestState, FocusTestMsg>,
@@ -1541,7 +1534,7 @@ fn a_release_never_traverses_or_jumps_and_unhandled_it_is_ignored() {
             "pressing {code:?} moves focus"
         );
         assert_eq!(
-            driver.event(Event::KeyRelease(KeyEvent::new(code)), &state),
+            driver.event(release(code), &state),
             EventResult::Ignored,
             "releasing {code:?} does not"
         );

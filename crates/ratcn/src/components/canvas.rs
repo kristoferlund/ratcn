@@ -494,7 +494,7 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
 mod tests {
     use super::*;
     use crate::runtime::{FocusState, KeyCode, MouseButton, Ratcn};
-    use crate::test_support::{Driver, key, mouse};
+    use crate::test_support::{Driver, key, mouse, release};
 
     const RED: Color = Color::Rgb(255, 0, 0);
     const BLUE: Color = Color::Rgb(0, 0, 255);
@@ -877,7 +877,7 @@ mod tests {
         render(&mut driver, &state, true);
         let _ = driver.event(key(KeyCode::Char('x')), &state);
         assert_eq!(
-            driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Char('x'))), &state),
+            driver.event(release(KeyCode::Char('x')), &state),
             EventResult::Ignored
         );
 
@@ -895,12 +895,12 @@ mod tests {
             EventResult::Emit(Msg::Key(KeyCode::Char('w')))
         );
         assert_eq!(
-            driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Char('w'))), &state),
+            driver.event(release(KeyCode::Char('w')), &state),
             EventResult::Emit(Msg::Released(KeyCode::Char('w')))
         );
         let _ = driver.event(key(KeyCode::Up), &state);
         assert_eq!(
-            driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Up)), &state),
+            driver.event(release(KeyCode::Up), &state),
             EventResult::Ignored
         );
     }
@@ -919,7 +919,7 @@ mod tests {
             EventResult::Ignored
         );
         assert_eq!(
-            driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Char('w'))), &state),
+            driver.event(release(KeyCode::Char('w')), &state),
             EventResult::Emit(Msg::Released(KeyCode::Char('w')))
         );
     }
