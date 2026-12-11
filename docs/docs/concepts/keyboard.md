@@ -19,7 +19,9 @@ several buttons or checkboxes does not turn them into a list.
 
 Traversal belongs to the runtime, not to components. `Tab` wrapping is set per
 scope (see [Focus, hover, and identity](./focus-hover-identity)), and apps add
-their own jumps with [`focus_key`](./focus-hover-identity#focus).
+their own jumps with [`focus_key`](./focus-hover-identity#focus). To step
+focus from another key, such as an arrow nothing handled, call
+[`Ratcn::step_focus`](./focus-hover-identity#focus).
 
 For example, in the showcase's Agent settings, Tab chooses a setting and
 Left/Right or `h`/`l` changes its value. In Themes and Notifications, Up/Down or

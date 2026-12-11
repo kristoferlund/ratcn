@@ -2442,6 +2442,30 @@ impl<State, Msg> Ratcn<State, Msg> {
             .flatten()
     }
 
+    /// Where Tab or Shift+Tab would move focus from `focus`, or `None` if that
+    /// step would not move it.
+    ///
+    /// Use this to drive traversal from a key of the app's own, such as an
+    /// arrow that [`handle_event`](Self::handle_event) returned as `Ignored`:
+    /// the target is the one Tab ([`Step::Forward`]) or Shift+Tab
+    /// ([`Step::Backward`]) would pick, [`TabWrap`] and an open modal included.
+    /// Nothing is emitted and nothing changes; the app stores the returned
+    /// [`FocusState`] as it would one from a focus message.
+    ///
+    /// `None` means: nothing has rendered yet, nothing else can hold focus, or
+    /// the step leaves the tree under [`TabWrap::Escape`].
+    #[must_use]
+    pub fn step_focus(&self, focus: &FocusState, step: Step) -> Option<FocusState> {
+        if !self.has_rendered {
+            return None;
+        }
+        let focus = self.surface.resolve_focus(focus);
+        match self.surface.next_focus(&focus, step, &self.root_options) {
+            FocusAdvance::Move(next) => (next != focus).then_some(next),
+            FocusAdvance::Consumed | FocusAdvance::Ignored => None,
+        }
+    }
+
     /// Whether the last successful render declared a modal.
     ///
     /// This reflects what was *painted*, which is not always what the app

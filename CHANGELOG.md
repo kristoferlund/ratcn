@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Ratcn::step_focus` returns the focus Tab or Shift+Tab would move to from a
+  given `FocusState`, so an app can bind its own keys, such as arrows, to
+  traversal. It changes no default behaviour.
+
 ## [0.1.1] - 2026-11-29
 
 ### Added
