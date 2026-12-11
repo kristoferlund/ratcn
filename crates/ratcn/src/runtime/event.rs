@@ -959,14 +959,17 @@ mod crossterm_conv {
             ct::KeyCode::Esc => KeyCode::Esc,
             _ => return Err(Unsupported),
         };
-        let code = if event.state.contains(ct::KeyEventState::CAPS_LOCK) {
+        // Caps Lock types letters, not chords: Ctrl+q stays Ctrl+q.
+        let held = modifiers(event.modifiers);
+        let code = if event.state.contains(ct::KeyEventState::CAPS_LOCK) && !held.ctrl && !held.alt
+        {
             caps_locked(code)
         } else {
             code
         };
         Ok(KeyEvent {
             code,
-            modifiers: modifiers(event.modifiers),
+            modifiers: held,
         })
     }
 
@@ -1075,14 +1078,17 @@ mod termina_conv {
             tn::KeyCode::Escape => KeyCode::Esc,
             _ => return Err(Unsupported),
         };
-        let code = if event.state.contains(tn::KeyEventState::CAPS_LOCK) {
+        // Caps Lock types letters, not chords: Ctrl+q stays Ctrl+q.
+        let held = modifiers(event.modifiers);
+        let code = if event.state.contains(tn::KeyEventState::CAPS_LOCK) && !held.ctrl && !held.alt
+        {
             caps_locked(code)
         } else {
             code
         };
         Ok(KeyEvent {
             code,
-            modifiers: modifiers(event.modifiers),
+            modifiers: held,
         })
     }
 
@@ -1348,6 +1354,17 @@ mod crossterm_tests {
         assert_eq!(
             caps(ct::KeyCode::Char('1'), ct::KeyModifiers::NONE),
             Ok(KeyEvent::new(KeyCode::Char('1')))
+        );
+        assert_eq!(
+            caps(ct::KeyCode::Char('q'), ct::KeyModifiers::CONTROL),
+            Ok(KeyEvent {
+                code: KeyCode::Char('q'),
+                modifiers: Modifiers {
+                    ctrl: true,
+                    ..Modifiers::NONE
+                },
+            }),
+            "Caps Lock types letters, not chords"
         );
         for held in [
             ct::KeyModifiers::SUPER,

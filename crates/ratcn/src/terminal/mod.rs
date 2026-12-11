@@ -1540,6 +1540,18 @@ mod tests {
             ("\x1b[97:65;66u", press(KeyCode::Char('a'))),
             ("\x1b[97;65:3u", release(KeyCode::Char('A'))),
             ("\x1b[49;65u", press(KeyCode::Char('1'))),
+            // It types letters, not chords.
+            ("\x1b[113;69u", ctrl(KeyCode::Char('q'))),
+            (
+                "\x1b[113;67u",
+                Some(Event::Key(KeyEvent {
+                    code: KeyCode::Char('q'),
+                    modifiers: Modifiers {
+                        alt: true,
+                        ..Modifiers::NONE
+                    },
+                })),
+            ),
             // Super, Hyper, and Meta chords are not the bare key: Cmd+l must
             // not type an `l`.
             ("\x1b[108;9u", None),
