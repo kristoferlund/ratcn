@@ -14,7 +14,8 @@
 //!
 //! [`Button`], [`Input`], [`TextArea`], [`List`], [`Select`], [`Table`],
 //! [`Tabs`], [`Dialog`], [`Toaster`](ToasterWidget), [`BarChartWidget`],
-//! [`Tooltip`], [`ScrollArea`], [`Checkbox`], [`Cycle`], and [`ProgressWidget`].
+//! [`Tooltip`], [`ScrollArea`], [`Checkbox`], [`Cycle`], [`Canvas`], and
+//! [`ProgressWidget`].
 //! `cargo ratcn add` copies any of them into your project when you want to own
 //! its source.
 //!
@@ -167,6 +168,7 @@ pub mod toast;
 pub use components::{
     barchart::{BarChartGroup, BarChartStyle, BarChartWidget},
     button::{Button, ButtonSize, ButtonStyle, ButtonVariant, ButtonWidget},
+    canvas::{Canvas, CanvasMouse, CanvasWidget, Pixels},
     checkbox::{Checkbox, CheckboxStyle, CheckboxWidget},
     cycle::{Cycle, CycleStyle, CycleWidget},
     dialog::{Dialog, DialogStyle},

@@ -16,6 +16,7 @@ barchart = { path = "../../demos/barchart" }
 barchart-horizontal = { path = "../../demos/barchart-horizontal" }
 button-large = { path = "../../demos/button-large" }
 button-small = { path = "../../demos/button-small" }
+canvas = { path = "../../demos/canvas" }
 checkbox = { path = "../../demos/checkbox" }
 cycle = { path = "../../demos/cycle" }
 dialog = { path = "../../demos/dialog" }
