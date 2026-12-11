@@ -6,7 +6,7 @@
 //! ```
 //!
 //! Every cell shows two pixels stacked vertically, each in its own color, so
-//! a 40 × 15 cell area is an 80 × 30 pixel grid. That is all this is: a grid
+//! a 40 × 15 cell area is a 40 × 30 pixel grid. That is all this is: a grid
 //! of [`Pixels`] you draw into with points, lines, rectangles, and circles,
 //! and a component that paints it and reports the pointer in pixel
 //! coordinates. Sprites, collision, and timing belong to whatever is built on
