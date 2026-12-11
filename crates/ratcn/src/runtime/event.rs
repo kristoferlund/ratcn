@@ -28,7 +28,8 @@ pub enum Event {
     ///
     /// A release can still be lost, for one when the terminal loses focus
     /// while the key is down, so an app that tracks held keys should let go
-    /// of them when it suits, such as when it opens a dialog.
+    /// of them when it suits, such as when it opens a dialog. Until a release
+    /// of that key arrives, its next press still releases to the old place.
     ///
     /// Terminals report releases only when asked, with the `termina`
     /// feature's `SessionOptions::key_releases` or crossterm's

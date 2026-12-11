@@ -1412,6 +1412,48 @@ fn a_release_follows_its_press_after_focus_moves() {
 }
 
 #[test]
+fn repeats_of_a_held_key_keep_its_release_where_the_first_press_went() {
+    // A held key repeats as presses. Focus moving under a held key must not
+    // move its release, or the component that heard the press never hears it.
+    let mut state = FocusTestState {
+        focus: FocusState::intent([ChildId::Static("scope"), ChildId::Static("leaf")]),
+    };
+    let mut driver = focus_driver(10, 2);
+    render_release_scopes(&mut driver, &state);
+    let _ = driver.event(press(KeyCode::Right), &state);
+
+    state.focus = FocusState::intent([ChildId::Static("other"), ChildId::Static("leaf")]);
+    render_release_scopes(&mut driver, &state);
+    let _ = driver.event(press(KeyCode::Right), &state);
+
+    assert_eq!(
+        driver.event(release(KeyCode::Right), &state),
+        heard_by_scope()
+    );
+}
+
+#[test]
+fn a_press_after_its_held_target_is_gone_is_held_where_it_went() {
+    let mut state = FocusTestState {
+        focus: FocusState::intent([ChildId::Static("scope"), ChildId::Static("leaf")]),
+    };
+    let mut driver = focus_driver(10, 2);
+    render_release_scopes(&mut driver, &state);
+    let _ = driver.event(press(KeyCode::Char('w')), &state);
+
+    state.focus = FocusState::intent([ChildId::Static("other"), ChildId::Static("leaf")]);
+    driver.render(&state, |ctx| {
+        ctx.component("other", ReleaseScope, Rect::new(0, 0, 10, 1));
+    });
+    let _ = driver.event(press(KeyCode::Char('w')), &state);
+
+    assert_eq!(
+        driver.event(release(KeyCode::Char('w')), &state),
+        EventResult::Emit(FocusTestMsg::Parent(vec![ChildId::Static("other")]))
+    );
+}
+
+#[test]
 fn a_release_reaches_its_press_under_a_modal_opened_while_held() {
     // A modal confines keys pressed inside it, but a key pressed before it
     // opened finishes where it started, as a captured pointer does.

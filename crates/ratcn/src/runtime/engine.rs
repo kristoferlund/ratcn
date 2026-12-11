@@ -2427,10 +2427,17 @@ impl<State, Msg> Ratcn<State, Msg> {
         }
     }
 
-    /// Remember where a press of `code` is routed, replacing any earlier
-    /// press of it. A press routed nowhere leaves nothing to remember.
+    /// Remember where a press of `code` is routed, unless an earlier press of
+    /// it is still held on a declared path: a held key repeats as presses, and
+    /// those must not move its release elsewhere. A press routed nowhere
+    /// leaves nothing to remember.
     fn hold_key(&mut self, code: KeyCode, chain: &[usize]) {
-        let _ = self.take_held_key(code);
+        if let Some(held) = self.take_held_key(code)
+            && self.surface.leaf_of(&held.leaf).is_some()
+        {
+            self.held_keys.push(held);
+            return;
+        }
         let (Some(&first), Some(&last)) = (chain.first(), chain.last()) else {
             return;
         };

@@ -151,7 +151,8 @@ never moves focus. A release whose press went nowhere is ignored.
 
 A release can still be lost, for example when the terminal loses focus while a
 key is held. Let go of held keys when it suits your app, such as when it opens
-a dialog.
+a dialog. Until a release of that key arrives, its next press still releases
+to the old place.
 
 Releases need a terminal that speaks the
 [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
