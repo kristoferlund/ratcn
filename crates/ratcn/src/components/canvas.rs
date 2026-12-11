@@ -108,31 +108,19 @@ impl Pixels {
 
     /// A straight line from `(x0, y0)` to `(x1, y1)`, both ends included.
     pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
-        // Clip first, so a line running far off the grid costs only the
-        // pixels on it. Ends already on the grid are kept exactly.
-        let Some((x0, y0, x1, y1)) = self.clip_line(x0, y0, x1, y1) else {
-            return;
-        };
-        // Bresenham: step along both axes at once, letting the accumulated
-        // error decide when the minor axis advances.
-        let dx = (x1 - x0).abs();
-        let dy = -(y1 - y0).abs();
-        let step_x = if x0 < x1 { 1 } else { -1 };
-        let step_y = if y0 < y1 { 1 } else { -1 };
-        let (mut x, mut y, mut error) = (x0, y0, dx + dy);
-        loop {
-            self.fill_box(x, y, x, y, color);
-            if x == x1 && y == y1 {
-                break;
+        let (x0, y0, x1, y1) = (i64::from(x0), i64::from(y0), i64::from(x1), i64::from(y1));
+        let (width, height) = (i64::from(self.width), i64::from(self.height));
+        // One pixel per step along the longer axis, the other coordinate
+        // rounded from the exact slope. Each step's pixel depends on nothing
+        // but its index, so only the steps on the grid are walked, and a line
+        // cut by an edge draws exactly the pixels it would have drawn there.
+        if (x1 - x0).abs() >= (y1 - y0).abs() {
+            for (x, y) in line_steps((x0, x1, width), (y0, y1)) {
+                self.fill_box(x, y, x, y, color);
             }
-            let doubled = 2 * error;
-            if doubled >= dy {
-                error += dy;
-                x += step_x;
-            }
-            if doubled <= dx {
-                error += dx;
-                y += step_y;
+        } else {
+            for (y, x) in line_steps((y0, y1, height), (x0, x1)) {
+                self.fill_box(x, y, x, y, color);
             }
         }
     }
@@ -247,58 +235,45 @@ impl Pixels {
         }
     }
 
-    /// The part of the line from `(x0, y0)` to `(x1, y1)` on the grid, or
-    /// `None` when it misses (Liang–Barsky). An end already on the grid is
-    /// returned exactly; one moved to the grid's edge is rounded to a pixel.
-    fn clip_line(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> Option<(i64, i64, i64, i64)> {
-        if self.width == 0 || self.height == 0 {
-            return None;
-        }
-        let (fx0, fy0) = (f64::from(x0), f64::from(y0));
-        let (dx, dy) = (f64::from(x1) - fx0, f64::from(y1) - fy0);
-        let (max_x, max_y) = (f64::from(self.width - 1), f64::from(self.height - 1));
-        let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
-        for (p, q) in [(-dx, fx0), (dx, max_x - fx0), (-dy, fy0), (dy, max_y - fy0)] {
-            if p == 0.0 {
-                if q < 0.0 {
-                    return None;
-                }
-            } else if p < 0.0 {
-                enter = enter.max(q / p);
-            } else {
-                leave = leave.min(q / p);
-            }
-        }
-        if enter > leave {
-            return None;
-        }
-        // Rounded onto the grid's pixels, and clamped in case rounding
-        // stepped just past an edge.
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "clamped to the grid, so within u16"
-        )]
-        let at = |start: f64, delta: f64, t: f64, max: f64| {
-            (start + delta * t).round().clamp(0.0, max) as i64
-        };
-        let start = if enter > 0.0 {
-            (at(fx0, dx, enter, max_x), at(fy0, dy, enter, max_y))
-        } else {
-            (i64::from(x0), i64::from(y0))
-        };
-        let end = if leave < 1.0 {
-            (at(fx0, dx, leave, max_x), at(fy0, dy, leave, max_y))
-        } else {
-            (i64::from(x1), i64::from(y1))
-        };
-        Some((start.0, start.1, end.0, end.1))
-    }
-
     fn index(&self, x: i32, y: i32) -> Option<usize> {
         let x = u16::try_from(x).ok().filter(|&x| x < self.width)?;
         let y = u16::try_from(y).ok().filter(|&y| y < self.height)?;
         Some(usize::from(y) * usize::from(self.width) + usize::from(x))
     }
+}
+
+/// The pixels of a line whose major axis runs from `start` to `end` on a
+/// grid `len` long, as `(major, minor)` pairs, walking only the steps whose
+/// major coordinate is on the grid.
+///
+/// Step `i`'s minor coordinate is the exact slope rounded half up, so it is
+/// a function of `i` alone. The products need 128 bits: both deltas can be
+/// nearly 2³².
+fn line_steps(
+    (start, end, len): (i64, i64, i64),
+    (minor_start, minor_end): (i64, i64),
+) -> impl Iterator<Item = (i64, i64)> {
+    let steps = (end - start).abs();
+    let direction = if end < start { -1 } else { 1 };
+    // Steps `i` with `0 <= start + direction * i < len`.
+    let (first, last) = if direction > 0 {
+        (-start, len - 1 - start)
+    } else {
+        (start - (len - 1), start)
+    };
+    let (first, last) = (first.max(0), last.min(steps));
+    let minor_delta = i128::from(minor_end - minor_start);
+    let denominator = 2 * i128::from(steps.max(1));
+    (first..=last).map(move |i| {
+        let rounded = (2 * i128::from(i) * minor_delta + i128::from(steps)).div_euclid(denominator);
+        // Between the two ends, so it fits back in i64.
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "lies between minor_start and minor_end"
+        )]
+        let minor = minor_start + rounded as i64;
+        (start + direction * i, minor)
+    })
 }
 
 /// [`Pixels`] that only draw — an ordinary ratatui [`Widget`] with no events.
@@ -653,6 +628,36 @@ mod tests {
         let mut inside = Pixels::new(6, 6);
         inside.line(0, 0, 5, 5, RED);
         assert_eq!(picture(&clipped), picture(&inside));
+    }
+
+    #[test]
+    fn an_edge_cutting_a_line_never_moves_the_pixels_left_on_the_grid() {
+        // In an animation, an end crossing an edge must not make the rest of
+        // the line jump or flicker. Compare against the same lines drawn on a
+        // grid large enough that nothing is cut, then cropped.
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut coordinate = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            i32::try_from(seed % 61).expect("small") - 30
+        };
+        for _ in 0..5_000 {
+            let (x0, y0, x1, y1) = (coordinate(), coordinate(), coordinate(), coordinate());
+            let mut cut = Pixels::new(10, 8);
+            cut.line(x0, y0, x1, y1, RED);
+            let mut whole = Pixels::new(80, 80);
+            whole.line(x0 + 35, y0 + 35, x1 + 35, y1 + 35, RED);
+            for y in 0..8 {
+                for x in 0..10 {
+                    assert_eq!(
+                        cut.get(x, y),
+                        whole.get(x + 35, y + 35),
+                        "line ({x0}, {y0}) -> ({x1}, {y1}) at ({x}, {y})"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
