@@ -468,13 +468,13 @@ fn with_buffer_inside_a_viewport_covers_only_the_area_it_names() {
     assert_eq!(driver.row(1), "    ", "a write outside the named area");
 }
 
-/// The buffer inside a viewport is not a sandbox: a write that starts
-/// outside the area it names panics, as on any ratatui `Buffer`. The docs
+/// The buffer inside a viewport is not a sandbox: a string that starts
+/// left of the area it names can panic, as on any ratatui `Buffer`. The docs
 /// once promised such a write would land nowhere (#62); this pins what
 /// they now say, so a caller knows to clip a write that may start outside.
 #[test]
 #[should_panic(expected = "index outside of buffer")]
-fn with_buffer_inside_a_viewport_panics_on_a_write_starting_outside_the_area() {
+fn with_buffer_inside_a_viewport_panics_on_a_string_starting_left_of_the_area() {
     let mut driver = Driver::<State, Msg>::new(6, 3);
     driver.render(&State, |ctx| {
         ctx.viewport(Rect::new(0, 0, 6, 3), 3, 0, |ctx| {
