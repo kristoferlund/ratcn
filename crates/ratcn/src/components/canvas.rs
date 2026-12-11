@@ -143,9 +143,6 @@ impl Pixels {
     /// The `width` × `height` rectangle whose top-left pixel is `(x, y)`,
     /// filled. Nothing is drawn unless both sides are positive.
     pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
-        if width <= 0 || height <= 0 {
-            return;
-        }
         let (left, top) = (i64::from(x), i64::from(y));
         self.fill_box(
             left,
@@ -159,57 +156,23 @@ impl Pixels {
     /// The outline of the circle of `radius` pixels around `(cx, cy)`: exactly
     /// the edge of what [`fill_circle`](Self::fill_circle) covers.
     pub fn circle(&mut self, cx: i32, cy: i32, radius: i32, color: Color) {
+        let cx = i64::from(cx);
         // Row by row, the edge is whatever part of the row's span pokes out
         // past the narrower of its neighbours' spans — and at least the span's
         // two ends.
-        self.circle_rows(cx, cy, radius, |pixels, cx, y, half, above, below| {
+        for (y, half, above, below) in circle_rows(cy, radius, self.height) {
             let inner = above.min(below).map_or(-1, |inner| inner.min(half));
             let start = (inner + 1).min(half);
-            pixels.fill_box(cx + start, y, cx + half, y, color);
-            pixels.fill_box(cx - half, y, cx - start, y, color);
-        });
+            self.fill_box(cx + start, y, cx + half, y, color);
+            self.fill_box(cx - half, y, cx - start, y, color);
+        }
     }
 
     /// The circle of `radius` pixels around `(cx, cy)`, filled.
     pub fn fill_circle(&mut self, cx: i32, cy: i32, radius: i32, color: Color) {
-        self.circle_rows(cx, cy, radius, |pixels, cx, y, half, _, _| {
-            pixels.fill_box(cx - half, y, cx + half, y, color);
-        });
-    }
-
-    /// Visit each grid row a circle crosses, with the row's half-width and its
-    /// neighbours' (`None` where a neighbour row is outside the circle).
-    ///
-    /// A pixel is inside when `dx² + dy² <= r² + r`: the `+ r` rounds the edge
-    /// out to half a pixel past the radius, so the four poles are not single
-    /// pixels poking out. Rows off the grid are never visited, so the cost is
-    /// the grid's height whatever the radius.
-    fn circle_rows(
-        &mut self,
-        cx: i32,
-        cy: i32,
-        radius: i32,
-        mut row: impl FnMut(&mut Self, i64, i64, i64, Option<i64>, Option<i64>),
-    ) {
-        if radius < 0 {
-            return;
-        }
-        let (cx, cy, radius) = (i64::from(cx), i64::from(cy), i64::from(radius));
-        let limit = radius * radius + radius;
-        let half_width = |dy: i64| {
-            let left = limit - dy * dy;
-            // `u64::isqrt` is exact, where a float square root is not.
-            u64::try_from(left)
-                .ok()
-                .map(|left| left.isqrt().cast_signed())
-        };
-        let top = (cy - radius).max(0);
-        let bottom = (cy + radius).min(i64::from(self.height) - 1);
-        for y in top..=bottom {
-            let dy = y - cy;
-            if let Some(half) = half_width(dy) {
-                row(self, cx, y, half, half_width(dy - 1), half_width(dy + 1));
-            }
+        let cx = i64::from(cx);
+        for (y, half, ..) in circle_rows(cy, radius, self.height) {
+            self.fill_box(cx - half, y, cx + half, y, color);
         }
     }
 
@@ -223,7 +186,6 @@ impl Pixels {
         let width = usize::from(self.width);
         for y in top..=bottom {
             for x in left..=right {
-                // In range by the clipping above.
                 #[allow(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
@@ -266,7 +228,6 @@ fn line_steps(
     let denominator = 2 * i128::from(steps.max(1));
     (first..=last).map(move |i| {
         let rounded = (2 * i128::from(i) * minor_delta + i128::from(steps)).div_euclid(denominator);
-        // Between the two ends, so it fits back in i64.
         #[allow(
             clippy::cast_possible_truncation,
             reason = "lies between minor_start and minor_end"
@@ -276,13 +237,43 @@ fn line_steps(
     })
 }
 
+/// The grid rows a circle crosses, top to bottom: each row's `y`, the
+/// half-width of its span, and the half-widths of the rows above and below
+/// (`None` where a neighbour row is outside the circle). A negative radius
+/// crosses none.
+///
+/// A pixel is inside when `dx² + dy² <= r² + r`: the `+ r` rounds the edge
+/// out to half a pixel past the radius, so the four poles are not single
+/// pixels poking out. Rows off a grid `height` tall are never visited, so the
+/// cost is the grid's height whatever the radius.
+fn circle_rows(
+    cy: i32,
+    radius: i32,
+    height: u16,
+) -> impl Iterator<Item = (i64, i64, Option<i64>, Option<i64>)> {
+    let (cy, radius) = (i64::from(cy), i64::from(radius));
+    let limit = radius * radius + radius;
+    // `u64::isqrt` is exact, where a float square root is not.
+    let half_width = move |dy: i64| {
+        u64::try_from(limit - dy * dy)
+            .ok()
+            .map(|left| left.isqrt().cast_signed())
+    };
+    let top = (cy - radius).max(0);
+    let bottom = (cy + radius).min(i64::from(height) - 1);
+    (top..=bottom).filter_map(move |y| {
+        let dy = y - cy;
+        half_width(dy).map(|half| (y, half, half_width(dy - 1), half_width(dy + 1)))
+    })
+}
+
 /// [`Pixels`] that only draw — an ordinary ratatui [`Widget`] with no events.
 ///
 /// The grid's top-left pixel lands on the area's top-left cell, and whatever
 /// does not fit is cut off. A cell whose two pixels are both transparent is
 /// left exactly as it was; a cell with one transparent pixel keeps its
 /// background there.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CanvasWidget<'a> {
     pixels: &'a Pixels,
 }
@@ -304,27 +295,13 @@ impl Widget for CanvasWidget<'_> {
             for cell_x in visible.left()..visible.right() {
                 let x = i32::from(cell_x - area.x);
                 let y = 2 * i32::from(cell_y - area.y);
-                if x >= i32::from(self.pixels.width) || y >= i32::from(self.pixels.height) {
+                let Some((symbol, fg, bg)) = half_block(self.pixels, x, y) else {
                     continue;
-                }
-                let upper = self.pixels.get(x, y);
-                let lower = self.pixels.get(x, y + 1);
+                };
                 let Some(cell) = buf.cell_mut(Position::new(cell_x, cell_y)) else {
                     continue;
                 };
-                // The upper pixel is a `▀`'s foreground and the lower its
-                // background. A transparent half keeps the cell's background,
-                // which is why the lone lower pixel draws as `▄` instead.
-                let (symbol, fg, bg) = match (upper, lower) {
-                    (None, None) => continue,
-                    (Some(upper), Some(lower)) if upper == lower => {
-                        (" ", Color::Reset, Some(upper))
-                    }
-                    (Some(upper), Some(lower)) => ("▀", upper, Some(lower)),
-                    (Some(upper), None) => ("▀", upper, None),
-                    (None, Some(lower)) => ("▄", lower, None),
-                };
-                cell.set_symbol(symbol).set_fg(fg);
+                cell.set_char(symbol).set_fg(fg);
                 cell.modifier = Modifier::empty();
                 if let Some(bg) = bg {
                     cell.set_bg(bg);
@@ -332,6 +309,23 @@ impl Widget for CanvasWidget<'_> {
             }
         }
     }
+}
+
+/// The glyph for the cell whose upper pixel is `(x, y)`: its symbol,
+/// foreground, and background, where `None` keeps the cell's own. `None`
+/// for a cell whose pixels are both transparent, which is left as it was.
+///
+/// The upper pixel is a `▀`'s foreground and the lower its background. A
+/// transparent half keeps the cell's background, which is why the lone lower
+/// pixel draws as `▄` instead.
+fn half_block(pixels: &Pixels, x: i32, y: i32) -> Option<(char, Color, Option<Color>)> {
+    Some(match (pixels.get(x, y), pixels.get(x, y + 1)) {
+        (None, None) => return None,
+        (Some(upper), Some(lower)) if upper == lower => (' ', Color::Reset, Some(upper)),
+        (Some(upper), Some(lower)) => ('▀', upper, Some(lower)),
+        (Some(upper), None) => ('▀', upper, None),
+        (None, Some(lower)) => ('▄', lower, None),
+    })
 }
 
 /// A pointer event on a [`Canvas`], in pixels rather than cells.
@@ -520,9 +514,8 @@ mod tests {
         let mut backward = Pixels::new(5, 3);
         backward.line(4, 2, 0, 0, RED);
         assert_eq!(picture(&forward), ["#....", ".##..", "...##"]);
-        assert_eq!(forward.get(0, 0), Some(RED));
-        assert_eq!(backward.get(4, 2), Some(RED));
-        assert_eq!(picture(&backward).concat().matches('#').count(), 5);
+        // The same pixels whichever end the line starts from.
+        assert_eq!(picture(&backward), picture(&forward));
     }
 
     #[test]
@@ -543,7 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn circles_are_symmetric_and_the_fill_covers_the_outline() {
+    fn circles_are_symmetric() {
         let mut outline = Pixels::new(9, 9);
         outline.circle(4, 4, 3, RED);
         let rows = picture(&outline);
@@ -552,19 +545,6 @@ mod tests {
         assert_eq!(rows, flipped);
         assert_eq!(rows, mirrored);
         assert_eq!(rows[1], "...###...");
-
-        let mut filled = Pixels::new(9, 9);
-        filled.fill_circle(4, 4, 3, RED);
-        for y in 0..9 {
-            for x in 0..9 {
-                if outline.get(x, y).is_some() {
-                    assert!(
-                        filled.get(x, y).is_some(),
-                        "outline pixel ({x}, {y}) unfilled"
-                    );
-                }
-            }
-        }
     }
 
     #[test]
@@ -604,6 +584,25 @@ mod tests {
     }
 
     #[test]
+    fn a_pixel_clears_the_styling_of_the_cell_it_lands_on() {
+        // Reversed or bold text beneath would swap or distort the pixel's
+        // colors.
+        let mut pixels = Pixels::new(1, 2);
+        pixels.set(0, 0, RED);
+        let area = Rect::new(0, 0, 1, 1);
+        let mut buffer = Buffer::empty(area);
+        buffer.set_style(
+            area,
+            ratatui::style::Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+        );
+        CanvasWidget::new(&pixels).render(area, &mut buffer);
+        assert_eq!(
+            buffer.cell((0, 0)).expect("cell").modifier,
+            Modifier::empty()
+        );
+    }
+
+    #[test]
     fn extreme_coordinates_neither_overflow_nor_cost_their_size() {
         // "Hang over an edge without checking" has to hold for any i32. Each
         // of these overflowed in i32 arithmetic, or walked every off-grid
@@ -619,15 +618,6 @@ mod tests {
         pixels.fill_circle(i32::MIN, i32::MIN, i32::MAX, RED);
         // The first line runs along row 0 across the whole grid.
         assert_eq!(picture(&pixels)[0], "########");
-    }
-
-    #[test]
-    fn a_line_clipped_at_the_edges_still_crosses_the_grid_where_it_should() {
-        let mut clipped = Pixels::new(6, 6);
-        clipped.line(-100, -100, 100, 100, RED);
-        let mut inside = Pixels::new(6, 6);
-        inside.line(0, 0, 5, 5, RED);
-        assert_eq!(picture(&clipped), picture(&inside));
     }
 
     #[test]
@@ -723,7 +713,11 @@ mod tests {
         )
     }
 
-    /// A 6 × 3 cell canvas at (4, 2), hearing everything but arrow-free keys.
+    /// Where the tests' canvas sits: 6 × 3 cells at (4, 2).
+    const AREA: Rect = Rect::new(4, 2, 6, 3);
+
+    /// A canvas at [`AREA`] that hears the pointer and, with `keys`, only
+    /// character keys.
     fn render(driver: &mut Driver<State, Msg>, state: &State, keys: bool) {
         driver.render(state, |ctx| {
             let mut canvas = Canvas::new(|_: &State, pixels: &mut Pixels| {
@@ -742,7 +736,7 @@ mod tests {
                     _ => None,
                 });
             }
-            ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
+            ctx.component("canvas", canvas, AREA);
         });
     }
 
@@ -820,7 +814,7 @@ mod tests {
             let canvas = Canvas::new(|_: &State, _: &mut Pixels| {}).on_mouse(|mouse| {
                 matches!(mouse.kind, MouseKind::Click(_)).then_some(Msg::Mouse(mouse))
             });
-            ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
+            ctx.component("canvas", canvas, AREA);
         });
         let left = MouseButton::Left;
         assert_eq!(

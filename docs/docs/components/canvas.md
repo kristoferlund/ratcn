@@ -22,7 +22,10 @@ vertically and drawn as a half-block (`▀`), each in its own color, so a canvas
 
 ```rust
 use ratatui::style::Color;
-use ratcn::{Canvas, Pixels};
+use ratcn::{
+    Canvas, Pixels,
+    runtime::{MouseButton, MouseKind},
+};
 
 // In draw(), declare the canvas and draw into it from app state:
 ctx.component(
@@ -31,7 +34,10 @@ ctx.component(
         pixels.fill(Color::Rgb(10, 10, 30));
         pixels.fill_circle(state.ball.x, state.ball.y, 3, Color::Rgb(255, 200, 0));
     })
-    .on_mouse(|mouse| (mouse.kind == MouseKind::Click(MouseButton::Left)).then_some(Msg::Clicked(mouse.x, mouse.y))),
+    .on_mouse(|mouse| match mouse.kind {
+        MouseKind::Click(MouseButton::Left) => Some(Msg::Clicked(mouse.x, mouse.y)),
+        _ => None,
+    }),
     area,
 );
 ```
