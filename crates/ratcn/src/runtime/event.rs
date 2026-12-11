@@ -853,11 +853,31 @@ mod ratzilla_conv {
     }
 }
 
+/// `code` as Caps Lock types it: a letter's case flipped, so Shift with Caps
+/// Lock gives lowercase. A terminal reporting every key as an escape code
+/// names the unshifted key and reports Caps Lock beside it.
+#[cfg(any(feature = "crossterm", feature = "termina"))]
+fn caps_locked(code: KeyCode) -> KeyCode {
+    let KeyCode::Char(char) = code else {
+        return code;
+    };
+    let flipped: String = if char.is_lowercase() {
+        char.to_uppercase().collect()
+    } else {
+        char.to_lowercase().collect()
+    };
+    let mut chars = flipped.chars();
+    match (chars.next(), chars.next()) {
+        (Some(flipped), None) => KeyCode::Char(flipped),
+        _ => code,
+    }
+}
+
 #[cfg(feature = "crossterm")]
 mod crossterm_conv {
     use super::{
         Event, KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent, MouseKind, ScrollDirection,
-        Unsupported,
+        Unsupported, caps_locked,
     };
     use ratatui::crossterm::event as ct;
 
@@ -912,8 +932,14 @@ mod crossterm_conv {
         }
     }
 
-    /// The key `event` names, whatever its kind.
+    /// The key `event` names, whatever its kind. A chord with Super, Hyper,
+    /// or Meta has no place in the vocabulary, which would otherwise read it
+    /// as the bare key.
     fn key(event: ct::KeyEvent) -> Result<KeyEvent, Unsupported> {
+        let unnamed = ct::KeyModifiers::SUPER | ct::KeyModifiers::HYPER | ct::KeyModifiers::META;
+        if event.modifiers.intersects(unnamed) {
+            return Err(Unsupported);
+        }
         let code = match event.code {
             ct::KeyCode::Char(c) => KeyCode::Char(c),
             ct::KeyCode::F(n) => KeyCode::F(n),
@@ -932,6 +958,11 @@ mod crossterm_conv {
             ct::KeyCode::PageDown => KeyCode::PageDown,
             ct::KeyCode::Esc => KeyCode::Esc,
             _ => return Err(Unsupported),
+        };
+        let code = if event.state.contains(ct::KeyEventState::CAPS_LOCK) {
+            caps_locked(code)
+        } else {
+            code
         };
         Ok(KeyEvent {
             code,
@@ -960,7 +991,7 @@ mod crossterm_conv {
 mod termina_conv {
     use super::{
         Event, KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent, MouseKind, ScrollDirection,
-        Unsupported,
+        Unsupported, caps_locked,
     };
     use termina::event as tn;
 
@@ -1017,8 +1048,14 @@ mod termina_conv {
         }
     }
 
-    /// The key `event` names, whatever its kind.
+    /// The key `event` names, whatever its kind. A chord with Super, Hyper,
+    /// or Meta has no place in the vocabulary, which would otherwise read it
+    /// as the bare key.
     fn key(event: tn::KeyEvent) -> Result<KeyEvent, Unsupported> {
+        let unnamed = tn::Modifiers::SUPER | tn::Modifiers::HYPER | tn::Modifiers::META;
+        if event.modifiers.intersects(unnamed) {
+            return Err(Unsupported);
+        }
         let code = match event.code {
             tn::KeyCode::Char(c) => KeyCode::Char(c),
             tn::KeyCode::Function(n) => KeyCode::F(n),
@@ -1037,6 +1074,11 @@ mod termina_conv {
             tn::KeyCode::PageDown => KeyCode::PageDown,
             tn::KeyCode::Escape => KeyCode::Esc,
             _ => return Err(Unsupported),
+        };
+        let code = if event.state.contains(tn::KeyEventState::CAPS_LOCK) {
+            caps_locked(code)
+        } else {
+            code
         };
         Ok(KeyEvent {
             code,
@@ -1287,6 +1329,38 @@ mod termina_tests {
 mod crossterm_tests {
     use super::{Event, KeyCode, KeyEvent, Modifiers, Unsupported};
     use ratatui::crossterm::event as ct;
+
+    #[test]
+    fn crossterm_caps_lock_flips_a_letter_and_super_chords_stay_unsupported() {
+        let caps = |code, modifiers| {
+            KeyEvent::try_from(ct::KeyEvent::new_with_kind_and_state(
+                code,
+                modifiers,
+                ct::KeyEventKind::Press,
+                ct::KeyEventState::CAPS_LOCK,
+            ))
+        };
+
+        assert_eq!(
+            caps(ct::KeyCode::Char('a'), ct::KeyModifiers::NONE),
+            Ok(KeyEvent::new(KeyCode::Char('A')))
+        );
+        assert_eq!(
+            caps(ct::KeyCode::Char('1'), ct::KeyModifiers::NONE),
+            Ok(KeyEvent::new(KeyCode::Char('1')))
+        );
+        for held in [
+            ct::KeyModifiers::SUPER,
+            ct::KeyModifiers::HYPER,
+            ct::KeyModifiers::META,
+        ] {
+            assert_eq!(
+                KeyEvent::try_from(ct::KeyEvent::new(ct::KeyCode::Char('l'), held)),
+                Err(Unsupported),
+                "{held:?}+l is not l"
+            );
+        }
+    }
 
     #[test]
     fn crossterm_releases_convert_into_their_own_event_and_repeats_into_presses() {

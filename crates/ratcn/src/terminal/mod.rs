@@ -1533,6 +1533,17 @@ mod tests {
             ("\x1b[A", press(KeyCode::Up)),
             ("\x1b[1;1:3A", release(KeyCode::Up)),
             ("\x1b[3;1:3~", release(KeyCode::Delete)),
+            // Caps Lock comes beside the unshifted key; Shift undoes it.
+            ("\x1b[97;65u", press(KeyCode::Char('A'))),
+            ("\x1b[97:65;66u", press(KeyCode::Char('a'))),
+            ("\x1b[97;65:3u", release(KeyCode::Char('A'))),
+            ("\x1b[49;65u", press(KeyCode::Char('1'))),
+            // Super, Hyper, and Meta chords are not the bare key: Cmd+l must
+            // not type an `l`.
+            ("\x1b[108;9u", None),
+            ("\x1b[108;17u", None),
+            ("\x1b[108;33u", None),
+            ("\x1b[108;9:3u", None),
             // Modifier keys are reported too, and have no place in the
             // runtime's vocabulary.
             ("\x1b[57441;2u", None),
