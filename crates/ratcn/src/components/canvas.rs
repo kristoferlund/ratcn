@@ -437,9 +437,9 @@ fn paint_octant(cell: &mut ratatui::buffer::Cell, pixels: &Pixels, x: i32, y: i3
             let transparent = (0..8)
                 .filter(|&bit| found[bit].is_none())
                 .fold(0_usize, |p, bit| p | 1 << bit);
-            let over_fg = (pattern & transparent).count_ones();
-            let over_bg = (!pattern & transparent & 0xff).count_ones();
-            if over_fg > over_bg {
+            let transparent_in_glyph = (pattern & transparent).count_ones();
+            let transparent_behind = (!pattern & transparent & 0xff).count_ones();
+            if transparent_in_glyph > transparent_behind {
                 (!pattern & 0xff, bg, Some(fg))
             } else {
                 (pattern, fg, Some(bg))
