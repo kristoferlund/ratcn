@@ -401,8 +401,10 @@ impl Widget for CanvasWidget<'_> {
 /// colors, one the glyph's foreground and one its background.
 ///
 /// A transparent pixel stands for the cell's own background where that is a
-/// color that can be measured, so it joins whichever group is nearest and an
-/// outlined sprite over a backdrop keeps both its outline and its fill.
+/// color that can be measured, so it joins whichever group is nearest: where
+/// an outline meets the backdrop, both keep their own color. The group
+/// holding the transparent pixels becomes the background, so whatever is
+/// layered over the cell later still sits on the backdrop.
 /// Against a background that cannot be measured, transparent pixels keep it
 /// and the opaque ones share their most common color.
 fn paint_octant(cell: &mut ratatui::buffer::Cell, pixels: &Pixels, x: i32, y: i32) {
@@ -432,7 +434,16 @@ fn paint_octant(cell: &mut ratatui::buffer::Cell, pixels: &Pixels, x: i32, y: i3
         (_, backdrop) => {
             let colors = found.map(|color| color.or(backdrop).unwrap_or(Color::Reset));
             let (pattern, fg, bg) = split_two(&colors);
-            (pattern, fg, Some(bg))
+            let transparent = (0..8)
+                .filter(|&bit| found[bit].is_none())
+                .fold(0_usize, |p, bit| p | 1 << bit);
+            let over_fg = (pattern & transparent).count_ones();
+            let over_bg = (!pattern & transparent & 0xff).count_ones();
+            if over_fg > over_bg {
+                (!pattern & 0xff, bg, Some(fg))
+            } else {
+                (pattern, fg, Some(bg))
+            }
         }
     };
     // One color fills the cell: a blank in that background.
@@ -1035,7 +1046,7 @@ mod tests {
     }
 
     #[test]
-    fn an_outlined_sprite_over_a_backdrop_keeps_its_colors_exact() {
+    fn an_outline_meeting_the_backdrop_or_its_fill_keeps_both_colors_exact() {
         // A black outline pixel, yellow fill, and transparency over a colored
         // backdrop: averaging all the opaque pixels would turn the edge brown.
         let backdrop = Color::Rgb(20, 40, 160);
@@ -1060,6 +1071,26 @@ mod tests {
         inside.line(0, 0, 0, 3, black);
         let (fg, bg) = paint(&inside);
         assert!([fg, bg].contains(&black) && [fg, bg].contains(&yellow));
+    }
+
+    #[test]
+    fn transparent_pixels_keep_the_backdrop_as_the_cells_background() {
+        // One red pixel at the bottom right: the backdrop stays the
+        // background, so text layered later still sits on it.
+        let backdrop = Color::Rgb(20, 40, 160);
+        let mut pixels = Pixels::new(2, 4);
+        pixels.set(1, 3, RED);
+        let area = Rect::new(0, 0, 1, 1);
+        let mut buffer = Buffer::empty(area);
+        buffer.set_style(area, ratatui::style::Style::default().bg(backdrop));
+        CanvasWidget::new(&pixels)
+            .marker(CanvasMarker::Octant)
+            .render(area, &mut buffer);
+        let cell = buffer.cell((0, 0)).expect("cell");
+        assert_eq!(
+            (cell.symbol(), cell.fg, cell.bg),
+            (OCTANTS[0b1000_0000].to_string().as_str(), RED, backdrop)
+        );
     }
 
     #[test]
