@@ -38,6 +38,9 @@ the app behind it.
 Wiring `.on_dismiss(...)` makes Escape close the dialog. It also lets the dialog
 itself take focus when it has no focusable child, so the dismiss key always has
 somewhere to land. A dialog without `on_dismiss` is never focused itself.
+Add `.dismiss_on_backdrop()` and a click on the dimmed backdrop closes it too.
+With a popup open inside the dialog, such as a Select panel, that click closes
+both: the popup hears the press as its own dismissal, then the dialog closes.
 
 ## Opening and closing
 
@@ -111,6 +114,8 @@ dialog. See [Dragging](../concepts/dragging).
 
 A `Dialog` declared with `ctx.component(...)` is an ordinary component. Only
 the painted box takes pointer events, so controls outside it stay clickable.
+`.dismiss_on_backdrop()` gives it its whole area instead, so leave that to
+modal dialogs.
 Tab wraps inside the dialog by default; `.tab_wrap(TabWrap::Escape)` lets
 traversal leave it. Inside `ctx.modal(...)` the modal boundary contains Tab
 either way, so it never reaches the base layer.
@@ -135,6 +140,7 @@ Dialog::new().style(|theme| {
 | `Tab` `Shift+Tab` | Move between actions and children, wrapping inside the dialog |
 | `Enter` | Press the focused action |
 | `Esc` | Emit `.on_dismiss(...)` |
+| Click the backdrop | Emit `.on_dismiss(...)`, with `.dismiss_on_backdrop()` |
 | Drag the border | Move the box, with `.on_offset_change(...)` |
 
 `.dismiss_key(...)` puts a different key or chord in Escape's place. It accepts

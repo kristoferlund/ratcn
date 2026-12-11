@@ -1,7 +1,7 @@
 use std::fmt;
 
 use ratatui::{
-    layout::{Constraint, Flex, Layout, Rect},
+    layout::{Constraint, Flex, Layout, Position, Rect},
     style::{Color, Modifier, Style},
     text::Line,
     widgets::{Block, Clear, Padding, Paragraph},
@@ -11,8 +11,8 @@ use crate::Theme;
 use crate::geometry::{is_border, wrapped_height};
 use crate::runtime::{
     CellOffset, ChildId, Component, DeclareCtx, DragOptions, DragPhase, Event, EventCtx,
-    EventResult, KeyChord, KeyCode, MeasuredComponent, PaintCtx, PointerShape, ScopeOptions,
-    TabWrap, clamp_offset, offset_rect,
+    EventResult, KeyChord, KeyCode, MeasuredComponent, MouseButton, MouseKind, PaintCtx,
+    PointerShape, ScopeOptions, TabWrap, clamp_offset, offset_rect,
 };
 use crate::text_width::{display_width_u16, wrap_to_width};
 use crate::theme::resolve_style;
@@ -71,6 +71,10 @@ struct DialogDims<'a> {
     footer_height: u16,
     footer_width: u16,
 }
+
+/// Whether the primary press under way started on the backdrop.
+#[derive(Default)]
+struct BackdropPress(bool);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct DialogLayout {
@@ -272,7 +276,9 @@ impl<S, M> fmt::Debug for DialogFooter<S, M> {
 /// must be unique across the three.
 ///
 /// Only the painted box participates in pointer routing, so a non-modal
-/// dialog does not block controls outside it.
+/// dialog does not block controls outside it — unless
+/// [`dismiss_on_backdrop`](Dialog::dismiss_on_backdrop) is set, which gives it
+/// its whole area.
 ///
 /// Standard actions need no manual measurement or placement:
 ///
@@ -297,6 +303,7 @@ pub struct Dialog<S, M> {
     offset: CellOffset,
     on_offset_change: Option<OnOffsetChangeFn<M>>,
     on_dismiss: Option<OnDismissFn<M>>,
+    dismiss_on_backdrop: bool,
     tab_wrap: TabWrap,
     style: Option<StyleFn>,
     /// The area the dialog was last declared in; drag offsets are clamped to it.
@@ -318,6 +325,7 @@ impl<S: 'static, M: 'static> fmt::Debug for Dialog<S, M> {
             .field("offset", &self.offset)
             .field("on_offset_change", &self.on_offset_change.is_some())
             .field("on_dismiss", &self.on_dismiss.is_some())
+            .field("dismiss_on_backdrop", &self.dismiss_on_backdrop)
             .field("tab_wrap", &self.tab_wrap)
             .field("style", &self.style.is_some())
             .field("paint_area", &self.paint_area)
@@ -342,6 +350,7 @@ impl<S: 'static, M: 'static> Dialog<S, M> {
             offset: CellOffset::default(),
             on_offset_change: None,
             on_dismiss: None,
+            dismiss_on_backdrop: false,
             tab_wrap: TabWrap::Wrap,
             style: None,
             paint_area: Rect::default(),
@@ -530,6 +539,33 @@ impl<S: 'static, M: 'static> Dialog<S, M> {
         self
     }
 
+    /// Make a click on the backdrop — a primary press and release anywhere in
+    /// the dialog's area outside its box — dismiss the dialog too, emitting
+    /// the [`on_dismiss`](Dialog::on_dismiss) message. Off by default, and
+    /// meaningful only with `on_dismiss` bound.
+    ///
+    /// Meant for a dialog declared with [`DeclareCtx::modal`], whose backdrop
+    /// already blocks the UI beneath: the dialog then takes pointer input over
+    /// its whole area rather than only its box. Presses inside the box reach
+    /// its children as before, and the end of a border drag never dismisses.
+    /// With a popup open inside the dialog, such as a [`Select`](crate::Select)
+    /// panel, the press closes the popup through its own dismissal before the
+    /// release dismisses the dialog, so both hear that they closed.
+    ///
+    /// ```
+    /// use ratcn::Dialog;
+    ///
+    /// # enum Msg { Close }
+    /// let _dialog: Dialog<(), Msg> = Dialog::new()
+    ///     .on_dismiss(|| Msg::Close)
+    ///     .dismiss_on_backdrop();
+    /// ```
+    #[must_use]
+    pub const fn dismiss_on_backdrop(mut self) -> Self {
+        self.dismiss_on_backdrop = true;
+        self
+    }
+
     /// Which key dismisses the dialog (default `Esc`).
     ///
     /// Only meaningful together with [`on_dismiss`](Dialog::on_dismiss), which
@@ -624,6 +660,10 @@ impl<S: 'static, M: 'static> Dialog<S, M> {
 
     fn drag_enabled(&self) -> bool {
         self.on_offset_change.is_some()
+    }
+
+    fn backdrop_dismisses(&self) -> bool {
+        self.dismiss_on_backdrop && self.on_dismiss.is_some()
     }
 }
 
@@ -720,6 +760,9 @@ impl<S: 'static, M: 'static> Component<S, M> for Dialog<S, M> {
     }
 
     fn interaction_area(&self, area: Rect, _state: &S) -> Rect {
+        if self.backdrop_dismisses() {
+            return area;
+        }
         dialog_layout(area, self.offset, &self.dims()).box_area
     }
 
@@ -738,9 +781,33 @@ impl<S: 'static, M: 'static> Component<S, M> for Dialog<S, M> {
         let Event::Mouse(mouse) = event else {
             return EventResult::Ignored;
         };
-        // EventCtx exposes the narrowed interaction area; paint_area retains
-        // the original allocation needed to clamp the app-owned offset.
-        let box_area = ctx.area();
+        // The box as declared; the interaction area is wider when the
+        // backdrop dismisses, and paint_area keeps the original allocation
+        // needed to clamp the app-owned offset.
+        let box_area = self.layout.box_area;
+        let backdrop =
+            self.backdrop_dismisses() && !box_area.contains(Position::new(mouse.column, mouse.row));
+        match mouse.kind {
+            MouseKind::Down(MouseButton::Left) => {
+                // Replace even a cancelled press, which never got a click.
+                ctx.transient::<BackdropPress>().0 = backdrop;
+                if backdrop {
+                    // Let the popup's outside-press hook fire, but keep the
+                    // focus fallback from taking the release for itself.
+                    return EventResult::Consumed;
+                }
+            }
+            MouseKind::Click(MouseButton::Left) => {
+                let pressed_backdrop = std::mem::take(&mut ctx.transient::<BackdropPress>().0);
+                if pressed_backdrop
+                    && backdrop
+                    && let Some(on_dismiss) = &self.on_dismiss
+                {
+                    return EventResult::Emit(on_dismiss());
+                }
+            }
+            _ => {}
+        }
         let can_start = self.drag_enabled() && is_border(box_area, mouse.column, mouse.row);
         // Anchor where the box is painted: after a resize the stored offset
         // can lie past the clamp, and the drag would not move until the
@@ -779,7 +846,9 @@ mod tests {
     use ratatui::layout::Size;
 
     use super::*;
-    use crate::runtime::{FocusState, KeyEvent, Modifiers, MouseButton, MouseKind, Ratcn};
+    use crate::runtime::{
+        FocusState, KeyEvent, Modifiers, MouseButton, MouseKind, PopupOptions, Ratcn,
+    };
     use crate::test_support::{Driver, key_with, mouse};
 
     #[derive(Default)]
@@ -793,6 +862,7 @@ mod tests {
         Focus(FocusState),
         Moved(CellOffset),
         Dismissed,
+        PopupClosed,
         Activated,
         First,
         Second,
@@ -1159,6 +1229,265 @@ mod tests {
         assert_eq!(driver.cell(8, 3).fg, style.title_foreground);
         assert_eq!(driver.cell(7, 4).bg, style.background);
         assert_eq!(driver.cell(8, 5).fg, style.description_foreground);
+    }
+
+    /// A modal dialog with a dismiss hook, a draggable border, and one action,
+    /// optionally dismissed by a click on its backdrop, and optionally holding
+    /// an open popup with a dismiss hook of its own.
+    fn render_backdrop_dialog(
+        driver: &mut Driver<State, Msg>,
+        state: &State,
+        backdrop: bool,
+        popup: bool,
+    ) {
+        let area = driver.area();
+        driver.render(state, |ctx| {
+            let dialog = Dialog::new()
+                .offset(state.offset)
+                .on_offset_change(Msg::Moved)
+                .on_dismiss(|| Msg::Dismissed)
+                .title("Confirm")
+                .content(1, move |ctx| {
+                    if popup {
+                        let at = Rect::new(ctx.area().x, ctx.area().y, 4, 1);
+                        ctx.popup(
+                            "panel",
+                            at,
+                            PopupOptions::default().on_dismiss(|| Msg::PopupClosed),
+                            |ctx| ctx.paint_widget(Paragraph::new("pick"), at),
+                        );
+                    }
+                })
+                .action("ok", crate::Button::new("OK").on_press(|| Msg::Activated));
+            let dialog = if backdrop {
+                dialog.dismiss_on_backdrop()
+            } else {
+                dialog
+            };
+            ctx.modal(ChildId::Static("dialog"), dialog, area);
+        });
+    }
+
+    /// A press and release of `button` at one cell, answering for the release.
+    fn click_at(
+        driver: &mut Driver<State, Msg>,
+        state: &State,
+        button: MouseButton,
+        column: u16,
+        row: u16,
+    ) -> (EventResult<Msg>, EventResult<Msg>) {
+        let press = driver.event(mouse(MouseKind::Down(button), column, row), state);
+        let release = driver.event(mouse(MouseKind::Up(button), column, row), state);
+        (press, release)
+    }
+
+    /// The opt-in: a click on the dimmed backdrop is the dismissal, as in
+    /// shadcn. Without it the modal layer swallows the click, as it always
+    /// has, so existing dialogs do not start closing on stray clicks.
+    #[test]
+    fn a_backdrop_click_dismisses_only_when_opted_in() {
+        let state = State::default();
+        for backdrop in [true, false] {
+            let mut driver = driver(60, 10);
+            render_backdrop_dialog(&mut driver, &state, backdrop, false);
+            for (column, row) in [(0, 0), (59, 9), (5, 3)] {
+                let (press, release) =
+                    click_at(&mut driver, &state, MouseButton::Left, column, row);
+                assert_eq!(press, EventResult::Consumed, "({column}, {row})");
+                assert_eq!(
+                    release == EventResult::Emit(Msg::Dismissed),
+                    backdrop,
+                    "backdrop {backdrop}, click at ({column}, {row}): {release:?}"
+                );
+            }
+        }
+    }
+
+    /// Only a click that starts on the backdrop dismisses: a press inside the
+    /// box that drifts out before its release is not one, whether it starts
+    /// in empty space or on a border nothing drags, and a border drag that
+    /// ends over the backdrop moves the dialog.
+    #[test]
+    fn a_press_inside_the_box_released_over_the_backdrop_does_not_dismiss() {
+        let state = State::default();
+        let mut driver = driver(60, 10);
+        render_backdrop_dialog(&mut driver, &state, true, false);
+        for (column, row) in [(20, 4), (6, 3)] {
+            driver.event(
+                mouse(MouseKind::Down(MouseButton::Left), column, row),
+                &state,
+            );
+            driver.event(mouse(MouseKind::Moved, 1, 1), &state);
+            assert_ne!(
+                driver.event(mouse(MouseKind::Up(MouseButton::Left), 1, 1), &state),
+                EventResult::Emit(Msg::Dismissed),
+                "pressed at ({column}, {row})"
+            );
+        }
+
+        // The same with a border nothing drags.
+        let mut fixed = self::driver(60, 10);
+        let area = fixed.area();
+        fixed.render(&state, |ctx| {
+            ctx.modal(
+                ChildId::Static("dialog"),
+                Dialog::new()
+                    .title("Confirm")
+                    .on_dismiss(|| Msg::Dismissed)
+                    .dismiss_on_backdrop(),
+                area,
+            );
+        });
+        fixed.event(mouse(MouseKind::Down(MouseButton::Left), 6, 3), &state);
+        fixed.event(mouse(MouseKind::Moved, 1, 1), &state);
+        assert_ne!(
+            fixed.event(mouse(MouseKind::Up(MouseButton::Left), 1, 1), &state),
+            EventResult::Emit(Msg::Dismissed)
+        );
+        // A press that starts on the backdrop still dismisses after it.
+        assert_eq!(
+            click_at(&mut fixed, &state, MouseButton::Left, 1, 1).1,
+            EventResult::Emit(Msg::Dismissed)
+        );
+    }
+
+    /// Only the primary button dismisses, as only it clicks a control.
+    #[test]
+    fn a_secondary_click_on_the_backdrop_does_not_dismiss() {
+        let state = State::default();
+        let mut driver = driver(60, 10);
+        render_backdrop_dialog(&mut driver, &state, true, false);
+        for button in [MouseButton::Right, MouseButton::Middle] {
+            let (_, release) = click_at(&mut driver, &state, button, 0, 0);
+            assert_ne!(release, EventResult::Emit(Msg::Dismissed), "{button:?}");
+        }
+    }
+
+    /// Opting in widens where the dialog takes the pointer, not what happens
+    /// inside its box: the box itself never dismisses, and its children are
+    /// still hit first.
+    #[test]
+    fn with_backdrop_dismissal_the_box_and_its_children_behave_as_before() {
+        let state = State::default();
+        let mut driver = driver(60, 10);
+        render_backdrop_dialog(&mut driver, &state, true, false);
+
+        let (_, release) = click_at(&mut driver, &state, MouseButton::Left, 20, 4);
+        assert_ne!(release, EventResult::Emit(Msg::Dismissed), "inside the box");
+        let (column, row) = (0..10)
+            .find_map(|row| {
+                let column = driver.row(row).find(" OK ")?;
+                Some((u16::try_from(column).ok()? + 1, row))
+            })
+            .expect("the action is painted");
+        assert_eq!(
+            click_at(&mut driver, &state, MouseButton::Left, column, row).1,
+            EventResult::Emit(Msg::Activated)
+        );
+    }
+
+    /// The backdrop is wherever the box is not, including where a dragged
+    /// box used to be.
+    #[test]
+    fn the_backdrop_follows_a_dragged_box() {
+        let state = State {
+            offset: CellOffset::new(20, 0),
+            ..State::default()
+        };
+        let mut driver = driver(80, 10);
+        render_backdrop_dialog(&mut driver, &state, true, false);
+        let left = (0..80)
+            .find(|&column| driver.cell(column, 4).symbol() == "│")
+            .expect("the box's left border");
+        assert!(left > 16, "the box moved right, to {left}");
+
+        let (_, release) = click_at(&mut driver, &state, MouseButton::Left, left - 1, 4);
+        assert_eq!(
+            release,
+            EventResult::Emit(Msg::Dismissed),
+            "left of the moved box"
+        );
+        let (_, release) = click_at(&mut driver, &state, MouseButton::Left, left + 2, 4);
+        assert_ne!(
+            release,
+            EventResult::Emit(Msg::Dismissed),
+            "inside the moved box"
+        );
+    }
+
+    /// The press closes the popup and the release closes the dialog. Even
+    /// when focus is parked, the release must not be spent moving focus
+    /// to the first control in the dialog instead.
+    #[test]
+    fn a_backdrop_click_closes_an_open_popup_before_the_dialog() {
+        for focus in [
+            FocusState::default(),
+            FocusState::none(),
+            FocusState::intent(["dialog", "gone"]),
+        ] {
+            let state = State {
+                focus,
+                ..State::default()
+            };
+            let mut driver = driver(60, 10);
+            render_backdrop_dialog(&mut driver, &state, true, true);
+            let press = driver.event(mouse(MouseKind::Down(MouseButton::Left), 0, 0), &state);
+            assert_eq!(press, EventResult::Emit(Msg::PopupClosed));
+
+            render_backdrop_dialog(&mut driver, &state, true, false);
+            let release = driver.event(mouse(MouseKind::Up(MouseButton::Left), 0, 0), &state);
+            assert_eq!(
+                release,
+                EventResult::Emit(Msg::Dismissed),
+                "{:?}",
+                state.focus
+            );
+        }
+    }
+
+    /// A cancelled press gets no click to clear its mark. A later press
+    /// inside the box must replace it even if the option is off at the time.
+    #[test]
+    fn a_cancelled_backdrop_press_cannot_dismiss_a_later_click() {
+        let state = State::default();
+        let mut driver = driver(60, 10);
+        render_backdrop_dialog(&mut driver, &state, true, false);
+        driver.event(mouse(MouseKind::Down(MouseButton::Left), 0, 0), &state);
+        driver.event(mouse(MouseKind::Exited, 0, 0), &state);
+
+        render_backdrop_dialog(&mut driver, &state, false, false);
+        driver.event(mouse(MouseKind::Down(MouseButton::Left), 20, 4), &state);
+        render_backdrop_dialog(&mut driver, &state, true, false);
+        assert_eq!(
+            driver.event(mouse(MouseKind::Up(MouseButton::Left), 0, 0), &state),
+            EventResult::Consumed
+        );
+    }
+
+    /// Without a dismiss hook there is nothing to emit, so the opt-in leaves
+    /// the dialog's pointer area at its box, and a non-modal dialog keeps
+    /// letting clicks through to what lies outside it.
+    #[test]
+    fn backdrop_dismissal_needs_a_dismiss_hook() {
+        let state = State::default();
+        let mut driver = Driver::<State, Msg>::new(60, 10);
+        let area = driver.area();
+        driver.render(&state, |ctx| {
+            ctx.component(
+                ChildId::Static("outside"),
+                crate::Button::new("Outside").on_press(|| Msg::Activated),
+                Rect::new(0, 0, 11, 1),
+            );
+            ctx.component(
+                ChildId::Static("dialog"),
+                Dialog::new().title("Confirm").dismiss_on_backdrop(),
+                area,
+            );
+        });
+        assert_eq!(
+            driver.event(mouse(MouseKind::Click(MouseButton::Left), 1, 0), &state),
+            EventResult::Emit(Msg::Activated)
+        );
     }
 
     #[test]
