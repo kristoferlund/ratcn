@@ -84,7 +84,7 @@ use ratatui_termina::TerminaBackend;
 use termina::{
     EventReader, PlatformTerminal, Terminal as _,
     escape::{
-        csi::{Csi, DecPrivateMode, DecPrivateModeCode, Mode},
+        csi::{Csi, DecPrivateMode, DecPrivateModeCode, Keyboard, KittyKeyboardFlags, Mode},
         osc::{Osc, Selection},
     },
 };
@@ -132,6 +132,12 @@ pub struct Session {
     /// What the terminal last said it looks like, once it has said anything.
     theme: Option<Theme>,
     modes: Vec<DecPrivateModeCode>,
+    /// Whether [`SessionOptions::key_releases`] asked for kitty keyboard
+    /// flags, which the session pushes once its modes are on.
+    key_releases: bool,
+    /// Whether the session pushed kitty keyboard flags, which exit owes a pop.
+    /// Shared with the panic hook, like `live`.
+    keyboard_pushed: Arc<AtomicBool>,
     /// Whether the panic hook still owes the terminal its modes: set once the
     /// session switches them on, cleared when it drops. The hook is
     /// process-global and outlives the session, so this is what keeps a later
@@ -183,10 +189,12 @@ pub enum TerminalProgress {
 /// mode it names.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[must_use]
+#[expect(clippy::struct_excessive_bools, reason = "independent opt-in modes")]
 pub struct SessionOptions {
     mouse: bool,
     paste: bool,
     adaptive: bool,
+    key_releases: bool,
 }
 
 impl SessionOptions {
@@ -196,6 +204,7 @@ impl SessionOptions {
             mouse: false,
             paste: false,
             adaptive: false,
+            key_releases: false,
         }
     }
 
@@ -221,6 +230,24 @@ impl SessionOptions {
     /// pause. [`Session::theme`] answers with what it said.
     pub const fn adaptive(mut self) -> Self {
         self.adaptive = true;
+        self
+    }
+
+    /// Report key releases, as
+    /// [`Event::KeyRelease`](crate::runtime::Event::KeyRelease), as well as
+    /// presses, for apps that track held keys.
+    ///
+    /// The session pushes kitty keyboard protocol flags on open and pops them
+    /// on exit, a panic included. Every key then arrives as an escape code,
+    /// which is what lets a terminal report a letter's release; Shift is
+    /// reported with the character it makes, so `A` stays `A`. Terminals
+    /// without the protocol ignore the request, and the app sees presses only.
+    ///
+    /// Text no single key names, from a dead key, a compose sequence, or an
+    /// input method, may not arrive as typed while the flags are on, so leave
+    /// this off in apps that take free text.
+    pub const fn key_releases(mut self) -> Self {
+        self.key_releases = true;
         self
     }
 }
@@ -290,6 +317,7 @@ impl Session {
         let pointer_pushed = Arc::new(AtomicBool::new(false));
         let progress_shown = Arc::new(AtomicBool::new(false));
         let title_pushed = Arc::new(AtomicBool::new(false));
+        let keyboard_pushed = Arc::new(AtomicBool::new(false));
         let program_status = Arc::default();
         output.set_panic_hook(panic_restore(
             Arc::clone(&live),
@@ -297,6 +325,7 @@ impl Session {
                 pointer: Arc::clone(&pointer_pushed),
                 progress: Arc::clone(&progress_shown),
                 title: Arc::clone(&title_pushed),
+                keyboard: Arc::clone(&keyboard_pushed),
                 program_status: Arc::clone(&program_status),
             },
             modes.clone(),
@@ -311,6 +340,8 @@ impl Session {
             watch,
             theme,
             modes,
+            key_releases: options.key_releases,
+            keyboard_pushed,
             live,
             pointer: PointerShape::Default,
             pointer_pushed,
@@ -548,6 +579,9 @@ impl Session {
     fn enable(mut self) -> io::Result<Self> {
         self.live.store(true, Ordering::Relaxed);
         set_modes(self.terminal.backend_mut(), &self.modes)?;
+        if self.key_releases {
+            push_keyboard(self.terminal.backend_mut(), &self.keyboard_pushed)?;
+        }
         Ok(self)
     }
 }
@@ -563,6 +597,7 @@ impl Drop for Session {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let _ = status::restore_records(self.terminal.backend_mut(), &mut records);
+        let _ = restore_keyboard(self.terminal.backend_mut(), &self.keyboard_pushed);
         let _ = restore_modes(self.terminal.backend_mut(), &self.modes);
     }
 }
@@ -785,6 +820,42 @@ fn restore_title(out: &mut impl io::Write, pushed: &AtomicBool) -> io::Result<()
     out.flush()
 }
 
+/// The kitty keyboard flags [`SessionOptions::key_releases`] pushes.
+///
+/// Event types alone report releases only for keys that send no text, so
+/// every key is reported as an escape code, which also disambiguates them.
+/// Alternate keys add the shifted character, without which termina would read
+/// Shift+a as a shifted `a` rather than `A`.
+const KEY_RELEASE_FLAGS: KittyKeyboardFlags = KittyKeyboardFlags::DISAMBIGUATE_ESCAPE_CODES
+    .union(KittyKeyboardFlags::REPORT_EVENT_TYPES)
+    .union(KittyKeyboardFlags::REPORT_ALTERNATE_KEYS)
+    .union(KittyKeyboardFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES);
+
+/// Push [`KEY_RELEASE_FLAGS`] onto the screen's keyboard stack. `pushed` is set
+/// first, so a write that fails part-way is still popped on exit.
+fn push_keyboard(out: &mut impl io::Write, pushed: &AtomicBool) -> io::Result<()> {
+    pushed.store(true, Ordering::Relaxed);
+    write!(
+        out,
+        "{}",
+        Csi::Keyboard(Keyboard::PushFlags(KEY_RELEASE_FLAGS))
+    )?;
+    out.flush()
+}
+
+/// Pop the pushed flags, once, before the alternate screen is left: each
+/// screen has its own stack, so a pop after it would take an entry the shell
+/// pushed on the main screen. Clearing `pushed` is what keeps a panic,
+/// restored by the hook and then again by the unwinding drop, from popping
+/// twice.
+fn restore_keyboard(out: &mut impl io::Write, pushed: &AtomicBool) -> io::Result<()> {
+    if !pushed.swap(false, Ordering::Relaxed) {
+        return Ok(());
+    }
+    write!(out, "{}", Csi::Keyboard(Keyboard::PopFlags(1)))?;
+    out.flush()
+}
+
 fn set_modes(out: &mut impl io::Write, modes: &[DecPrivateModeCode]) -> io::Result<()> {
     for &code in modes {
         let mode = DecPrivateMode::Code(code);
@@ -799,12 +870,14 @@ struct Owed {
     pointer: Arc<AtomicBool>,
     progress: Arc<AtomicBool>,
     title: Arc<AtomicBool>,
+    keyboard: Arc<AtomicBool>,
     program_status: Arc<Mutex<status::Records>>,
 }
 
 /// The panic hook's share of restoring: the pointer, the progress indicator,
-/// the title, the program status, and the modes, while `live` says a session still has them on,
-/// and nothing once it has ended — or never got that far.
+/// the title, the program status, the keyboard flags, and the modes, while
+/// `live` says a session still has them on, and nothing once it has ended — or
+/// never got that far.
 fn panic_restore<W: io::Write>(
     live: Arc<AtomicBool>,
     owed: Owed,
@@ -821,6 +894,7 @@ fn panic_restore<W: io::Write>(
             if let Ok(mut records) = owed.program_status.try_lock() {
                 let _ = status::restore_records(out, &mut records);
             }
+            let _ = restore_keyboard(out, &owed.keyboard);
             let _ = restore_modes(out, &modes);
         }
     }
@@ -851,8 +925,8 @@ mod tests {
     use super::{
         Arc, AtomicBool, DecPrivateModeCode as M, Duration, Instant, Mutex, Ordering, Owed,
         PointerShape, ProgramState, ProgramStatus, SessionEvent, SessionOptions, TerminalColors,
-        TerminalProgress, Watch, modes, panic_restore, pump, restore_modes, restore_pointer,
-        restore_progress, restore_title,
+        TerminalProgress, Watch, modes, panic_restore, pump, push_keyboard, restore_keyboard,
+        restore_modes, restore_pointer, restore_progress, restore_title,
         watch::{DEBOUNCE, IDLE},
         write_clipboard, write_pointer_shape, write_progress, write_title,
     };
@@ -975,6 +1049,7 @@ mod tests {
                 pointer: Arc::clone(&pushed),
                 progress: Arc::new(AtomicBool::new(false)),
                 title: Arc::new(AtomicBool::new(false)),
+                keyboard: Arc::new(AtomicBool::new(false)),
                 program_status: Arc::default(),
             },
             modes(SessionOptions::new().mouse(), false),
@@ -1326,6 +1401,7 @@ mod tests {
                 pointer: Arc::new(AtomicBool::new(true)),
                 progress: Arc::new(AtomicBool::new(true)),
                 title: Arc::new(AtomicBool::new(true)),
+                keyboard: Arc::new(AtomicBool::new(true)),
                 program_status: Arc::new(Mutex::new(Records::from([(
                     String::new(),
                     ProgramStatus::new(ProgramState::Working { progress: None }),
@@ -1338,9 +1414,9 @@ mod tests {
         hook(&mut during);
         assert!(
             during
-                .starts_with(b"\x1b]22;<\x1b\\\x1b]22;\x1b\\\x1b]9;4;0\x1b\\\x1b[23;2t\x1b]7501;state=idle\x1b\\\x1b[?1049l"),
-            "a live session's pointer, progress, title, program status, and modes are restored: \
-                 {during:?}"
+                .starts_with(b"\x1b]22;<\x1b\\\x1b]22;\x1b\\\x1b]9;4;0\x1b\\\x1b[23;2t\x1b]7501;state=idle\x1b\\\x1b[<1u\x1b[?1049l"),
+            "a live session's pointer, progress, title, program status, keyboard flags, and modes \
+                 are restored: {during:?}"
         );
 
         live.store(false, Ordering::Relaxed);
@@ -1350,5 +1426,119 @@ mod tests {
             after.is_empty(),
             "an ended session writes nothing: {after:?}"
         );
+    }
+
+    /// `CSI > 15 u` on the way in — disambiguation, event types, alternate
+    /// keys, and every key as an escape code — and `CSI < 1 u` once on the
+    /// way out, nothing for a session that never pushed.
+    #[test]
+    fn the_keyboard_flags_are_pushed_then_popped_once() {
+        let pushed = AtomicBool::new(false);
+        let mut written = Vec::new();
+        restore_keyboard(&mut written, &pushed).expect("a vector accepts every write");
+        assert!(written.is_empty(), "{written:?}");
+
+        push_keyboard(&mut written, &pushed).expect("a vector accepts every write");
+        restore_keyboard(&mut written, &pushed).expect("a vector accepts every write");
+        restore_keyboard(&mut written, &pushed).expect("a vector accepts every write");
+        assert_eq!(written, b"\x1b[>15u\x1b[<1u");
+    }
+
+    /// A panic restores in the hook and then again as the session unwinds.
+    /// The flags are popped once, and before the alternate screen is left:
+    /// each screen keeps its own stack, so a pop after it would take an entry
+    /// the shell pushed.
+    #[test]
+    fn a_panic_then_the_drop_pop_the_keyboard_flags_once_on_the_alternate_screen() {
+        let live = Arc::new(AtomicBool::new(true));
+        let pushed = Arc::new(AtomicBool::new(true));
+        let session_modes = modes(SessionOptions::new().key_releases(), false);
+        let hook = panic_restore::<Vec<u8>>(
+            Arc::clone(&live),
+            Owed {
+                pointer: Arc::new(AtomicBool::new(false)),
+                progress: Arc::new(AtomicBool::new(false)),
+                title: Arc::new(AtomicBool::new(false)),
+                keyboard: Arc::clone(&pushed),
+                program_status: Arc::default(),
+            },
+            session_modes.clone(),
+        );
+
+        let mut written = Vec::new();
+        hook(&mut written);
+        // What `Drop` does next, on the same terminal.
+        live.store(false, Ordering::Relaxed);
+        restore_keyboard(&mut written, &pushed).expect("a vector accepts every write");
+        restore_modes(&mut written, &session_modes).expect("a vector accepts every write");
+
+        let written = String::from_utf8(written).expect("escape sequences are ASCII");
+        assert_eq!(written.matches("\x1b[<1u").count(), 1, "{written:?}");
+        assert!(
+            written.starts_with("\x1b[<1u\x1b[?1049l"),
+            "the pop comes before the screen is left: {written:?}"
+        );
+    }
+
+    /// What a kitty-protocol terminal sends under the pushed flags, read the
+    /// way the session reads it and converted for the runtime. Releases of
+    /// text keys arrive, and every key an app already handles still means
+    /// what it did — Shift+a is still `A`, Ctrl+C still Ctrl+C.
+    #[test]
+    fn keys_under_the_pushed_flags_still_mean_what_they_did() {
+        use crate::runtime::{Event, KeyCode, KeyEvent, Modifiers};
+
+        let read = |bytes: &str| {
+            let mut parser = termina::Parser::default();
+            parser.parse(bytes.as_bytes(), false);
+            let event = parser.pop().expect("one sequence is one event");
+            assert!(parser.pop().is_none(), "{bytes:?} is one event");
+            Event::try_from(event).ok()
+        };
+        let press = |code| Some(Event::Key(KeyEvent::new(code)));
+        let release = |code| Some(Event::KeyRelease(KeyEvent::new(code)));
+        let ctrl = |code| {
+            Some(Event::Key(KeyEvent {
+                code,
+                modifiers: Modifiers {
+                    ctrl: true,
+                    ..Modifiers::NONE
+                },
+            }))
+        };
+        let shift = |code| {
+            Some(Event::Key(KeyEvent {
+                code,
+                modifiers: Modifiers {
+                    shift: true,
+                    ..Modifiers::NONE
+                },
+            }))
+        };
+
+        for (sent, expected) in [
+            ("\x1b[119u", press(KeyCode::Char('w'))),
+            ("\x1b[119;1:2u", press(KeyCode::Char('w'))),
+            ("\x1b[119;1:3u", release(KeyCode::Char('w'))),
+            ("\x1b[32u", press(KeyCode::Char(' '))),
+            ("\x1b[97:65;2u", press(KeyCode::Char('A'))),
+            ("\x1b[49:33;2u", press(KeyCode::Char('!'))),
+            ("\x1b[13u", press(KeyCode::Enter)),
+            ("\x1b[13;1:3u", release(KeyCode::Enter)),
+            ("\x1b[9u", press(KeyCode::Tab)),
+            ("\x1b[9;2u", shift(KeyCode::BackTab)),
+            ("\x1b[127u", press(KeyCode::Backspace)),
+            ("\x1b[27u", press(KeyCode::Esc)),
+            ("\x1b[99;5u", ctrl(KeyCode::Char('c'))),
+            ("\x1b[A", press(KeyCode::Up)),
+            ("\x1b[1;1:3A", release(KeyCode::Up)),
+            ("\x1b[3;1:3~", release(KeyCode::Delete)),
+            // Modifier keys are reported too, and have no place in the
+            // runtime's vocabulary.
+            ("\x1b[57441;2u", None),
+            ("\x1b[57441;1:3u", None),
+        ] {
+            assert_eq!(read(sent), expected, "{sent:?}");
+        }
     }
 }
