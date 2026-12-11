@@ -92,6 +92,9 @@ impl App {
     }
 
     fn update(&mut self, msg: Msg) {
+        // Paused, the world takes no input: the scene holds still under the
+        // pointer, and nothing queues up to happen on resume.
+        let live = !self.state.paused;
         let fireworks = self.state.scene == FIREWORKS;
         let world = &mut self.state.world;
         match msg {
@@ -100,22 +103,22 @@ impl App {
             Msg::TogglePause => self.state.paused = !self.state.paused,
             // Motion with no button held also ends a burn whose release
             // landed off the canvas, where it never saw it.
-            Msg::Hover(x, y) => {
+            Msg::Hover(x, y) if live => {
                 world.pointer = Some((x, y));
                 world.burning = false;
             }
-            Msg::Burn(x, y) => {
+            Msg::Burn(x, y) if live => {
                 world.pointer = Some((x, y));
                 world.burning = true;
             }
             Msg::BurnEnd => world.burning = false,
-            Msg::Launch(x, y) if fireworks => world.launch(x, y),
-            Msg::Volley if fireworks => {
+            Msg::Launch(x, y) if live && fireworks => world.launch(x, y),
+            Msg::Volley if live && fireworks => {
                 for _ in 0..5 {
                     world.launch_anywhere();
                 }
             }
-            Msg::Launch(..) | Msg::Volley => {}
+            Msg::Hover(..) | Msg::Burn(..) | Msg::Launch(..) | Msg::Volley => {}
         }
     }
 
