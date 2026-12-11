@@ -1,6 +1,6 @@
 //! A one-of-many control that cycles: it shows the current option between
-//! two markers, and every act — a click, Enter, Space, an arrow — advances
-//! to the next one; a click on the `<` and the Left arrow go back.
+//! two markers, and a click, Enter, Space, or Right advances to the next one;
+//! a click on the `<`, Left, `h`, and Ctrl+P go back.
 //!
 //! ```text
 //! < Medium >
@@ -227,8 +227,9 @@ type OnChangeFn<M> = Rc<dyn Fn(usize) -> M>;
 type StyleFn = Rc<dyn Fn(&Theme) -> CycleStyle>;
 
 /// A control that cycles through its options in place: it shows the current
-/// value between its markers, and every click, <kbd>Enter</kbd>, <kbd>Space</kbd>,
-/// <kbd>Right</kbd>/<kbd>l</kbd>, or <kbd>Ctrl+N</kbd> advances to the next,
+/// value between its markers, and every click, <kbd>Enter</kbd>,
+/// <kbd>Space</kbd>, <kbd>Right</kbd>/<kbd>l</kbd>, or <kbd>Ctrl+N</kbd>
+/// advances to the next,
 /// wrapping at the end. <kbd>Left</kbd>/<kbd>h</kbd> walks backward, as does
 /// <kbd>Ctrl+P</kbd>. Home and End step nothing: a ring has no ends.
 /// Shift belongs to the app, so Shift+Space passes through untouched.
