@@ -1,5 +1,6 @@
-//! A one-of-many control that cycles: it shows the current option, and every
-//! act — a click, Enter, Space, an arrow — advances to the next one.
+//! A one-of-many control that cycles: it shows the current option between
+//! two markers, and every act — a click, Enter, Space, an arrow — advances
+//! to the next one; a click on the `<` and the Left arrow go back.
 //!
 //! ```text
 //! < Medium >
@@ -225,8 +226,8 @@ type ReadSelectedFn<S> = Rc<dyn Fn(&S) -> usize>;
 type OnChangeFn<M> = Rc<dyn Fn(usize) -> M>;
 type StyleFn = Rc<dyn Fn(&Theme) -> CycleStyle>;
 
-/// A control that cycles through its options in place: the current value is
-/// all it shows, and every click, <kbd>Enter</kbd>, <kbd>Space</kbd>,
+/// A control that cycles through its options in place: it shows the current
+/// value between its markers, and every click, <kbd>Enter</kbd>, <kbd>Space</kbd>,
 /// <kbd>Right</kbd>/<kbd>l</kbd>, or <kbd>Ctrl+N</kbd> advances to the next,
 /// wrapping at the end. <kbd>Left</kbd>/<kbd>h</kbd> walks backward, as does
 /// <kbd>Ctrl+P</kbd>. Home and End step nothing: a ring has no ends.
@@ -314,6 +315,14 @@ impl<S, M> Cycle<S, M> {
             .max()
             .unwrap_or(0)
             .saturating_add(self.chrome_width())
+    }
+
+    /// Whether a value area this wide paints the markers: they need their
+    /// own columns and the field either side of the value, or are dropped.
+    /// Paint and hit-testing both ask this, so a click never answers to a
+    /// marker that is not shown.
+    fn shows_markers(&self, width: u16) -> bool {
+        width >= self.chrome_width()
     }
 
     /// Columns around the value: the field either side, and the markers.
@@ -458,9 +467,11 @@ impl<S: 'static, M: 'static> Component<S, M> for Cycle<S, M> {
             Event::Mouse(mouse) => match mouse.kind {
                 MouseKind::Click(MouseButton::Left) => {
                     // The previous marker steps back; the rest steps on.
-                    let left = self.value_area(ctx.area(), state).x;
+                    let value = self.value_area(ctx.area(), state);
                     let marker = text_width::display_width_u16(&self.previous_marker);
-                    let backward = mouse.column >= left && mouse.column < left + marker;
+                    let backward = self.shows_markers(value.width)
+                        && mouse.column >= value.x
+                        && mouse.column < value.x + marker;
                     self.step(backward, state)
                 }
                 _ => EventResult::Ignored,
@@ -998,6 +1009,29 @@ mod tests {
         assert_eq!(
             paint(CycleWidget::new("Small").markers("", "")),
             "  Small  "
+        );
+    }
+
+    /// Too narrow for its markers, a Cycle paints the value alone, and a
+    /// click where the `<` would be steps forward like any other.
+    #[test]
+    fn a_cycle_too_narrow_for_its_markers_drops_them_for_paint_and_clicks_alike() {
+        let mut driver = driver();
+        let state = State {
+            size: 1,
+            ..State::default()
+        };
+        driver.render(&state, |ctx| {
+            ctx.component(
+                ChildId::Static("size"),
+                Cycle::new(SIZES).selection(|state: &State| state.size, Msg::Size),
+                Rect::new(2, 2, 3, 1),
+            );
+        });
+        assert_eq!(driver.row(2).trim(), "Med");
+        assert_eq!(
+            driver.event(mouse(MouseKind::Click(MouseButton::Left), 2, 2), &state),
+            EventResult::Emit(Msg::Size(2))
         );
     }
 

@@ -4,8 +4,9 @@ description: "A one-of-many control for Ratatui apps that cycles in place: it sh
 
 # Cycle
 
-A one-of-many control that cycles through its options in place. It shows only
-the current option, and each press advances to the next, wrapping at the end.
+A one-of-many control that cycles through its options in place. It shows the
+current option between `<` and `>`, and each press advances to the next,
+wrapping at the end.
 It suits settings rows, where a column of values should read as values rather
 than as a wall of chrome.
 
@@ -72,8 +73,8 @@ ctx.component(
 ```
 
 For layouts that reserve space instead, `Cycle::width()` (and
-`MeasuredComponent`) return the widest option plus its padding: the columns no
-value ever outgrows.
+`MeasuredComponent`) return the widest option plus its padding and markers: the
+columns no value ever outgrows.
 
 ## Where a Checkbox ends
 
@@ -118,7 +119,8 @@ colors.
 |---|---|
 | `Enter` `Space` &nbsp;`→` `l` &nbsp;`Ctrl+N` | Next option, wrapping to the first |
 | `←` `h` &nbsp;`Ctrl+P` | Previous option, wrapping to the last |
-| Left click | Next option |
+| Left click on `<` | Previous option |
+| Left click elsewhere | Next option |
 
 Mouse input needs capture enabled in the host. See [Mouse input](../concepts/mouse).
 

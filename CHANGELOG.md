@@ -10,8 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - `Cycle` shows `<` and `>` around its value by default, so it no longer looks
-  like a button; a click on the `<` steps back. `.markers("", "")` restores
-  the old look.
+  like a button, and is two columns wider; a click on the `<` steps back. The
+  new `markers` builder chooses others, and `.markers("", "")` restores the
+  old look.
 
 ### Added
 
