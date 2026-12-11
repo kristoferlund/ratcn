@@ -785,27 +785,28 @@ impl<S: 'static, M: 'static> Component<S, M> for Dialog<S, M> {
         // backdrop dismisses, and paint_area keeps the original allocation
         // needed to clamp the app-owned offset.
         let box_area = self.layout.box_area;
-        // A click that both pressed and released on the backdrop. Not the
-        // press alone: the press routes like any other, so a popup open
-        // inside the dialog hears it as its own dismissal first, and the
-        // app's open flag for it is cleared before the dialog goes. Not the
-        // release alone: a press inside the box that drifts out is not one.
-        if self.backdrop_dismisses()
-            && let Some(on_dismiss) = &self.on_dismiss
-        {
-            let outside = !box_area.contains(Position::new(mouse.column, mouse.row));
-            match mouse.kind {
-                MouseKind::Down(MouseButton::Left) => {
-                    ctx.transient::<BackdropPress>().0 = outside;
+        let backdrop =
+            self.backdrop_dismisses() && !box_area.contains(Position::new(mouse.column, mouse.row));
+        match mouse.kind {
+            MouseKind::Down(MouseButton::Left) => {
+                // Replace even a cancelled press, which never got a click.
+                ctx.transient::<BackdropPress>().0 = backdrop;
+                if backdrop {
+                    // Let the popup's outside-press hook fire, but keep the
+                    // focus fallback from taking the release for itself.
+                    return EventResult::Consumed;
                 }
-                // Every click takes the mark, whether or not it dismisses.
-                MouseKind::Click(MouseButton::Left)
-                    if std::mem::take(&mut ctx.transient::<BackdropPress>().0) && outside =>
+            }
+            MouseKind::Click(MouseButton::Left) => {
+                let pressed_backdrop = std::mem::take(&mut ctx.transient::<BackdropPress>().0);
+                if pressed_backdrop
+                    && backdrop
+                    && let Some(on_dismiss) = &self.on_dismiss
                 {
                     return EventResult::Emit(on_dismiss());
                 }
-                _ => {}
             }
+            _ => {}
         }
         let can_start = self.drag_enabled() && is_border(box_area, mouse.column, mouse.row);
         // Anchor where the box is painted: after a resize the stored offset
@@ -1414,20 +1415,53 @@ mod tests {
         );
     }
 
-    /// A popup open inside the dialog hears the backdrop press as its own
-    /// dismissal before the release dismisses the dialog. Were the dialog to
-    /// answer the press itself, its message would win over the popup's hook,
-    /// and the app's open flag for the popup would be left set (a Select
-    /// would reopen with the dialog).
+    /// The press closes the popup and the release closes the dialog. Even
+    /// when focus is parked, the release must not be spent moving focus
+    /// to the first control in the dialog instead.
     #[test]
     fn a_backdrop_click_closes_an_open_popup_before_the_dialog() {
+        for focus in [
+            FocusState::default(),
+            FocusState::none(),
+            FocusState::intent(["dialog", "gone"]),
+        ] {
+            let state = State {
+                focus,
+                ..State::default()
+            };
+            let mut driver = driver(60, 10);
+            render_backdrop_dialog(&mut driver, &state, true, true);
+            let press = driver.event(mouse(MouseKind::Down(MouseButton::Left), 0, 0), &state);
+            assert_eq!(press, EventResult::Emit(Msg::PopupClosed));
+
+            render_backdrop_dialog(&mut driver, &state, true, false);
+            let release = driver.event(mouse(MouseKind::Up(MouseButton::Left), 0, 0), &state);
+            assert_eq!(
+                release,
+                EventResult::Emit(Msg::Dismissed),
+                "{:?}",
+                state.focus
+            );
+        }
+    }
+
+    /// A cancelled press gets no click to clear its mark. A later press
+    /// inside the box must replace it even if the option is off at the time.
+    #[test]
+    fn a_cancelled_backdrop_press_cannot_dismiss_a_later_click() {
         let state = State::default();
         let mut driver = driver(60, 10);
-        render_backdrop_dialog(&mut driver, &state, true, true);
+        render_backdrop_dialog(&mut driver, &state, true, false);
+        driver.event(mouse(MouseKind::Down(MouseButton::Left), 0, 0), &state);
+        driver.event(mouse(MouseKind::Exited, 0, 0), &state);
 
-        let (press, release) = click_at(&mut driver, &state, MouseButton::Left, 0, 0);
-        assert_eq!(press, EventResult::Emit(Msg::PopupClosed));
-        assert_eq!(release, EventResult::Emit(Msg::Dismissed));
+        render_backdrop_dialog(&mut driver, &state, false, false);
+        driver.event(mouse(MouseKind::Down(MouseButton::Left), 20, 4), &state);
+        render_backdrop_dialog(&mut driver, &state, true, false);
+        assert_eq!(
+            driver.event(mouse(MouseKind::Up(MouseButton::Left), 0, 0), &state),
+            EventResult::Consumed
+        );
     }
 
     /// Without a dismiss hook there is nothing to emit, so the opt-in leaves
