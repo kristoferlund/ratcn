@@ -37,10 +37,22 @@ The selection is app-owned and arrives through `.selection(read, on_change)`:
 the user moved to. Without the binding the Cycle paints but is not focusable
 and answers no events.
 
+## The markers
+
+A Cycle shows `<` and `>` either side of its value, `< Medium >`, so it reads
+as something that cycles rather than a button that does one thing. A click on
+the `<` steps back; a click anywhere else steps on. Choose other markers, or
+none at all:
+
+```rust
+Cycle::new(["Small", "Medium", "Large"]).markers("‹", "›")
+Cycle::new(["Small", "Medium", "Large"]).markers("", "") // the value alone
+```
+
 ## Settings rows
 
 The value sits in a subtle field at rest, which brightens while hovered or
-focused. A Cycle is exactly as wide as the text it shows, in
+focused. A Cycle is exactly as wide as the text it shows and its markers, in
 both paint and hit target, so the fill hugs the value instead of stretching
 across the row.
 

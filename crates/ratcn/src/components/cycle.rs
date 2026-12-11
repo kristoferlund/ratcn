@@ -2,7 +2,7 @@
 //! act — a click, Enter, Space, an arrow — advances to the next one.
 //!
 //! ```text
-//! Medium
+//! < Medium >
 //! ```
 //!
 //! A Cycle is the settings-row control for more than two options. Two options
@@ -11,7 +11,9 @@
 //!
 //! The value sits in a subtle field at rest, then brightens while hovered or
 //! focused; it mutes while disabled. That resting field hints that the value
-//! is clickable without competing with the setting label.
+//! is clickable without competing with the setting label, and the `<` and
+//! `>` markers either side say it cycles rather than presses, which is what
+//! sets it apart from a button.
 
 use std::{fmt, rc::Rc};
 
@@ -19,7 +21,7 @@ use ratatui::{
     buffer::Buffer,
     layout::{Alignment, Rect, Size},
     style::{Color, Style},
-    text::Line,
+    text::{Line, Span},
     widgets::Widget,
 };
 
@@ -35,6 +37,9 @@ use crate::{
     text_width,
     theme::resolve_style,
 };
+
+/// The default markers either side of the value: they say "this cycles".
+const DEFAULT_MARKERS: (&str, &str) = ("<", ">");
 
 /// A cycle's colors, sharing the List's three background states.
 ///
@@ -119,6 +124,8 @@ impl CycleStyle {
 #[derive(Debug)]
 pub struct CycleWidget<'a> {
     value: &'a str,
+    previous_marker: &'a str,
+    next_marker: &'a str,
     focused: bool,
     hovered: bool,
     disabled: bool,
@@ -131,6 +138,8 @@ impl<'a> CycleWidget<'a> {
     pub const fn new(value: &'a str) -> Self {
         Self {
             value,
+            previous_marker: DEFAULT_MARKERS.0,
+            next_marker: DEFAULT_MARKERS.1,
             focused: false,
             hovered: false,
             disabled: false,
@@ -149,6 +158,15 @@ impl<'a> CycleWidget<'a> {
     #[must_use]
     pub const fn style(mut self, style: CycleStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    /// The markers at either edge: `<` and `>` by default. Pass `""` for
+    /// both to paint the value alone.
+    #[must_use]
+    pub const fn markers(mut self, previous: &'a str, next: &'a str) -> Self {
+        self.previous_marker = previous;
+        self.next_marker = next;
         self
     }
 
@@ -182,9 +200,24 @@ impl Widget for CycleWidget<'_> {
         let style = self
             .style
             .resolve(self.focused, self.hovered, self.disabled);
-        Line::from(filled_middle(self.value, area.width as usize))
-            .style(style)
-            .render(area, buf);
+        // The markers hold the edges and the value centers between them,
+        // with a column of field either side of it.
+        let markers = text_width::display_width(self.previous_marker)
+            + text_width::display_width(self.next_marker);
+        if markers + 2 > usize::from(area.width) {
+            Line::from(filled_middle(self.value, area.width as usize))
+                .style(style)
+                .render(area, buf);
+            return;
+        }
+        let middle = usize::from(area.width) - markers;
+        Line::from(vec![
+            Span::raw(self.previous_marker),
+            Span::raw(filled_middle(self.value, middle)),
+            Span::raw(self.next_marker),
+        ])
+        .style(style)
+        .render(area, buf);
     }
 }
 
@@ -201,13 +234,17 @@ type StyleFn = Rc<dyn Fn(&Theme) -> CycleStyle>;
 ///
 /// The row paints in a subtle field at rest, then brightens on hover or
 /// focus, so a column of cycles reads as values without hiding that each one
-/// is actionable.
+/// is actionable. `<` and `>` either side of the value say it cycles; a click
+/// on the `<` steps backward, anywhere else forward. Change them, or turn
+/// them off, with [`markers`](Self::markers).
 ///
 /// The selection lives in app state and arrives through
 /// [`selection`](Self::selection) as an index; without that binding the Cycle
 /// paints but is not focusable and answers no events.
 pub struct Cycle<S, M> {
     options: Vec<String>,
+    previous_marker: String,
+    next_marker: String,
     selection: Option<(ReadSelectedFn<S>, OnChangeFn<M>)>,
     disabled: bool,
     style: Option<StyleFn>,
@@ -219,6 +256,7 @@ impl<S, M> fmt::Debug for Cycle<S, M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Cycle")
             .field("options", &self.options)
+            .field("markers", &(&self.previous_marker, &self.next_marker))
             .field("selection", &self.selection.is_some())
             .field("disabled", &self.disabled)
             .field("style", &self.style.is_some())
@@ -232,11 +270,23 @@ impl<S, M> Cycle<S, M> {
     pub fn new(options: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
             options: options.into_iter().map(Into::into).collect(),
+            previous_marker: DEFAULT_MARKERS.0.to_owned(),
+            next_marker: DEFAULT_MARKERS.1.to_owned(),
             selection: None,
             disabled: false,
             style: None,
             align: Alignment::Left,
         }
+    }
+
+    /// The markers either side of the value: `<` and `>` by default, which
+    /// tell a cycle from a button. Any strings work; `""` for both paints the
+    /// value alone. A click on the previous marker steps backward.
+    #[must_use]
+    pub fn markers(mut self, previous: impl Into<String>, next: impl Into<String>) -> Self {
+        self.previous_marker = previous.into();
+        self.next_marker = next.into();
+        self
     }
 
     /// Which edge of the declared area the value hugs; left by default.
@@ -251,10 +301,11 @@ impl<S, M> Cycle<S, M> {
         self
     }
 
-    /// The columns that fit every option as painted — the widest value plus
-    /// its column of field on either side — so an area reserved from this
-    /// never truncates and never shifts as the value cycles. What the Cycle
-    /// paints each frame is narrower: exactly its current value, padded.
+    /// The columns that fit every option as painted — the widest value, its
+    /// column of field on either side, and the markers — so an area reserved
+    /// from this never truncates and never shifts as the value cycles. What
+    /// the Cycle paints each frame is narrower: exactly its current value,
+    /// padded and marked.
     #[must_use]
     pub fn width(&self) -> u16 {
         self.options
@@ -262,6 +313,13 @@ impl<S, M> Cycle<S, M> {
             .map(|option| text_width::display_width_u16(option))
             .max()
             .unwrap_or(0)
+            .saturating_add(self.chrome_width())
+    }
+
+    /// Columns around the value: the field either side, and the markers.
+    fn chrome_width(&self) -> u16 {
+        text_width::display_width_u16(&self.previous_marker)
+            .saturating_add(text_width::display_width_u16(&self.next_marker))
             .saturating_add(2)
     }
 
@@ -305,7 +363,7 @@ impl<S, M> Cycle<S, M> {
     /// wide as the value it shows, no wider.
     fn value_area(&self, area: Rect, state: &S) -> Rect {
         let value = self.current(state).map_or(0, text_width::display_width_u16);
-        let width = value.saturating_add(2).min(area.width);
+        let width = value.saturating_add(self.chrome_width()).min(area.width);
         let x = self.aligned_x(area, width);
         crate::geometry::fixed_height(Rect { x, width, ..area }, 1)
     }
@@ -381,6 +439,7 @@ impl<S: 'static, M: 'static> Component<S, M> for Cycle<S, M> {
         };
         let style = resolve_style(self.style.as_deref(), ctx.theme, CycleStyle::from_theme);
         let widget = CycleWidget::new(value)
+            .markers(&self.previous_marker, &self.next_marker)
             .focused(ctx.focused())
             .hovered(ctx.hovered() && self.can_act())
             .disabled(self.disabled)
@@ -391,18 +450,19 @@ impl<S: 'static, M: 'static> Component<S, M> for Cycle<S, M> {
         }
     }
 
-    fn handle_event(
-        &mut self,
-        event: &Event,
-        state: &S,
-        _ctx: &mut EventCtx<'_>,
-    ) -> EventResult<M> {
+    fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
         if !self.can_act() {
             return EventResult::Ignored;
         }
         match event {
             Event::Mouse(mouse) => match mouse.kind {
-                MouseKind::Click(MouseButton::Left) => self.step(false, state),
+                MouseKind::Click(MouseButton::Left) => {
+                    // The previous marker steps back; the rest steps on.
+                    let left = self.value_area(ctx.area(), state).x;
+                    let marker = text_width::display_width_u16(&self.previous_marker);
+                    let backward = mouse.column >= left && mouse.column < left + marker;
+                    self.step(backward, state)
+                }
                 _ => EventResult::Ignored,
             },
             Event::Key(key) => self.handle_key(*key, state),
@@ -874,18 +934,20 @@ mod tests {
     }
 
     /// The component measures the columns that fit every option as painted —
-    /// padding included — so a layout reserved from it never truncates and
-    /// never shifts as the value cycles.
+    /// padding and markers included — so a layout reserved from it never
+    /// truncates and never shifts as the value cycles.
     #[test]
-    fn the_component_measures_its_widest_option_with_its_padding() {
+    fn the_component_measures_its_widest_option_with_its_padding_and_markers() {
         let cycle: Cycle<State, Msg> =
             Cycle::new(SIZES).selection(|state: &State| state.size, Msg::Size);
         assert_eq!(
             cycle.width(),
-            8,
-            "\"Medium\" is the widest option, plus a column either side"
+            10,
+            "\"Medium\" is the widest option, plus a column and a marker either side"
         );
-        assert_eq!(cycle.measure(), Size::new(8, 1));
+        assert_eq!(cycle.measure(), Size::new(10, 1));
+        let bare: Cycle<State, Msg> = Cycle::new(SIZES).markers("", "");
+        assert_eq!(bare.width(), 8, "without markers, the padding alone");
 
         let medium = State {
             size: 1,
@@ -900,7 +962,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cycle_pads_its_current_value_by_one_column_on_each_side() {
+    fn a_cycle_pads_its_current_value_inside_its_markers() {
         let cycle: Cycle<State, Msg> = Cycle::new(SIZES)
             .selection(|state: &State| state.size, Msg::Size)
             .align(Alignment::Right);
@@ -911,8 +973,56 @@ mod tests {
 
         assert_eq!(
             cycle.value_area(Rect::new(2, 2, 20, 1), &medium),
-            Rect::new(14, 2, 8, 1),
-            "a six-column value receives one visible field column on either side"
+            Rect::new(12, 2, 10, 1),
+            "a six-column value receives a field column and a marker on either side"
+        );
+    }
+
+    /// The markers are what tell a cycle from a button, so they are there
+    /// unless asked away, and they hold the edges of the field.
+    #[test]
+    fn a_cycle_shows_its_markers_by_default_and_paints_bare_without_them() {
+        let paint = |widget: CycleWidget<'_>| {
+            let area = Rect::new(0, 0, 9, 1);
+            let mut buffer = Buffer::empty(area);
+            widget.render(area, &mut buffer);
+            (0..9)
+                .map(|x| buffer.cell((x, 0)).expect("cell").symbol().to_owned())
+                .collect::<String>()
+        };
+        assert_eq!(paint(CycleWidget::new("Small")), "< Small >");
+        assert_eq!(
+            paint(CycleWidget::new("Small").markers("‹", "›")),
+            "‹ Small ›"
+        );
+        assert_eq!(
+            paint(CycleWidget::new("Small").markers("", "")),
+            "  Small  "
+        );
+    }
+
+    /// The previous marker steps back, so the markers work as well as tell.
+    #[test]
+    fn a_click_on_the_previous_marker_steps_back_and_anywhere_else_forward() {
+        let mut driver = driver();
+        let state = State {
+            size: 1,
+            ..State::default()
+        };
+        render(&mut driver, &state);
+        // "< Medium >" at x = 2: the `<` is column 2, the `>` column 11.
+        let click = |column| mouse(MouseKind::Click(MouseButton::Left), column, 2);
+        assert_eq!(
+            driver.event(click(2), &state),
+            EventResult::Emit(Msg::Size(0))
+        );
+        assert_eq!(
+            driver.event(click(6), &state),
+            EventResult::Emit(Msg::Size(2))
+        );
+        assert_eq!(
+            driver.event(click(11), &state),
+            EventResult::Emit(Msg::Size(2))
         );
     }
 

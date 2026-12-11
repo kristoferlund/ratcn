@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `Cycle` shows `<` and `>` around its value by default, so it no longer looks
+  like a button; a click on the `<` steps back. `.markers("", "")` restores
+  the old look.
+
 ### Added
 
 - `Ratcn::step_focus` returns the next or previous target in Tab order from a
