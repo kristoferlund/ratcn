@@ -13,31 +13,41 @@ use std::{f64::consts::TAU, time::Duration};
 
 use ratatui::{
     buffer::Buffer,
-    layout::{Margin, Rect},
+    layout::{Constraint, Layout, Margin, Rect},
     style::{Color, Style},
     text::Line,
-    widgets::{Clear, Widget},
+    widgets::{Block, Clear},
 };
 use ratcn::{
-    Button, Canvas, CanvasMouse, Cycle, Pixels, Theme,
+    Button, Canvas, Cycle, Pixels, Theme,
     runtime::{
         Event, EventResult, FocusState, KeyCode, MouseButton, MouseKind, PointerShape, Ratcn,
     },
 };
 
+/// The scenes, in the order the toolbar cycles through them.
 const SCENES: [&str; 3] = ["Fireworks", "Plasma", "Fire"];
+const FIREWORKS: usize = 0;
+const PLASMA: usize = 1;
+const FIRE: usize = 2;
 const HINTS: [&str; 3] = [
     "click to launch · space for a volley",
     "move the pointer to bend it",
     "drag to set it alight",
 ];
+
 /// The simulation advances in fixed ticks, whatever the frame rate, so a slow
 /// frame shows a later moment rather than a slower world.
 const TICK: f64 = 1.0 / 60.0;
 /// The most ticks one frame catches up on. A tab coming back from the
 /// background should resume, not fast-forward through the minutes it missed.
 const MAX_TICKS_PER_FRAME: u32 = 5;
-const GRAVITY: f64 = 60.0;
+/// Pull on a spark, in pixels per second per second.
+const GRAVITY: f64 = 21.0;
+/// Seconds a spark burns white before settling into its hue.
+const HOT: f64 = 1.2;
+
+type Rgb = (f64, f64, f64);
 
 #[derive(Default)]
 struct AppState {
@@ -47,12 +57,17 @@ struct AppState {
     world: World,
 }
 
+/// What the app does with input: the canvas's pointer events arrive already
+/// read as intents, in pixels.
 #[derive(Clone)]
 enum Msg {
     Focus(FocusState),
     Scene(usize),
     TogglePause,
-    Pointer(CanvasMouse),
+    Hover(f64, f64),
+    Burn(f64, f64),
+    Release,
+    Launch(f64, f64),
     Volley,
 }
 
@@ -73,50 +88,40 @@ impl App {
     }
 
     fn update(&mut self, msg: Msg) {
+        let fireworks = self.state.scene == FIREWORKS;
         let world = &mut self.state.world;
         match msg {
             Msg::Focus(focus) => self.state.focus = focus,
             Msg::Scene(scene) => self.state.scene = scene,
             Msg::TogglePause => self.state.paused = !self.state.paused,
-            Msg::Volley => {
+            // Motion with no button held also ends a burn whose release
+            // landed off the canvas, where it never saw it.
+            Msg::Hover(x, y) => {
+                world.pointer = Some((x, y));
+                world.burning = false;
+            }
+            Msg::Burn(x, y) => {
+                world.pointer = Some((x, y));
+                world.burning = true;
+            }
+            Msg::Release => world.burning = false,
+            Msg::Launch(x, y) if fireworks => world.launch(x, y),
+            Msg::Volley if fireworks => {
                 for _ in 0..5 {
-                    let x = world.random_range(0.15, 0.85) * f64::from(world.width);
-                    let y = world.random_range(0.1, 0.45) * f64::from(world.height);
-                    world.launch(x, y);
+                    world.launch_anywhere();
                 }
             }
-            Msg::Pointer(mouse) => {
-                let at = (f64::from(mouse.x), f64::from(mouse.y));
-                match mouse.kind {
-                    // Motion with no button held also ends a burn whose
-                    // release landed off the canvas, where it never saw it.
-                    MouseKind::Moved => {
-                        world.pointer = Some(at);
-                        world.pressing = false;
-                    }
-                    MouseKind::Drag(MouseButton::Left) => {
-                        world.pointer = Some(at);
-                        world.pressing = true;
-                    }
-                    MouseKind::Up(_) => world.pressing = false,
-                    MouseKind::Click(MouseButton::Left) => world.launch(at.0, at.1),
-                    _ => {}
-                }
-            }
+            Msg::Launch(..) | Msg::Volley => {}
         }
     }
 
     /// Run the ticks the clock says are due.
     fn advance(&mut self) {
         let now = demo_shared::monotonic_time().as_secs_f64();
-        let mut ticks = 0;
+        let backlog = f64::from(MAX_TICKS_PER_FRAME) * TICK;
+        self.simulated = self.simulated.max(now - backlog);
         while self.simulated + TICK <= now {
             self.simulated += TICK;
-            ticks += 1;
-            if ticks > MAX_TICKS_PER_FRAME {
-                self.simulated = now;
-                break;
-            }
             if !self.state.paused {
                 self.state.world.step(self.state.scene);
             }
@@ -145,71 +150,75 @@ impl demo_shared::Demo for App {
     }
 
     fn draw(&mut self, buffer: &mut Buffer, area: Rect, theme: &Theme) {
-        // The canvas covers the whole area, so its grid is known before
-        // rendering, and the world simulates at the size it will be shown.
-        let grid = Pixels::for_area(area);
-        self.state.world.resize(grid.width(), grid.height());
+        // The canvas covers the whole area, two half-block pixels to a cell,
+        // so the world simulates at the size it will be shown.
+        self.state
+            .world
+            .resize(area.width, area.height.saturating_mul(2));
         self.advance();
 
         let state = &self.state;
         self.ratcn.render_into(buffer, area, state, theme, |ctx| {
-            let canvas = Canvas::new(|state: &AppState, pixels: &mut Pixels| match state.scene {
-                0 => state.world.draw_fireworks(pixels),
-                1 => state.world.draw_plasma(pixels),
-                _ => state.world.draw_fire(pixels),
+            let canvas = Canvas::new(|state: &AppState, pixels: &mut Pixels| {
+                let world = &state.world;
+                match state.scene {
+                    FIREWORKS => world.draw_fireworks(pixels),
+                    PLASMA => world.draw_plasma(pixels),
+                    _ => world.draw_fire(pixels),
+                }
             })
-            // A press is left unanswered, so it focuses the canvas for Space.
             .on_mouse(|mouse| {
-                (!matches!(mouse.kind, MouseKind::Down(_))).then_some(Msg::Pointer(mouse))
+                let (x, y) = (f64::from(mouse.x), f64::from(mouse.y));
+                match mouse.kind {
+                    MouseKind::Moved => Some(Msg::Hover(x, y)),
+                    MouseKind::Drag(MouseButton::Left) => Some(Msg::Burn(x, y)),
+                    MouseKind::Up(_) => Some(Msg::Release),
+                    MouseKind::Click(MouseButton::Left) => Some(Msg::Launch(x, y)),
+                    // A press is left unanswered, so it focuses the canvas
+                    // for Space.
+                    _ => None,
+                }
             })
             .on_key(|key| (key.code == KeyCode::Char(' ')).then_some(Msg::Volley));
             ctx.component("canvas", canvas, area);
 
             // Declared after the canvas, so it paints over the pixels.
             let scene = Cycle::new(SCENES).selection(|s: &AppState| s.scene, Msg::Scene);
+            // Sized for "Pause", the longer label, so nothing shifts on a
+            // click.
+            let pause_width = Button::<Msg>::new("Pause").width();
             let pause = Button::new(if state.paused { "Play" } else { "Pause" })
                 .secondary()
                 .on_press(|| Msg::TogglePause);
-            let hint = HINTS[state.scene];
-            // Sized for the longest hint, so the toolbar holds still as the
+            // As wide as the longest hint, so the toolbar holds still as the
             // scene changes.
-            let longest_hint = HINTS
-                .iter()
-                .map(|hint| hint.chars().count())
-                .max()
-                .unwrap_or(0);
-            let inner_width = scene.width() + 1 + pause.width() + 2 + longest_hint as u16;
-            let toolbar = Rect::new(area.x + 2, area.y + 1, inner_width + 4, 3).intersection(area);
-            let inner = toolbar.inner(Margin::new(2, 1));
-            let scene_area = Rect {
-                width: scene.width(),
-                height: 1,
-                ..inner
-            };
-            let pause_area = Rect {
-                x: scene_area.right() + 1,
-                width: pause.width(),
-                height: 1,
-                ..inner
-            };
-            let hint_area = Rect {
-                x: pause_area.right() + 2,
-                width: inner.right().saturating_sub(pause_area.right() + 2),
-                height: 1,
-                ..inner
-            };
-            ctx.paint(move |ctx| {
-                let (surface, muted) = (ctx.theme.surface, ctx.theme.muted_foreground);
-                ctx.with_buffer(toolbar, |area, buf| {
-                    // Clear, not just a background: a background alone would
-                    // leave the canvas's half-block glyphs showing through.
-                    Clear.render(area, buf);
-                    buf.set_style(area, Style::default().bg(surface));
-                    Line::from(hint)
-                        .style(Style::default().fg(muted))
-                        .render(hint_area, buf);
-                });
-            });
+            let hint_width = HINTS.iter().map(|hint| Line::from(*hint).width()).max();
+            let hint_width = u16::try_from(hint_width.unwrap_or(0)).unwrap_or(u16::MAX);
+            let [scene_area, pause_area, hint_area] = Layout::horizontal([
+                Constraint::Length(scene.width()),
+                Constraint::Length(pause_width),
+                Constraint::Length(hint_width),
+            ])
+            .spacing(2)
+            .areas(Rect::new(area.x + 4, area.y + 2, area.width, 1));
+            let toolbar = Rect {
+                width: hint_area.right() - scene_area.x,
+                ..scene_area
+            }
+            .outer(Margin::new(2, 1))
+            .intersection(area);
+
+            // Clear, not just a background: a background alone would leave
+            // the canvas's half-block glyphs showing through.
+            ctx.paint_widget(Clear, toolbar);
+            ctx.paint_widget(
+                Block::new().style(Style::default().bg(theme.surface)),
+                toolbar,
+            );
+            ctx.paint_widget(
+                Line::from(HINTS[state.scene]).style(Style::default().fg(theme.muted_foreground)),
+                hint_area,
+            );
             ctx.component("scene", scene, scene_area);
             ctx.component("pause", pause, pause_area);
         });
@@ -248,7 +257,7 @@ struct World {
     /// Fire scene: heat per pixel, 0 to 1, row-major.
     heat: Vec<f64>,
     pointer: Option<(f64, f64)>,
-    pressing: bool,
+    burning: bool,
 }
 
 impl Default for World {
@@ -263,7 +272,7 @@ impl Default for World {
             next_launch: 0.5,
             heat: Vec::new(),
             pointer: None,
-            pressing: false,
+            burning: false,
         }
     }
 }
@@ -305,8 +314,15 @@ impl World {
         });
     }
 
+    /// Send a rocket to burst somewhere in the upper sky.
+    fn launch_anywhere(&mut self) {
+        let x = self.random_range(0.1, 0.9) * f64::from(self.width);
+        let y = self.random_range(0.1, 0.45) * f64::from(self.height);
+        self.launch(x, y);
+    }
+
     fn burst(&mut self, x: f64, y: f64, hue: f64) {
-        let count = 70 + (self.random() * 50.0) as usize;
+        let count = self.random_range(70.0, 120.0) as usize;
         let power = self.random_range(28.0, 46.0);
         for _ in 0..count {
             let angle = self.random() * TAU;
@@ -329,8 +345,8 @@ impl World {
     fn step(&mut self, scene: usize) {
         self.time += TICK;
         match scene {
-            0 => self.step_fireworks(),
-            2 => self.step_fire(),
+            FIREWORKS => self.step_fireworks(),
+            FIRE => self.step_fire(),
             _ => {}
         }
     }
@@ -338,9 +354,7 @@ impl World {
     fn step_fireworks(&mut self) {
         if self.time >= self.next_launch {
             self.next_launch = self.time + self.random_range(0.6, 1.6);
-            let x = self.random_range(0.1, 0.9) * f64::from(self.width);
-            let y = self.random_range(0.12, 0.4) * f64::from(self.height);
-            self.launch(x, y);
+            self.launch_anywhere();
         }
         let mut bursts = Vec::new();
         self.rockets.retain_mut(|rocket| {
@@ -356,7 +370,7 @@ impl World {
             self.burst(x, y, hue);
         }
         for spark in &mut self.sparks {
-            spark.vy += GRAVITY * 0.35 * TICK;
+            spark.vy += GRAVITY * TICK;
             // Air drag, so a burst blooms fast and then hangs.
             spark.vx *= 0.975;
             spark.vy *= 0.975;
@@ -375,10 +389,9 @@ impl World {
             return;
         }
         for x in 0..width {
-            let flicker = self.random_range(0.75, 1.0);
-            self.heat[(height - 1) * width + x] = flicker;
+            self.heat[(height - 1) * width + x] = self.random_range(0.75, 1.0);
         }
-        if self.pressing
+        if self.burning
             && let Some((px, py)) = self.pointer
         {
             for _ in 0..40 {
@@ -389,16 +402,15 @@ impl World {
                 }
             }
         }
-        // The flames should reach about two thirds of the way up, whatever
-        // the canvas height.
-        let cooling = 1.6 / height as f64;
+        // The flames reach about two thirds of the way up, whatever the
+        // canvas height.
+        let cooling = 3.2 / height as f64;
         for y in 0..height - 1 {
             for x in 0..width {
                 let below = self.heat[(y + 1) * width + x];
                 let drift = (self.random() * 3.0) as usize;
                 let to = (x + width + 1 - drift) % width;
-                let cooled = below - self.random() * cooling * 2.0;
-                self.heat[y * width + to] = cooled.max(0.0);
+                self.heat[y * width + to] = (below - self.random() * cooling).max(0.0);
             }
         }
     }
@@ -407,35 +419,36 @@ impl World {
         let (width, height) = (i32::from(pixels.width()), i32::from(pixels.height()));
         // A night sky, darkest overhead, warming toward the horizon.
         for y in 0..height {
-            let t = f64::from(y) / f64::from(height.max(1));
-            let sky = mix((5.0, 6.0, 20.0), (48.0, 22.0, 58.0), t * t);
-            for x in 0..width {
-                pixels.set(x, y, rgb(sky));
-            }
+            let t = f64::from(y) / f64::from(height);
+            let sky = lerp((5.0, 6.0, 20.0), (48.0, 22.0, 58.0), t * t);
+            pixels.fill_rect(0, y, width, 1, rgb(sky));
         }
         // Stars, placed by hashing their index so they hold still, twinkling
         // out of phase.
-        for star in 0..(width * height / 140) {
-            let hash = mix_bits(star as u64);
-            let x = (hash % width.max(1) as u64) as i32;
-            let y = ((hash >> 32) % (height.max(1) as u64 * 2 / 3).max(1)) as i32;
+        let (wide, high) = (u64::from(pixels.width()), u64::from(pixels.height()));
+        for star in 0..wide * high / 140 {
+            let spot = hash(star);
+            let x = (spot % wide) as i32;
+            let y = ((spot >> 32) % (high * 2 / 3).max(1)) as i32;
             let twinkle = 0.5 + 0.5 * (self.time * 2.0 + star as f64).sin();
             let level = 70.0 + 150.0 * twinkle;
             pixels.set(x, y, rgb((level, level, level * 1.1)));
         }
         // A skyline along the bottom, so the bursts have somewhere to be.
         let mut x = 0;
-        let mut building = 0u64;
-        while x < width {
-            building += 1;
-            let hash = building.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 24;
-            let w = 4 + (hash % 9) as i32;
-            let h = 4 + ((hash >> 8) % (height as u64 / 5).max(1)) as i32;
+        for building in 0.. {
+            if x >= width {
+                break;
+            }
+            let shape = hash(building);
+            let w = 4 + (shape % 9) as i32;
+            let h = 4 + ((shape >> 8) % (high / 5).max(1)) as i32;
             pixels.fill_rect(x, height - h, w, h, Color::Rgb(8, 6, 14));
-            // A few lit windows.
+            // A lit window about one time in four.
             for wy in (height - h + 2..height - 1).step_by(3) {
                 for wx in (x + 1..x + w - 1).step_by(2) {
-                    if (hash >> ((wx + wy) % 30)) & 3 == 0 {
+                    if hash(building << 32 | u64::from((wx + wy).unsigned_abs())).is_multiple_of(4)
+                    {
                         pixels.set(wx, wy, Color::Rgb(250, 200, 110));
                     }
                 }
@@ -444,29 +457,20 @@ impl World {
         }
         for rocket in &self.rockets {
             let (x, y) = (rocket.x as i32, rocket.y as i32);
-            pixels.line(
-                x,
-                y,
-                (rocket.x - rocket.vx * 0.06) as i32,
-                (rocket.y - rocket.vy * 0.06) as i32,
-                Color::Rgb(160, 120, 80),
-            );
+            let tail_x = (rocket.x - rocket.vx * 0.06) as i32;
+            let tail_y = (rocket.y - rocket.vy * 0.06) as i32;
+            pixels.line(x, y, tail_x, tail_y, Color::Rgb(160, 120, 80));
             pixels.set(x, y, Color::Rgb(255, 240, 200));
         }
         for spark in &self.sparks {
-            let fade = (spark.life / 1.2).min(1.0);
             // Young sparks burn white-hot, then settle into their hue and fade.
-            let heat = ((spark.life - 1.2) * 2.0).clamp(0.0, 1.0);
-            let color = mix(hsv(spark.hue, 0.85, 1.0), (255.0, 255.0, 255.0), heat);
-            let color = (color.0 * fade, color.1 * fade, color.2 * fade);
-            let trail = (spark.x - spark.vx * 0.05, spark.y - spark.vy * 0.05);
-            pixels.line(
-                trail.0 as i32,
-                trail.1 as i32,
-                spark.x as i32,
-                spark.y as i32,
-                rgb(color),
-            );
+            let fade = (spark.life / HOT).min(1.0);
+            let heat = ((spark.life - HOT) * 2.0).clamp(0.0, 1.0);
+            let (r, g, b) = lerp(hsv(spark.hue, 0.85, 1.0), (255.0, 255.0, 255.0), heat);
+            let tail_x = (spark.x - spark.vx * 0.05) as i32;
+            let tail_y = (spark.y - spark.vy * 0.05) as i32;
+            let color = rgb((r * fade, g * fade, b * fade));
+            pixels.line(tail_x, tail_y, spark.x as i32, spark.y as i32, color);
         }
     }
 
@@ -479,7 +483,7 @@ impl World {
         for y in 0..height {
             for x in 0..width {
                 let (fx, fy) = (f64::from(x), f64::from(y));
-                let distance = ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt();
+                let distance = (fx - cx).hypot(fy - cy);
                 let v = (fx * 0.055 + t).sin()
                     + (fy * 0.09 - t * 1.3).sin()
                     + ((fx + fy) * 0.035 + t * 0.7).sin()
@@ -487,30 +491,25 @@ impl World {
                 // A cosine palette: each channel a phase-shifted wave of v.
                 let phase = v * 0.25 + t * 0.05;
                 let channel = |offset: f64| 255.0 * (0.5 + 0.5 * (TAU * (phase + offset)).cos());
-                pixels.set(
-                    i32::from(x),
-                    i32::from(y),
-                    rgb((channel(0.0), channel(0.33), channel(0.67))),
-                );
+                let color = rgb((channel(0.0), channel(0.33), channel(0.67)));
+                pixels.set(i32::from(x), i32::from(y), color);
             }
         }
     }
 
     fn draw_fire(&self, pixels: &mut Pixels) {
-        let width = usize::from(self.width);
-        pixels.fill(Color::Rgb(10, 4, 4));
-        for (index, &heat) in self.heat.iter().enumerate() {
-            if heat > 0.02 {
-                let (x, y) = (index % width, index / width);
-                pixels.set(x as i32, y as i32, rgb(fire(heat)));
+        let rows = self.heat.chunks(usize::from(self.width).max(1));
+        for (y, row) in (0..).zip(rows) {
+            for (x, &heat) in (0..).zip(row) {
+                pixels.set(x, y, rgb(fire_color(heat)));
             }
         }
     }
 }
 
 /// Black through red, orange, and yellow to white.
-fn fire(heat: f64) -> (f64, f64, f64) {
-    const STOPS: [(f64, (f64, f64, f64)); 5] = [
+fn fire_color(heat: f64) -> Rgb {
+    const STOPS: [(f64, Rgb); 5] = [
         (0.0, (10.0, 4.0, 4.0)),
         (0.3, (140.0, 20.0, 8.0)),
         (0.55, (235.0, 90.0, 10.0)),
@@ -524,18 +523,19 @@ fn fire(heat: f64) -> (f64, f64, f64) {
         .unwrap_or(STOPS.len() - 1)
         .max(1);
     let ((a, from), (b, to)) = (STOPS[upper - 1], STOPS[upper]);
-    mix(from, to, (heat - a) / (b - a))
+    lerp(from, to, (heat - a) / (b - a))
 }
 
-/// Splitmix64's finalizer: scatters consecutive numbers across all 64 bits.
-fn mix_bits(mut z: u64) -> u64 {
+/// Splitmix64's finalizer: scatters consecutive numbers across all 64 bits,
+/// so anything placed by index looks random and holds still.
+fn hash(mut z: u64) -> u64 {
     z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     z ^ (z >> 31)
 }
 
-fn mix(from: (f64, f64, f64), to: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
+fn lerp(from: Rgb, to: Rgb, t: f64) -> Rgb {
     (
         from.0 + (to.0 - from.0) * t,
         from.1 + (to.1 - from.1) * t,
@@ -543,19 +543,15 @@ fn mix(from: (f64, f64, f64), to: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
     )
 }
 
-fn hsv(hue: f64, saturation: f64, value: f64) -> (f64, f64, f64) {
+fn hsv(hue: f64, saturation: f64, value: f64) -> Rgb {
     let channel = |n: f64| {
         let k = (n + hue.rem_euclid(1.0) * 6.0) % 6.0;
-        value * (1.0 - saturation * k.min(4.0 - k).clamp(0.0, 1.0))
+        255.0 * value * (1.0 - saturation * k.min(4.0 - k).clamp(0.0, 1.0))
     };
-    (
-        channel(5.0) * 255.0,
-        channel(3.0) * 255.0,
-        channel(1.0) * 255.0,
-    )
+    (channel(5.0), channel(3.0), channel(1.0))
 }
 
-fn rgb((r, g, b): (f64, f64, f64)) -> Color {
+fn rgb((r, g, b): Rgb) -> Color {
     let channel = |v: f64| v.clamp(0.0, 255.0) as u8;
     Color::Rgb(channel(r), channel(g), channel(b))
 }
