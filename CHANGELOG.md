@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Ratcn::step_focus` returns the next or previous target in Tab order from a
+  given `FocusState`, so apps can bind their own traversal keys without
+  changing the default key bindings.
+
 ## [0.1.1] - 2026-11-29
 
 ### Added

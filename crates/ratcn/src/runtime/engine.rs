@@ -2442,6 +2442,29 @@ impl<State, Msg> Ratcn<State, Msg> {
             .flatten()
     }
 
+    /// The next or previous target in Tab order on the last rendered surface,
+    /// or `None` if the step would not move focus.
+    ///
+    /// [`Step::Forward`] follows Tab order and [`Step::Backward`] reverses it.
+    /// Both respect [`TabWrap`] and stay inside an open modal. Unlike sending
+    /// Tab through [`handle_event`](Self::handle_event), this query never
+    /// dispatches a key to components or emits a message. The app stores the
+    /// returned [`FocusState`] as it would one from a focus message.
+    ///
+    /// `None` means: nothing has rendered yet, nothing else can hold focus, or
+    /// the step leaves the tree under [`TabWrap::Escape`].
+    #[must_use]
+    pub fn step_focus(&self, focus: &FocusState, step: Step) -> Option<FocusState> {
+        if !self.has_rendered {
+            return None;
+        }
+        let focus = self.surface.resolve_focus(focus);
+        match self.surface.next_focus(&focus, step, &self.root_options) {
+            FocusAdvance::Move(next) => (next != focus).then_some(next),
+            FocusAdvance::Consumed | FocusAdvance::Ignored => None,
+        }
+    }
+
     /// Whether the last successful render declared a modal.
     ///
     /// This reflects what was *painted*, which is not always what the app
