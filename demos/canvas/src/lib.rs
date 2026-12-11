@@ -44,11 +44,13 @@ const TICK: f64 = 1.0 / 60.0;
 const MAX_TICKS_PER_FRAME: u32 = 5;
 /// Pull on a spark, in pixels per second per second.
 const GRAVITY: f64 = 21.0;
-/// Seconds a spark burns white before settling into its hue.
+/// Seconds of life left when a spark has cooled from white into its hue and
+/// starts to fade.
 const HOT: f64 = 1.2;
 
 /// How the canvas packs pixels into cells. The world is simulated at the
-/// size this gives, so try `CanvasMarker::Octant` for four times the pixels.
+/// size this gives, so try `CanvasMarker::Octant` for four times the pixels;
+/// the scenes are measured in pixels, so they then look smaller.
 const MARKER: CanvasMarker = CanvasMarker::HalfBlock;
 
 type Rgb = (f64, f64, f64);
@@ -95,25 +97,19 @@ impl App {
         // Paused, the world takes no input: the scene holds still under the
         // pointer, and nothing queues up to happen on resume.
         let live = !self.state.paused;
-        let fireworks = self.state.scene == FIREWORKS;
         let world = &mut self.state.world;
         match msg {
             Msg::Focus(focus) => self.state.focus = focus,
             Msg::Scene(scene) => self.state.scene = scene,
             Msg::TogglePause => self.state.paused = !self.state.paused,
-            // Motion with no button held also ends a burn whose release
-            // landed off the canvas, where it never saw it.
-            Msg::Hover(x, y) if live => {
-                world.pointer = Some((x, y));
-                world.burning = false;
-            }
+            Msg::Hover(x, y) if live => world.pointer = Some((x, y)),
             Msg::Burn(x, y) if live => {
                 world.pointer = Some((x, y));
                 world.burning = true;
             }
             Msg::BurnEnd => world.burning = false,
-            Msg::Launch(x, y) if live && fireworks => world.launch(x, y),
-            Msg::Volley if live && fireworks => {
+            Msg::Launch(x, y) if live => world.launch(x, y),
+            Msg::Volley if live => {
                 for _ in 0..5 {
                     world.launch_anywhere();
                 }
@@ -167,6 +163,7 @@ impl demo_shared::Demo for App {
         self.advance();
 
         let state = &self.state;
+        let scene = state.scene;
         self.ratcn.render_into(buffer, area, state, theme, |ctx| {
             let canvas = Canvas::new(|state: &AppState, pixels: &mut Pixels| {
                 let world = &state.world;
@@ -177,20 +174,31 @@ impl demo_shared::Demo for App {
                 }
             })
             .marker(MARKER)
-            .on_mouse(|mouse| {
+            // The two ways a canvas hears the pointer.
+            .on_mouse(move |mouse| {
                 let (x, y) = (f64::from(mouse.x), f64::from(mouse.y));
-                match mouse.kind {
-                    MouseKind::Moved => Some(Msg::Hover(x, y)),
-                    MouseKind::Drag(MouseButton::Left) => Some(Msg::Burn(x, y)),
-                    MouseKind::DragEnd(MouseButton::Left) => Some(Msg::BurnEnd),
-                    MouseKind::Click(MouseButton::Left) => Some(Msg::Launch(x, y)),
-                    // The press is left unanswered, so it focuses the canvas
-                    // for Space, and so is the release, which the runtime
-                    // turns into the click or the drag's end above.
+                let left = MouseButton::Left;
+                match (scene, mouse.kind) {
+                    (_, MouseKind::Moved) => Some(Msg::Hover(x, y)),
+                    // A stroke: answering the press captures the pointer, so
+                    // the drag and its release report here, even off the
+                    // canvas.
+                    (FIRE, MouseKind::Down(button) | MouseKind::Drag(button)) if button == left => {
+                        Some(Msg::Burn(x, y))
+                    }
+                    (FIRE, MouseKind::Up(button)) if button == left => Some(Msg::BurnEnd),
+                    // A click: the press is left unanswered, so it also
+                    // focuses the canvas for Space, and the runtime makes the
+                    // click from the release.
+                    (FIREWORKS, MouseKind::Click(button)) if button == left => {
+                        Some(Msg::Launch(x, y))
+                    }
                     _ => None,
                 }
             })
-            .on_key(|key| (key.code == KeyCode::Char(' ')).then_some(Msg::Volley));
+            .on_key(move |key| {
+                (scene == FIREWORKS && key.code == KeyCode::Char(' ')).then_some(Msg::Volley)
+            });
             ctx.component("canvas", canvas, area);
 
             // Declared after the canvas, so it paints over the pixels.
@@ -204,19 +212,22 @@ impl demo_shared::Demo for App {
             let hint =
                 Line::from(HINTS[state.scene]).style(Style::default().fg(theme.muted_foreground));
             let hint_width = u16::try_from(hint.width()).unwrap_or(u16::MAX);
+            // One row of controls, padded into a bar set in from the corner.
+            let row = Rect {
+                height: 1,
+                ..area.inner(Margin::new(4, 2))
+            };
             let [scene_area, pause_area, hint_area] = Layout::horizontal([
                 Constraint::Length(scene_width),
                 Constraint::Length(pause.width()),
                 Constraint::Length(hint_width),
             ])
             .spacing(2)
-            .areas(Rect::new(area.x + 4, area.y + 2, area.width, 1));
-            let toolbar = Rect {
-                width: hint_area.right() - scene_area.x,
-                ..scene_area
-            }
-            .outer(Margin::new(2, 1))
-            .intersection(area);
+            .areas(row);
+            let toolbar = scene_area
+                .union(hint_area)
+                .outer(Margin::new(2, 1))
+                .intersection(area);
 
             // Clear, not just a background: a background alone would leave
             // the canvas's half-block glyphs showing through.
@@ -232,7 +243,8 @@ impl demo_shared::Demo for App {
             // Paused, a plain box over the frozen scene: text and pixels on
             // one screen.
             if state.paused {
-                let card = area.centered(Constraint::Length(14), Constraint::Length(3));
+                // The word, a space either side, and the border.
+                let card = area.centered(Constraint::Length(12), Constraint::Length(3));
                 ctx.paint_widget(Clear, card);
                 ctx.paint_widget(
                     Paragraph::new("PAUSED")
@@ -461,11 +473,9 @@ impl World {
             pixels.set(x, y, rgb((level, level, level * 1.1)));
         }
         // A skyline along the bottom, so the bursts have somewhere to be.
-        let mut x = 0;
-        for building in 0.. {
-            if x >= width {
-                break;
-            }
+        let (mut x, mut building) = (0, 0);
+        while x < width {
+            building += 1;
             let shape = hash(building);
             let w = 4 + (shape % 9) as i32;
             let h = 4 + ((shape >> 8) % (high / 5).max(1)) as i32;
@@ -473,8 +483,8 @@ impl World {
             // A lit window about one time in four.
             for wy in (height - h + 2..height - 1).step_by(3) {
                 for wx in (x + 1..x + w - 1).step_by(2) {
-                    if hash(building << 32 | u64::from((wx + wy).unsigned_abs())).is_multiple_of(4)
-                    {
+                    let window = building << 32 | u64::from((wx + wy).unsigned_abs());
+                    if hash(window).is_multiple_of(4) {
                         pixels.set(wx, wy, Color::Rgb(250, 200, 110));
                     }
                 }

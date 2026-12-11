@@ -6,7 +6,7 @@ description: "A pixel drawing surface for Ratatui apps: two half-block pixels pe
 
 A drawing surface made of pixels. Every cell holds two of them, stacked
 vertically and drawn as a half-block (`▀`), each in its own color, so a canvas
-40 cells wide and 15 rows tall is an 80 × 30 pixel grid.
+40 cells wide and 15 rows tall is a 40 × 30 pixel grid.
 
 <div class="ratcn-preview-window" style="--ratcn-preview-height: 420px">
   <div class="ratcn-preview-chrome" aria-hidden="true">
@@ -94,7 +94,7 @@ message, or `None` to let the event pass.
 
 A terminal reports the pointer by cell, not by pixel, so `x` and `y` are the
 cell's top-left pixel: with half blocks, `y` is always the upper of the cell's
-two pixels.
+two pixels, and with octants `x` is a multiple of two and `y` of four.
 
 A press you answer with a message captures the pointer until its release, so a
 drag that leaves the canvas keeps reporting, with coordinates past its edges.
@@ -147,5 +147,6 @@ See
 [`Canvas`](https://docs.rs/ratcn/latest/ratcn/struct.Canvas.html),
 [`Pixels`](https://docs.rs/ratcn/latest/ratcn/struct.Pixels.html),
 [`CanvasMouse`](https://docs.rs/ratcn/latest/ratcn/struct.CanvasMouse.html),
+[`CanvasMarker`](https://docs.rs/ratcn/latest/ratcn/enum.CanvasMarker.html),
 and [`CanvasWidget`](https://docs.rs/ratcn/latest/ratcn/struct.CanvasWidget.html)
 on docs.rs for the full API.

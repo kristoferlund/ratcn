@@ -6,12 +6,12 @@
 //! ```
 //!
 //! Every cell shows two pixels stacked vertically, each in its own color, so
-//! a 40 × 15 cell area is an 80 × 30 pixel grid, or packs eight with the
-//! [`Octant`](CanvasMarker::Octant) marker. That is all this is: a grid
-//! of [`Pixels`] you draw into with points, lines, rectangles, and circles,
-//! and a component that paints it and reports the pointer in pixel
-//! coordinates. Sprites, collision, and timing belong to whatever is built on
-//! top.
+//! a 40 × 15 cell area is a 40 × 30 pixel grid; the
+//! [`Octant`](CanvasMarker::Octant) marker packs eight pixels into a cell
+//! instead. That is all this is: a grid of [`Pixels`] you draw into with
+//! points, lines, rectangles, and circles, and a component that paints it and
+//! reports the pointer in pixel coordinates. Sprites, collision, and timing
+//! belong to whatever is built on top.
 //!
 //! A pixel left unset is transparent: what was painted beneath shows through,
 //! and anything declared after the canvas paints over it, so ordinary
@@ -366,6 +366,10 @@ impl Widget for CanvasWidget<'_> {
     }
 }
 
+/// A cell's symbol, foreground, and background, where a `None` background
+/// keeps the cell's own.
+type Glyph = (char, Color, Option<Color>);
+
 /// The glyph for the cell whose upper pixel is `(x, y)`: its symbol,
 /// foreground, and background, where `None` keeps the cell's own. `None`
 /// for a cell whose pixels are both transparent, which is left as it was.
@@ -373,7 +377,7 @@ impl Widget for CanvasWidget<'_> {
 /// The upper pixel is a `▀`'s foreground and the lower its background. A
 /// transparent half keeps the cell's background, which is why the lone lower
 /// pixel draws as `▄` instead.
-fn half_block(pixels: &Pixels, x: i32, y: i32) -> Option<(char, Color, Option<Color>)> {
+fn half_block(pixels: &Pixels, x: i32, y: i32) -> Option<Glyph> {
     Some(match (pixels.get(x, y), pixels.get(x, y + 1)) {
         (None, None) => return None,
         (Some(upper), Some(lower)) if upper == lower => (' ', Color::Reset, Some(upper)),
@@ -395,12 +399,7 @@ fn half_block(pixels: &Pixels, x: i32, y: i32) -> Option<(char, Color, Option<Co
 ///
 /// Over a backdrop that cannot be measured, transparent pixels keep it and
 /// the opaque ones share their most common color.
-fn octant(
-    pixels: &Pixels,
-    x: i32,
-    y: i32,
-    backdrop: Color,
-) -> Option<(char, Color, Option<Color>)> {
+fn octant(pixels: &Pixels, x: i32, y: i32, backdrop: Color) -> Option<Glyph> {
     // Bit `n` is the pixel `n % 2` across and `n / 2` down, row by row.
     let found = [0, 1, 2, 3, 4, 5, 6, 7].map(|bit| pixels.get(x + bit % 2, y + bit / 2));
     if found.iter().all(Option::is_none) {
@@ -411,6 +410,8 @@ fn octant(
         let pattern = bits(|bit| found[bit].is_some());
         return Some((OCTANTS[usize::from(pattern)], most_common(&found), None));
     }
+    // Every pixel is opaque here or the backdrop stands in, so the fallback
+    // never shows.
     let colors = found.map(|color| color.or(backdrop).unwrap_or(Color::Reset));
     let (mut pattern, mut fg, mut bg) = split_two(&colors);
     let transparent = bits(|bit| found[bit].is_none());
@@ -443,6 +444,7 @@ fn split_two(colors: &[Color; 8]) -> (u8, Color, Color) {
     let (mut a, mut b) = (0..8)
         .flat_map(|i| (i + 1..8).map(move |j| (colors[i], colors[j])))
         .max_by_key(|&(p, q)| distance(p, q))
+        // Eight colors always make pairs.
         .unwrap_or((first, first));
     let mut pattern = 0;
     // Two rounds settle eight pixels; more change nothing visible.
@@ -538,9 +540,8 @@ type OnKeyFn<M> = Rc<dyn Fn(KeyEvent) -> Option<M>>;
 /// `draw` receives a transparent [`Pixels`] grid exactly covering the canvas
 /// — one pixel per column and two per row, or two and four with the
 /// [`Octant`](CanvasMarker::Octant) [`marker`](Self::marker) — and app state
-/// to draw from. It runs
-/// once per frame, so an animation is app state that changes over time and a
-/// host that keeps rendering.
+/// to draw from. It runs once per frame, so an animation is app state that
+/// changes over time and a host that keeps rendering.
 ///
 /// [`on_mouse`](Self::on_mouse) hears every pointer event on the canvas and
 /// [`on_key`](Self::on_key) every key while it is focused, and
@@ -964,19 +965,12 @@ mod tests {
     }
 
     #[test]
-    fn an_octant_cell_of_one_color_is_a_blank_in_it_and_transparency_keeps_the_background() {
+    fn an_octant_cell_of_one_color_is_a_blank_in_it_and_an_empty_one_is_left_alone() {
         let mut solid = Pixels::new(2, 4);
         solid.fill(RED);
         assert_eq!(
             octant_cell(&solid, Color::Green),
             (" ".to_owned(), Color::Reset, RED)
-        );
-
-        let mut corner = Pixels::new(2, 4);
-        corner.set(0, 0, RED);
-        assert_eq!(
-            octant_cell(&corner, Color::Green),
-            (OCTANTS[1].to_string(), RED, Color::Green)
         );
 
         // Nothing drawn: the cell is left as it was.
@@ -992,19 +986,17 @@ mod tests {
         // backdrop: averaging all the opaque pixels would turn the edge brown.
         let backdrop = Color::Rgb(20, 40, 160);
         let (black, yellow) = (Color::Rgb(0, 0, 0), Color::Rgb(250, 220, 0));
-        let paint = |pixels: &Pixels| {
-            let (_, fg, bg) = octant_cell(pixels, backdrop);
-            (fg, bg)
-        };
+
         // Outline against the backdrop: both exact.
         let mut edge = Pixels::new(2, 4);
         edge.line(0, 0, 0, 3, black);
-        assert_eq!(paint(&edge), (black, backdrop));
+        let (_, fg, bg) = octant_cell(&edge, backdrop);
+        assert_eq!((fg, bg), (black, backdrop));
         // Outline against the fill: both exact, the backdrop not involved.
         let mut inside = Pixels::new(2, 4);
         inside.fill(yellow);
         inside.line(0, 0, 0, 3, black);
-        let (fg, bg) = paint(&inside);
+        let (_, fg, bg) = octant_cell(&inside, backdrop);
         assert!([fg, bg].contains(&black) && [fg, bg].contains(&yellow));
     }
 
@@ -1023,6 +1015,14 @@ mod tests {
 
     #[test]
     fn opaque_pixels_over_an_unmeasurable_background_share_their_most_common_color() {
+        // Transparent pixels keep a background that cannot be measured.
+        let mut corner = Pixels::new(2, 4);
+        corner.set(0, 0, RED);
+        assert_eq!(
+            octant_cell(&corner, Color::Green),
+            (OCTANTS[1].to_string(), RED, Color::Green)
+        );
+
         let mut pixels = Pixels::new(2, 4);
         pixels.set(0, 0, RED);
         pixels.set(1, 0, RED);
