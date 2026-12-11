@@ -800,10 +800,14 @@ impl<'a, State> PaintCtx<'a, State> {
     /// read from `ctx` must be taken as arguments or moved in.
     ///
     /// Inside a [`viewport`](DeclareCtx::viewport), the buffer covers exactly
-    /// `area`, in the paint's own coordinates: a write outside it lands
-    /// nowhere, and the call costs what `area` does, however tall the content
-    /// around it. Layer paint outside a viewport receives `area` clipped to
-    /// the render area, and a buffer covering just that: it lays out against
+    /// `area`, in the paint's own coordinates, and the call costs what `area`
+    /// does, however tall the content around it. Outside `area`,
+    /// [`Buffer::cell_mut`] returns `None` and indexing `buffer[(x, y)]`
+    /// panics. [`Buffer::set_string`] clips at the right edge, but can panic
+    /// if the string starts left of `area` or on a row outside it.
+    ///
+    /// Layer paint outside a viewport receives `area` clipped to the render
+    /// area, and a buffer covering just that: it lays out against
     /// the part that shows. Layer paint lands above everything declared
     /// outside the layer and, like [`widget`](Self::widget), touches only the
     /// cells it writes. Base paint
