@@ -243,9 +243,11 @@ impl SessionOptions {
     /// reported with the character it makes, so `A` stays `A`. Terminals
     /// without the protocol ignore the request, and the app sees presses only.
     ///
-    /// Text no single key names, from a dead key, a compose sequence, or an
-    /// input method, may not arrive as typed while the flags are on, so leave
-    /// this off in apps that take free text.
+    /// Two things change while the flags are on. Shift+Enter and Shift+Space
+    /// carry Shift, so components that act only on the bare key ignore them.
+    /// And the protocol's associated text is not asked for, so dead keys,
+    /// compose sequences, and input methods may not compose: leave this off
+    /// in apps that take free text.
     pub const fn key_releases(mut self) -> Self {
         self.key_releases = true;
         self

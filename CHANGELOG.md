@@ -13,7 +13,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   pixels per cell, with points, lines, rectangles, and circles, and pointer
   events in pixel coordinates. Try `cargo run -p canvas`.
 - Key releases: `Event::KeyRelease`, `SessionOptions::key_releases` to ask a
-  kitty-protocol terminal for them, and `Canvas::on_key_release`.
+  kitty-protocol terminal for them, and `Canvas::on_key_release`. Crossterm on
+  Windows already reports releases, so apps there now receive them too;
+  components ignore them.
 
 ## [0.1.1] - 2026-11-29
 
