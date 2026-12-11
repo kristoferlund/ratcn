@@ -1340,23 +1340,133 @@ impl Component<FocusTestState, FocusTestMsg> for ReleaseScope {
     }
 }
 
+fn press(code: KeyCode) -> Event {
+    Event::Key(KeyEvent::new(code))
+}
+
+fn release(code: KeyCode) -> Event {
+    Event::KeyRelease(KeyEvent::new(code))
+}
+
+/// Two release-hearing scopes, `other` above `scope`, each around a leaf.
+fn render_release_scopes(
+    driver: &mut Driver<FocusTestState, FocusTestMsg>,
+    state: &FocusTestState,
+) {
+    driver.render(state, |ctx| {
+        ctx.component("other", ReleaseScope, Rect::new(0, 0, 10, 1));
+        ctx.component("scope", ReleaseScope, Rect::new(0, 1, 10, 1));
+    });
+}
+
+fn heard_by_scope() -> EventResult<FocusTestMsg> {
+    EventResult::Emit(FocusTestMsg::Parent(vec![ChildId::Static("scope")]))
+}
+
 #[test]
-fn a_release_descends_the_focus_path_and_bubbles_like_a_press() {
-    // A held key has to be heard where the press was, or a component tracking
-    // it never sees it let go.
+fn a_release_goes_where_its_press_went_and_bubbles_like_one() {
+    // A component tracking a held key has to hear the release of the press it
+    // heard, or the key never lets go.
     let state = FocusTestState {
         focus: FocusState::intent([ChildId::Static("scope"), ChildId::Static("leaf")]),
     };
     let mut driver = focus_driver(10, 2);
+    render_release_scopes(&mut driver, &state);
+
+    let _ = driver.event(press(KeyCode::Enter), &state);
+    assert_eq!(
+        driver.event(release(KeyCode::Enter), &state),
+        heard_by_scope(),
+        "the focused leaf ignores the release, so its scope hears it"
+    );
+    assert_eq!(
+        driver.event(release(KeyCode::Enter), &state),
+        EventResult::Ignored,
+        "a release is delivered once; the press is forgotten"
+    );
+
+    // Shift can change while a letter is held.
+    let _ = driver.event(press(KeyCode::Char('A')), &state);
+    assert_eq!(
+        driver.event(release(KeyCode::Char('a')), &state),
+        heard_by_scope()
+    );
+}
+
+#[test]
+fn a_release_follows_its_press_after_focus_moves() {
+    let mut state = FocusTestState {
+        focus: FocusState::intent([ChildId::Static("scope"), ChildId::Static("leaf")]),
+    };
+    let mut driver = focus_driver(10, 2);
+    render_release_scopes(&mut driver, &state);
+    let _ = driver.event(press(KeyCode::Char('w')), &state);
+
+    state.focus = FocusState::intent([ChildId::Static("other"), ChildId::Static("leaf")]);
+    render_release_scopes(&mut driver, &state);
+
+    assert_eq!(
+        driver.event(release(KeyCode::Char('w')), &state),
+        heard_by_scope()
+    );
+}
+
+#[test]
+fn a_release_reaches_its_press_under_a_modal_opened_while_held() {
+    // A modal confines keys pressed inside it, but a key pressed before it
+    // opened finishes where it started, as a captured pointer does.
+    let mut state = FocusTestState {
+        focus: FocusState::intent([ChildId::Static("scope"), ChildId::Static("leaf")]),
+    };
+    let mut driver = focus_driver(10, 2);
+    render_release_scopes(&mut driver, &state);
+    let _ = driver.event(press(KeyCode::Char('w')), &state);
+
+    state.focus = FocusState::intent([ChildId::Static("dialog")]);
     driver.render(&state, |ctx| {
         ctx.component("other", ReleaseScope, Rect::new(0, 0, 10, 1));
         ctx.component("scope", ReleaseScope, Rect::new(0, 1, 10, 1));
+        ctx.modal("dialog", FocusLeaf::enabled(), Rect::new(0, 0, 10, 2));
     });
 
     assert_eq!(
-        driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Enter)), &state),
-        EventResult::Emit(FocusTestMsg::Parent(vec![ChildId::Static("scope")])),
-        "the focused leaf ignores the release, so its scope hears it"
+        driver.event(release(KeyCode::Char('w')), &state),
+        heard_by_scope()
+    );
+}
+
+#[test]
+fn a_release_whose_press_target_is_gone_reaches_nothing() {
+    let mut state = FocusTestState {
+        focus: FocusState::intent([ChildId::Static("scope"), ChildId::Static("leaf")]),
+    };
+    let mut driver = focus_driver(10, 2);
+    render_release_scopes(&mut driver, &state);
+    let _ = driver.event(press(KeyCode::Char('w')), &state);
+
+    state.focus = FocusState::intent([ChildId::Static("other"), ChildId::Static("leaf")]);
+    driver.render(&state, |ctx| {
+        ctx.component("other", ReleaseScope, Rect::new(0, 0, 10, 1));
+    });
+
+    assert_eq!(
+        driver.event(release(KeyCode::Char('w')), &state),
+        EventResult::Ignored,
+        "the focused scope never heard the press, so it does not hear the release"
+    );
+}
+
+#[test]
+fn a_release_with_no_press_reaches_nothing() {
+    let state = FocusTestState {
+        focus: FocusState::intent([ChildId::Static("scope"), ChildId::Static("leaf")]),
+    };
+    let mut driver = focus_driver(10, 2);
+    render_release_scopes(&mut driver, &state);
+
+    assert_eq!(
+        driver.event(release(KeyCode::Char('w')), &state),
+        EventResult::Ignored
     );
 }
 
@@ -1395,8 +1505,12 @@ fn a_release_never_traverses_or_jumps_and_unhandled_it_is_ignored() {
         );
     }
     // The leaf acts on a pressed Enter, and ignores the release.
+    assert!(matches!(
+        driver.event(press(KeyCode::Enter), &state),
+        EventResult::Emit(FocusTestMsg::Activated(_))
+    ));
     assert_eq!(
-        driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Enter)), &state),
+        driver.event(release(KeyCode::Enter), &state),
         EventResult::Ignored
     );
 }

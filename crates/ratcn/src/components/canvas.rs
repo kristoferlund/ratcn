@@ -881,6 +881,7 @@ mod tests {
         let mut driver = driver();
         let state = State::default();
         render(&mut driver, &state, true);
+        let _ = driver.event(key(KeyCode::Char('x')), &state);
         assert_eq!(
             driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Char('x'))), &state),
             EventResult::Ignored
@@ -903,6 +904,7 @@ mod tests {
             driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Char('w'))), &state),
             EventResult::Emit(Msg::Released(KeyCode::Char('w')))
         );
+        let _ = driver.event(key(KeyCode::Up), &state);
         assert_eq!(
             driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Up)), &state),
             EventResult::Ignored
@@ -919,12 +921,12 @@ mod tests {
             ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
         });
         assert_eq!(
-            driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Char('w'))), &state),
-            EventResult::Emit(Msg::Released(KeyCode::Char('w')))
-        );
-        assert_eq!(
             driver.event(key(KeyCode::Char('w')), &state),
             EventResult::Ignored
+        );
+        assert_eq!(
+            driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Char('w'))), &state),
+            EventResult::Emit(Msg::Released(KeyCode::Char('w')))
         );
     }
 

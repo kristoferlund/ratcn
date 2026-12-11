@@ -27,8 +27,9 @@ use crate::Theme;
 use crate::backdrop::dim_background;
 
 use super::{
-    ChildId, Component, DeclareCtx, Event, EventCtx, EventResult, FocusState, KeyEvent, ModalState,
-    MouseButton, MouseEvent, MouseKind, PaintCtx, PointerShape, ScopeOptions, Step, TabWrap,
+    ChildId, Component, DeclareCtx, Event, EventCtx, EventResult, FocusState, KeyCode, KeyEvent,
+    ModalState, MouseButton, MouseEvent, MouseKind, PaintCtx, PointerShape, ScopeOptions, Step,
+    TabWrap,
     component::{InteractionFlags, PaintRoute, PaintTarget, PointerInputs, TransientMap},
     focus,
     gesture::Gestures,
@@ -1702,6 +1703,36 @@ pub struct Ratcn<State, Msg> {
     clipboard: Option<String>,
     /// The pointer shape the last committed frame painted.
     pointer_shape: PointerShape,
+    /// Each key whose press was routed and whose release has not arrived,
+    /// with where the press went, so the release goes there too.
+    held_keys: Vec<HeldKey>,
+}
+
+/// Where a key's press was routed, kept until its release.
+///
+/// The chain is kept by identity: the path of its deepest node, and how many
+/// of that path's outer nodes the chain left out. The release rebuilds the
+/// same chain from them, whatever focus, layers, and takeover say by then.
+#[derive(Debug)]
+struct HeldKey {
+    code: KeyCode,
+    leaf: Vec<ChildId>,
+    skipped: usize,
+}
+
+/// The code a press and its release are matched by. A letter's case is
+/// folded, since Shift can change while the key is down.
+fn held_code(code: KeyCode) -> KeyCode {
+    match code {
+        KeyCode::Char(char) => {
+            let mut lower = char.to_lowercase();
+            match (lower.next(), lower.next()) {
+                (Some(lower), None) => KeyCode::Char(lower),
+                _ => code,
+            }
+        }
+        code => code,
+    }
 }
 
 impl<State, Msg> fmt::Debug for Ratcn<State, Msg> {
@@ -1720,6 +1751,7 @@ impl<State, Msg> fmt::Debug for Ratcn<State, Msg> {
             .field("reveal_pending", &self.reveal_pending)
             .field("clipboard", &self.clipboard)
             .field("pointer_shape", &self.pointer_shape)
+            .field("held_keys", &self.held_keys)
             .finish()
     }
 }
@@ -1740,6 +1772,7 @@ impl<State, Msg> Default for Ratcn<State, Msg> {
             reveal_pending: false,
             clipboard: None,
             pointer_shape: PointerShape::Default,
+            held_keys: Vec::new(),
         }
     }
 }
@@ -2222,10 +2255,11 @@ impl<State, Msg> Ratcn<State, Msg> {
     ///
     /// Routing depends on the kind of event:
     ///
-    /// - Keyboard events, presses and releases alike, go to the focused
-    ///   component. The focus path is read from the app-owned [`FocusState`]
-    ///   and then resolved against the retained surface, so a path that
-    ///   surface never painted resolves to the path that was actually painted.
+    /// - Key presses go to the focused component, and a release goes where
+    ///   its press went. The focus path is read from the app-owned
+    ///   [`FocusState`] and then resolved against the retained surface, so a
+    ///   path that surface never painted resolves to the path that was
+    ///   actually painted.
     /// - Mouse events go to whatever the retained hit geometry places under the
     ///   pointer.
     /// - In both cases an event the target ignores bubbles toward the root, so
@@ -2262,14 +2296,18 @@ impl<State, Msg> Ratcn<State, Msg> {
             return EventResult::Ignored;
         }
         if !self.modal_stack_matches(state) {
-            if let Event::Mouse(raw) = event {
-                self.consume_mouse_without_routing(raw);
+            match event {
+                Event::Mouse(raw) => self.consume_mouse_without_routing(raw),
+                // As a button's release ends its gesture unrouted here.
+                Event::KeyRelease(key) => drop(self.take_held_key(key.code)),
+                _ => {}
             }
             return EventResult::Consumed;
         }
 
         let result = match event {
             Event::Mouse(raw) => self.handle_mouse(raw, state),
+            Event::KeyRelease(key) => self.route_release(key, state),
             ref event => self.route_to_focus(event, state),
         };
         // An open modal is a floor under the whole surface: nothing it covers
@@ -2324,6 +2362,9 @@ impl<State, Msg> Ratcn<State, Msg> {
     fn route_to_focus(&mut self, event: &Event, state: &State) -> EventResult<Msg> {
         let focus = self.surface.resolve_focus(self.stored_focus(state));
         let chain = self.key_bubble_chain(&focus);
+        if let Event::Key(key) = event {
+            self.hold_key(key.code, &chain);
+        }
 
         let routed = self.dispatch_chain(&chain, event, state);
         if !matches!(routed, EventResult::Ignored) {
@@ -2384,6 +2425,47 @@ impl<State, Msg> Ratcn<State, Msg> {
             // first, since the chain is walked deepest-first.
             None => vec![takeover],
         }
+    }
+
+    /// Remember where a press of `code` is routed, replacing any earlier
+    /// press of it. A press routed nowhere leaves nothing to remember.
+    fn hold_key(&mut self, code: KeyCode, chain: &[usize]) {
+        let _ = self.take_held_key(code);
+        let (Some(&first), Some(&last)) = (chain.first(), chain.last()) else {
+            return;
+        };
+        self.held_keys.push(HeldKey {
+            code: held_code(code),
+            leaf: self.surface.path_of(last).to_vec(),
+            skipped: self.surface.path_of(first).len() - 1,
+        });
+    }
+
+    /// Forget, and answer, where the press of `code` went.
+    fn take_held_key(&mut self, code: KeyCode) -> Option<HeldKey> {
+        let code = held_code(code);
+        let position = self.held_keys.iter().position(|held| held.code == code)?;
+        Some(self.held_keys.swap_remove(position))
+    }
+
+    /// Route a key's release down the chain its press went down, if that
+    /// chain is still declared.
+    ///
+    /// A release finishes what the press started, so like a captured pointer
+    /// it reaches the component that heard the press even after focus moved
+    /// or a layer took the screen over. A release with no routed press, or
+    /// whose press went to a path no longer declared, reaches nothing. It
+    /// never moves focus.
+    fn route_release(&mut self, key: KeyEvent, state: &State) -> EventResult<Msg> {
+        let Some(held) = self.take_held_key(key.code) else {
+            return EventResult::Ignored;
+        };
+        if self.surface.leaf_of(&held.leaf).is_none() {
+            return EventResult::Ignored;
+        }
+        let mut chain = self.surface.nodes_along_path(&held.leaf);
+        chain.drain(..held.skipped);
+        self.dispatch_chain(&chain, &Event::KeyRelease(key), state)
     }
 
     /// The focus jump a [`focus_key`](Ratcn::focus_key) binding asks for, or

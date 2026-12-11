@@ -145,8 +145,13 @@ text and editing keys first.
 Components act on key presses. An app that tracks held keys, such as a game,
 can hear releases too: open the session with
 `SessionOptions::new().key_releases()` and match `Event::KeyRelease`, or use
-Canvas's `on_key_release`. A release goes to the focused component like a
-press, but never moves focus.
+Canvas's `on_key_release`. A release goes to the component that heard the
+press, even if focus moved or a dialog opened while the key was held, and it
+never moves focus. A release whose press went nowhere is ignored.
+
+A release can still be lost, for example when the terminal loses focus while a
+key is held. Let go of held keys when it suits your app, such as when it opens
+a dialog.
 
 Releases need a terminal that speaks the
 [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),

@@ -19,16 +19,24 @@ pub enum Event {
     Key(KeyEvent),
     /// A key was let go.
     ///
-    /// It routes to the focused component like a press, but never moves focus:
-    /// a released Tab or [`focus_key`](super::Ratcn::focus_key) chord does
-    /// nothing. Components that match only [`Key`](Self::Key) ignore it.
+    /// It goes where the key's press went, even if focus has moved or a modal
+    /// has opened since, and bubbles the same way. A release whose press was
+    /// never routed, or went to a component no longer declared, reaches
+    /// nothing. It never moves focus: a released Tab or
+    /// [`focus_key`](super::Ratcn::focus_key) chord does nothing. Components
+    /// that match only [`Key`](Self::Key) ignore it.
+    ///
+    /// A release can still be lost, for one when the terminal loses focus
+    /// while the key is down, so an app that tracks held keys should let go
+    /// of them when it suits, such as when it opens a dialog.
     ///
     /// Terminals report releases only when asked, with the `termina`
     /// feature's `SessionOptions::key_releases` or crossterm's
     /// `PushKeyboardEnhancementFlags`, and only those that speak the kitty
     /// keyboard protocol. Crossterm on Windows reports them unasked. The
     /// browser never does. Shift may change between a press and its release,
-    /// so `A` can be released as `a`.
+    /// so `A` can be released as `a`; a letter's release finds its press
+    /// either way.
     KeyRelease(KeyEvent),
     /// Text arrived in one piece from the terminal or browser clipboard, rather
     /// than as individual key presses.
