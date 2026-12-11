@@ -404,6 +404,10 @@ impl<S, M> Canvas<S, M> {
     /// captured press that moves ends in [`MouseKind::DragEnd`], never a
     /// click; leave the press unanswered and act on the click when the
     /// pointer may drift.
+    ///
+    /// The runtime makes the click or the drag's end from the release, after
+    /// it. A release answered with a message ends there, and neither follows:
+    /// act on [`MouseKind::Click`] and [`MouseKind::DragEnd`], not on `Up`.
     #[must_use]
     pub fn on_mouse(mut self, on_mouse: impl Fn(CanvasMouse) -> Option<M> + 'static) -> Self {
         self.on_mouse = Some(Rc::new(on_mouse));

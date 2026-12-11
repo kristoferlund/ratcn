@@ -85,6 +85,10 @@ A captured press that moves ends as a drag, never a click. When you only want
 clicks, leave the press unanswered and answer the click: a pointer that drifts
 a cell while pressed still clicks.
 
+Act on the click and the drag's end rather than the raw release: the runtime
+makes them from the release, and a release you answer is not followed by
+either.
+
 ## Keys and focus
 
 `.on_key(...)` hears keys while the canvas is focused, and makes it focusable.

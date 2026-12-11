@@ -14,9 +14,9 @@ use std::{f64::consts::TAU, time::Duration};
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Layout, Margin, Rect},
-    style::{Color, Style},
+    style::{Color, Modifier, Style},
     text::Line,
-    widgets::{Block, Clear},
+    widgets::{Block, Clear, Paragraph},
 };
 use ratcn::{
     Button, Canvas, Cycle, Pixels, Theme,
@@ -66,7 +66,7 @@ enum Msg {
     TogglePause,
     Hover(f64, f64),
     Burn(f64, f64),
-    Release,
+    BurnEnd,
     Launch(f64, f64),
     Volley,
 }
@@ -104,7 +104,7 @@ impl App {
                 world.pointer = Some((x, y));
                 world.burning = true;
             }
-            Msg::Release => world.burning = false,
+            Msg::BurnEnd => world.burning = false,
             Msg::Launch(x, y) if fireworks => world.launch(x, y),
             Msg::Volley if fireworks => {
                 for _ in 0..5 {
@@ -172,10 +172,11 @@ impl demo_shared::Demo for App {
                 match mouse.kind {
                     MouseKind::Moved => Some(Msg::Hover(x, y)),
                     MouseKind::Drag(MouseButton::Left) => Some(Msg::Burn(x, y)),
-                    MouseKind::Up(_) => Some(Msg::Release),
+                    MouseKind::DragEnd(MouseButton::Left) => Some(Msg::BurnEnd),
                     MouseKind::Click(MouseButton::Left) => Some(Msg::Launch(x, y)),
-                    // A press is left unanswered, so it focuses the canvas
-                    // for Space.
+                    // The press is left unanswered, so it focuses the canvas
+                    // for Space, and so is the release, which the runtime
+                    // turns into the click or the drag's end above.
                     _ => None,
                 }
             })
@@ -184,19 +185,18 @@ impl demo_shared::Demo for App {
 
             // Declared after the canvas, so it paints over the pixels.
             let scene = Cycle::new(SCENES).selection(|s: &AppState| s.scene, Msg::Scene);
-            // Sized for "Pause", the longer label, so nothing shifts on a
-            // click.
-            let pause_width = Button::<Msg>::new("Pause").width();
+            // The toolbar fits what it shows now: measured on the shown
+            // option alone, the scene control is as wide as it paints.
+            let scene_width = Cycle::<AppState, Msg>::new([SCENES[state.scene]]).width();
             let pause = Button::new(if state.paused { "Play" } else { "Pause" })
                 .secondary()
                 .on_press(|| Msg::TogglePause);
-            // As wide as the longest hint, so the toolbar holds still as the
-            // scene changes.
-            let hint_width = HINTS.iter().map(|hint| Line::from(*hint).width()).max();
-            let hint_width = u16::try_from(hint_width.unwrap_or(0)).unwrap_or(u16::MAX);
+            let hint =
+                Line::from(HINTS[state.scene]).style(Style::default().fg(theme.muted_foreground));
+            let hint_width = u16::try_from(hint.width()).unwrap_or(u16::MAX);
             let [scene_area, pause_area, hint_area] = Layout::horizontal([
-                Constraint::Length(scene.width()),
-                Constraint::Length(pause_width),
+                Constraint::Length(scene_width),
+                Constraint::Length(pause.width()),
                 Constraint::Length(hint_width),
             ])
             .spacing(2)
@@ -215,12 +215,28 @@ impl demo_shared::Demo for App {
                 Block::new().style(Style::default().bg(theme.surface)),
                 toolbar,
             );
-            ctx.paint_widget(
-                Line::from(HINTS[state.scene]).style(Style::default().fg(theme.muted_foreground)),
-                hint_area,
-            );
+            ctx.paint_widget(hint, hint_area);
             ctx.component("scene", scene, scene_area);
             ctx.component("pause", pause, pause_area);
+
+            // Paused, a plain box over the frozen scene: text and pixels on
+            // one screen.
+            if state.paused {
+                let card = area.centered(Constraint::Length(14), Constraint::Length(3));
+                ctx.paint_widget(Clear, card);
+                ctx.paint_widget(
+                    Paragraph::new("PAUSED")
+                        .centered()
+                        .style(
+                            Style::default()
+                                .fg(theme.foreground)
+                                .bg(theme.background)
+                                .add_modifier(Modifier::BOLD),
+                        )
+                        .block(Block::bordered().border_style(Style::default().fg(theme.border))),
+                    card,
+                );
+            }
         });
     }
 }
