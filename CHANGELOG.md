@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Canvas` and `CanvasWidget`: a drawing surface of `Pixels`, two half-block
   pixels per cell, with points, lines, rectangles, and circles, and pointer
   events in pixel coordinates. Try `cargo run -p canvas`.
+- Key releases: `Event::KeyRelease`, `SessionOptions::key_releases` to ask a
+  kitty-protocol terminal for them, and `Canvas::on_key_release`.
 
 ## [0.1.1] - 2026-11-29
 

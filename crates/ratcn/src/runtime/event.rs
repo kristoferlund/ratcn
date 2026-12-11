@@ -26,7 +26,7 @@ pub enum Event {
     /// Terminals report releases only when asked, with the `termina`
     /// feature's `SessionOptions::key_releases` or crossterm's
     /// `PushKeyboardEnhancementFlags`, and only those that speak the kitty
-    /// keyboard protocol. Windows consoles report them unasked. The
+    /// keyboard protocol. Crossterm on Windows reports them unasked. The
     /// browser never does. Shift may change between a press and its release,
     /// so `A` can be released as `a`.
     KeyRelease(KeyEvent),
@@ -432,7 +432,8 @@ pub enum ScrollDirection {
 }
 
 /// Conversion error: this backend event has no equivalent in the normalized
-/// vocabulary — an unidentified browser key, a key release, a resize.
+/// vocabulary — an unidentified browser key, a modifier key on its own, a
+/// resize.
 ///
 /// It is the `TryFrom` error type for backend events, and
 /// [`Ratcn::handle_event`](super::Ratcn::handle_event) treats it as

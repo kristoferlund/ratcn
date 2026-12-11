@@ -84,6 +84,10 @@ a cell while pressed still clicks.
 `.on_key(...)` hears keys while the canvas is focused, and makes it focusable.
 Return `None` for keys you don't use, so Tab still moves focus on.
 
+`.on_key_release(...)` hears keys let go, so a game can move while a key is
+held and stop when it is released. The terminal has to be asked for releases;
+see [Key releases](../concepts/keyboard#key-releases).
+
 A press the canvas answers with a message doesn't also move focus to it. Answer
 the click instead, or leave the press unanswered, when a click should focus the
 canvas too.

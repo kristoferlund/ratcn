@@ -140,11 +140,26 @@ deliberately needs to override `j`, check it before calling `Ratcn::handle_event
 letters into traversal keys: a custom text editor needs to receive its own
 text and editing keys first.
 
+## Key releases
+
+Components act on key presses. An app that tracks held keys, such as a game,
+can hear releases too: open the session with
+`SessionOptions::new().key_releases()` and match `Event::KeyRelease`, or use
+Canvas's `on_key_release`. A release goes to the focused component like a
+press, but never moves focus.
+
+Releases need a terminal that speaks the
+[kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
+such as kitty, Ghostty, or foot. Other terminals ignore the request, and the
+app sees presses only. Crossterm on Windows reports releases without being
+asked. The browser does not report them.
+
 ## Keys outside the map
 
 Typing a letter does not jump to a matching item: there is no typeahead.
 
-A backend key this vocabulary has no place for, such as a key release or a
-function key beyond `F(u8)`, does not convert into an `Event` and is ignored. See
+A backend key this vocabulary has no place for, such as a modifier key on its
+own or a function key beyond `F(u8)`, does not convert into an `Event` and is
+ignored. See
 [`KeyCode`](https://docs.rs/ratcn/latest/ratcn/runtime/enum.KeyCode.html) for
 the full list of what is representable.
