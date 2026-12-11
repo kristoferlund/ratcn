@@ -1317,3 +1317,86 @@ fn focus_path_rejects_inactive_layers_and_descends_in_active_modal() {
         ]))
     );
 }
+
+/// A scope that hears key releases its focused child lets pass.
+struct ReleaseScope;
+
+impl Component<FocusTestState, FocusTestMsg> for ReleaseScope {
+    fn declare(&mut self, ctx: &mut DeclareCtx<'_, FocusTestState, FocusTestMsg>) {
+        let area = ctx.area();
+        ctx.component(ChildId::Static("leaf"), FocusLeaf::enabled(), area);
+    }
+
+    fn handle_event(
+        &mut self,
+        event: &Event,
+        _state: &FocusTestState,
+        ctx: &mut EventCtx<'_>,
+    ) -> EventResult<FocusTestMsg> {
+        match event {
+            Event::KeyRelease(_) => EventResult::Emit(FocusTestMsg::Parent(ctx.path().to_vec())),
+            _ => EventResult::Ignored,
+        }
+    }
+}
+
+#[test]
+fn a_release_descends_the_focus_path_and_bubbles_like_a_press() {
+    // A held key has to be heard where the press was, or a component tracking
+    // it never sees it let go.
+    let state = FocusTestState {
+        focus: FocusState::intent([ChildId::Static("scope"), ChildId::Static("leaf")]),
+    };
+    let mut driver = focus_driver(10, 2);
+    driver.render(&state, |ctx| {
+        ctx.component("other", ReleaseScope, Rect::new(0, 0, 10, 1));
+        ctx.component("scope", ReleaseScope, Rect::new(0, 1, 10, 1));
+    });
+
+    assert_eq!(
+        driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Enter)), &state),
+        EventResult::Emit(FocusTestMsg::Parent(vec![ChildId::Static("scope")])),
+        "the focused leaf ignores the release, so its scope hears it"
+    );
+}
+
+#[test]
+fn a_release_never_traverses_or_jumps_and_unhandled_it_is_ignored() {
+    let state = FocusTestState {
+        focus: FocusState::intent([ChildId::Static("first")]),
+    };
+    let mut driver = Driver::with(
+        Ratcn::new()
+            .focus(|state: &FocusTestState| &state.focus, FocusTestMsg::Focus)
+            .tab_wrap(TabWrap::Wrap)
+            .focus_key('x', ["second"]),
+        10,
+        2,
+    );
+    driver.render(&state, |ctx| {
+        ctx.component("first", FocusLeaf::enabled(), Rect::new(0, 0, 10, 1));
+        ctx.component("second", FocusLeaf::enabled(), Rect::new(0, 1, 10, 1));
+    });
+
+    // Each key moves focus when pressed, so a release that moved it too would
+    // move focus twice per keystroke.
+    for code in [KeyCode::Tab, KeyCode::BackTab, KeyCode::Char('x')] {
+        assert!(
+            matches!(
+                driver.event(Event::Key(KeyEvent::new(code)), &state),
+                EventResult::Emit(FocusTestMsg::Focus(_))
+            ),
+            "pressing {code:?} moves focus"
+        );
+        assert_eq!(
+            driver.event(Event::KeyRelease(KeyEvent::new(code)), &state),
+            EventResult::Ignored,
+            "releasing {code:?} does not"
+        );
+    }
+    // The leaf acts on a pressed Enter, and ignores the release.
+    assert_eq!(
+        driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Enter)), &state),
+        EventResult::Ignored
+    );
+}

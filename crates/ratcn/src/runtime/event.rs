@@ -11,12 +11,25 @@
 /// Backend events convert into this with `TryFrom`, which is why
 /// [`Ratcn::handle_event`](super::Ratcn::handle_event) takes anything
 /// convertible: input a backend reports but this vocabulary has no place for
-/// (a key release, a resize) fails the conversion and is ignored.
+/// (a resize, a key outside [`KeyCode`]) fails the conversion and is ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
-    /// A key was pressed. Key *releases* are not represented.
+    /// A key was pressed, or is being held and repeats.
     Key(KeyEvent),
+    /// A key was let go.
+    ///
+    /// It routes to the focused component like a press, but never moves focus:
+    /// a released Tab or [`focus_key`](super::Ratcn::focus_key) chord does
+    /// nothing. Components that match only [`Key`](Self::Key) ignore it.
+    ///
+    /// Terminals report releases only when asked, with the `termina`
+    /// feature's `SessionOptions::key_releases` or crossterm's
+    /// `PushKeyboardEnhancementFlags`, and only those that speak the kitty
+    /// keyboard protocol. Windows consoles report them unasked. The
+    /// browser never does. Shift may change between a press and its release,
+    /// so `A` can be released as `a`.
+    KeyRelease(KeyEvent),
     /// Text arrived in one piece from the terminal or browser clipboard, rather
     /// than as individual key presses.
     Paste(String),
@@ -881,33 +894,40 @@ mod crossterm_conv {
         type Error = Unsupported;
 
         fn try_from(event: ct::KeyEvent) -> Result<Self, Self::Error> {
+            // A repeat is a press the user is still making; a release is not a
+            // press, and converts only into `Event::KeyRelease`.
             if event.kind == ct::KeyEventKind::Release {
                 return Err(Unsupported);
             }
-            let code = match event.code {
-                ct::KeyCode::Char(c) => KeyCode::Char(c),
-                ct::KeyCode::F(n) => KeyCode::F(n),
-                ct::KeyCode::Backspace => KeyCode::Backspace,
-                ct::KeyCode::Enter => KeyCode::Enter,
-                ct::KeyCode::Left => KeyCode::Left,
-                ct::KeyCode::Right => KeyCode::Right,
-                ct::KeyCode::Up => KeyCode::Up,
-                ct::KeyCode::Down => KeyCode::Down,
-                ct::KeyCode::Tab => KeyCode::Tab,
-                ct::KeyCode::BackTab => KeyCode::BackTab,
-                ct::KeyCode::Delete => KeyCode::Delete,
-                ct::KeyCode::Home => KeyCode::Home,
-                ct::KeyCode::End => KeyCode::End,
-                ct::KeyCode::PageUp => KeyCode::PageUp,
-                ct::KeyCode::PageDown => KeyCode::PageDown,
-                ct::KeyCode::Esc => KeyCode::Esc,
-                _ => return Err(Unsupported),
-            };
-            Ok(Self {
-                code,
-                modifiers: modifiers(event.modifiers),
-            })
+            key(event)
         }
+    }
+
+    /// The key `event` names, whatever its kind.
+    fn key(event: ct::KeyEvent) -> Result<KeyEvent, Unsupported> {
+        let code = match event.code {
+            ct::KeyCode::Char(c) => KeyCode::Char(c),
+            ct::KeyCode::F(n) => KeyCode::F(n),
+            ct::KeyCode::Backspace => KeyCode::Backspace,
+            ct::KeyCode::Enter => KeyCode::Enter,
+            ct::KeyCode::Left => KeyCode::Left,
+            ct::KeyCode::Right => KeyCode::Right,
+            ct::KeyCode::Up => KeyCode::Up,
+            ct::KeyCode::Down => KeyCode::Down,
+            ct::KeyCode::Tab => KeyCode::Tab,
+            ct::KeyCode::BackTab => KeyCode::BackTab,
+            ct::KeyCode::Delete => KeyCode::Delete,
+            ct::KeyCode::Home => KeyCode::Home,
+            ct::KeyCode::End => KeyCode::End,
+            ct::KeyCode::PageUp => KeyCode::PageUp,
+            ct::KeyCode::PageDown => KeyCode::PageDown,
+            ct::KeyCode::Esc => KeyCode::Esc,
+            _ => return Err(Unsupported),
+        };
+        Ok(KeyEvent {
+            code,
+            modifiers: modifiers(event.modifiers),
+        })
     }
 
     impl TryFrom<ct::Event> for Event {
@@ -915,7 +935,10 @@ mod crossterm_conv {
 
         fn try_from(event: ct::Event) -> Result<Self, Self::Error> {
             match event {
-                ct::Event::Key(key) => KeyEvent::try_from(key).map(Event::Key),
+                ct::Event::Key(event) if event.kind == ct::KeyEventKind::Release => {
+                    key(event).map(Event::KeyRelease)
+                }
+                ct::Event::Key(event) => KeyEvent::try_from(event).map(Event::Key),
                 ct::Event::Mouse(mouse) => Ok(Event::Mouse(mouse.into())),
                 ct::Event::Paste(s) => Ok(Event::Paste(s)),
                 _ => Err(Unsupported),
@@ -976,35 +999,40 @@ mod termina_conv {
         type Error = Unsupported;
 
         fn try_from(event: tn::KeyEvent) -> Result<Self, Self::Error> {
-            // A repeat is a press the user is still making, so it routes; a
-            // release is the one kind this vocabulary has no place for.
+            // A repeat is a press the user is still making; a release is not a
+            // press, and converts only into `Event::KeyRelease`.
             if event.kind == tn::KeyEventKind::Release {
                 return Err(Unsupported);
             }
-            let code = match event.code {
-                tn::KeyCode::Char(c) => KeyCode::Char(c),
-                tn::KeyCode::Function(n) => KeyCode::F(n),
-                tn::KeyCode::Backspace => KeyCode::Backspace,
-                tn::KeyCode::Enter => KeyCode::Enter,
-                tn::KeyCode::Left => KeyCode::Left,
-                tn::KeyCode::Right => KeyCode::Right,
-                tn::KeyCode::Up => KeyCode::Up,
-                tn::KeyCode::Down => KeyCode::Down,
-                tn::KeyCode::Tab => KeyCode::Tab,
-                tn::KeyCode::BackTab => KeyCode::BackTab,
-                tn::KeyCode::Delete => KeyCode::Delete,
-                tn::KeyCode::Home => KeyCode::Home,
-                tn::KeyCode::End => KeyCode::End,
-                tn::KeyCode::PageUp => KeyCode::PageUp,
-                tn::KeyCode::PageDown => KeyCode::PageDown,
-                tn::KeyCode::Escape => KeyCode::Esc,
-                _ => return Err(Unsupported),
-            };
-            Ok(Self {
-                code,
-                modifiers: modifiers(event.modifiers),
-            })
+            key(event)
         }
+    }
+
+    /// The key `event` names, whatever its kind.
+    fn key(event: tn::KeyEvent) -> Result<KeyEvent, Unsupported> {
+        let code = match event.code {
+            tn::KeyCode::Char(c) => KeyCode::Char(c),
+            tn::KeyCode::Function(n) => KeyCode::F(n),
+            tn::KeyCode::Backspace => KeyCode::Backspace,
+            tn::KeyCode::Enter => KeyCode::Enter,
+            tn::KeyCode::Left => KeyCode::Left,
+            tn::KeyCode::Right => KeyCode::Right,
+            tn::KeyCode::Up => KeyCode::Up,
+            tn::KeyCode::Down => KeyCode::Down,
+            tn::KeyCode::Tab => KeyCode::Tab,
+            tn::KeyCode::BackTab => KeyCode::BackTab,
+            tn::KeyCode::Delete => KeyCode::Delete,
+            tn::KeyCode::Home => KeyCode::Home,
+            tn::KeyCode::End => KeyCode::End,
+            tn::KeyCode::PageUp => KeyCode::PageUp,
+            tn::KeyCode::PageDown => KeyCode::PageDown,
+            tn::KeyCode::Escape => KeyCode::Esc,
+            _ => return Err(Unsupported),
+        };
+        Ok(KeyEvent {
+            code,
+            modifiers: modifiers(event.modifiers),
+        })
     }
 
     /// Termina keeps terminal *responses* — CSI, OSC, DCS — in the same enum as
@@ -1016,7 +1044,10 @@ mod termina_conv {
 
         fn try_from(event: termina::Event) -> Result<Self, Self::Error> {
             match event {
-                termina::Event::Key(key) => KeyEvent::try_from(key).map(Event::Key),
+                termina::Event::Key(event) if event.kind == tn::KeyEventKind::Release => {
+                    key(event).map(Event::KeyRelease)
+                }
+                termina::Event::Key(event) => KeyEvent::try_from(event).map(Event::Key),
                 termina::Event::Mouse(mouse) => Ok(Event::Mouse(mouse.into())),
                 termina::Event::Paste(s) => Ok(Event::Paste(s)),
                 _ => Err(Unsupported),
@@ -1083,21 +1114,50 @@ mod termina_tests {
     }
 
     #[test]
-    fn a_key_release_does_not_convert_but_a_repeat_does() {
+    fn a_release_converts_into_its_own_event_and_a_repeat_into_a_press() {
+        // A repeat is the user still pressing, so it must act like a press; a
+        // release must stay distinguishable, or a held key never stops.
         let held = tn::KeyEvent {
             code: tn::KeyCode::Char('j'),
+            kind: tn::KeyEventKind::Release,
+            modifiers: tn::Modifiers::CONTROL,
+            state: tn::KeyEventState::NONE,
+        };
+        let j = KeyEvent {
+            code: KeyCode::Char('j'),
+            modifiers: Modifiers {
+                ctrl: true,
+                ..Modifiers::NONE
+            },
+        };
+
+        assert_eq!(
+            Event::try_from(termina::Event::Key(held)),
+            Ok(Event::KeyRelease(j))
+        );
+        assert_eq!(
+            Event::try_from(termina::Event::Key(tn::KeyEvent {
+                kind: tn::KeyEventKind::Repeat,
+                ..held
+            })),
+            Ok(Event::Key(j))
+        );
+        // A `KeyEvent` on its own is a press, so a release is not one.
+        assert_eq!(KeyEvent::try_from(held), Err(Unsupported));
+    }
+
+    #[test]
+    fn a_release_of_a_key_outside_the_vocabulary_stays_unsupported() {
+        let shift_let_go = tn::KeyEvent {
+            code: tn::KeyCode::Modifier(tn::ModifierKeyCode::LeftShift),
             kind: tn::KeyEventKind::Release,
             modifiers: tn::Modifiers::NONE,
             state: tn::KeyEventState::NONE,
         };
 
-        assert_eq!(KeyEvent::try_from(held), Err(Unsupported));
         assert_eq!(
-            KeyEvent::try_from(tn::KeyEvent {
-                kind: tn::KeyEventKind::Repeat,
-                ..held
-            }),
-            Ok(KeyEvent::new(KeyCode::Char('j')))
+            Event::try_from(termina::Event::Key(shift_let_go)),
+            Err(Unsupported)
         );
     }
 
@@ -1216,8 +1276,37 @@ mod termina_tests {
 
 #[cfg(all(test, feature = "crossterm"))]
 mod crossterm_tests {
-    use super::{KeyCode, KeyEvent, Modifiers};
+    use super::{Event, KeyCode, KeyEvent, Modifiers, Unsupported};
     use ratatui::crossterm::event as ct;
+
+    #[test]
+    fn crossterm_releases_convert_into_their_own_event_and_repeats_into_presses() {
+        let event = |kind| {
+            ct::Event::Key(ct::KeyEvent::new_with_kind(
+                ct::KeyCode::Char('w'),
+                ct::KeyModifiers::NONE,
+                kind,
+            ))
+        };
+        let w = KeyEvent::new(KeyCode::Char('w'));
+
+        assert_eq!(
+            Event::try_from(event(ct::KeyEventKind::Release)),
+            Ok(Event::KeyRelease(w))
+        );
+        assert_eq!(
+            Event::try_from(event(ct::KeyEventKind::Repeat)),
+            Ok(Event::Key(w))
+        );
+        assert_eq!(
+            KeyEvent::try_from(ct::KeyEvent::new_with_kind(
+                ct::KeyCode::Char('w'),
+                ct::KeyModifiers::NONE,
+                ct::KeyEventKind::Release,
+            )),
+            Err(Unsupported)
+        );
+    }
 
     #[test]
     fn crossterm_shift_backtab_keeps_normalized_code_and_modifiers() {

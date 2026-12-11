@@ -2222,10 +2222,10 @@ impl<State, Msg> Ratcn<State, Msg> {
     ///
     /// Routing depends on the kind of event:
     ///
-    /// - Keyboard events go to the focused component. The focus path is read
-    ///   from the app-owned [`FocusState`] and then resolved against the
-    ///   retained surface, so a path that surface never painted resolves to the
-    ///   path that was actually painted.
+    /// - Keyboard events, presses and releases alike, go to the focused
+    ///   component. The focus path is read from the app-owned [`FocusState`]
+    ///   and then resolved against the retained surface, so a path that
+    ///   surface never painted resolves to the path that was actually painted.
     /// - Mouse events go to whatever the retained hit geometry places under the
     ///   pointer.
     /// - In both cases an event the target ignores bubbles toward the root, so
@@ -2319,7 +2319,8 @@ impl<State, Msg> Ratcn<State, Msg> {
     /// `BackTab` move focus one step; any other key may match a
     /// [`focus_key`](Ratcn::focus_key) binding and jump to a named path. A key
     /// that is traversal never consults the bindings, so a binding cannot
-    /// shadow Tab.
+    /// shadow Tab. Only a press falls back: a key's release has nothing to
+    /// move.
     fn route_to_focus(&mut self, event: &Event, state: &State) -> EventResult<Msg> {
         let focus = self.surface.resolve_focus(self.stored_focus(state));
         let chain = self.key_bubble_chain(&focus);
