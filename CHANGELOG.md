@@ -7,6 +7,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Dialog::dismiss_on_backdrop`: a click on the backdrop around a modal dialog
+  emits its `on_dismiss` message. Off by default.
+
 ## [0.1.1] - 2026-11-29
 
 ### Added
