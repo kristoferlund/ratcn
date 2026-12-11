@@ -1,5 +1,5 @@
 ---
-description: "A pixel drawing surface for Ratatui apps: two half-block pixels per cell, each in its own color, with points, lines, rectangles, circles, and pointer events in pixel coordinates."
+description: "A pixel drawing surface for Ratatui apps: two half-block pixels per cell, or eight with octants, with points, lines, rectangles, circles, and pointer events in pixel coordinates."
 ---
 
 # Canvas
@@ -22,7 +22,10 @@ vertically and drawn as a half-block (`▀`), each in its own color, so a canvas
 
 ```rust
 use ratatui::style::Color;
-use ratcn::{Canvas, Pixels};
+use ratcn::{
+    Canvas, Pixels,
+    runtime::{MouseButton, MouseKind},
+};
 
 // In draw(), declare the canvas and draw into it from app state:
 ctx.component(
@@ -31,7 +34,10 @@ ctx.component(
         pixels.fill(Color::Rgb(10, 10, 30));
         pixels.fill_circle(state.ball.x, state.ball.y, 3, Color::Rgb(255, 200, 0));
     })
-    .on_mouse(|mouse| (mouse.kind == MouseKind::Click(MouseButton::Left)).then_some(Msg::Clicked(mouse.x, mouse.y))),
+    .on_mouse(|mouse| match mouse.kind {
+        MouseKind::Click(MouseButton::Left) => Some(Msg::Clicked(mouse.x, mouse.y)),
+        _ => None,
+    }),
     area,
 );
 ```
@@ -96,6 +102,10 @@ A captured press that moves ends as a drag, never a click. When you only want
 clicks, leave the press unanswered and answer the click: a pointer that drifts
 a cell while pressed still clicks.
 
+Act on the click and the drag's end rather than the raw release: the runtime
+makes them from the release, and a release you answer is not followed by
+either.
+
 ## Keys and focus
 
 `.on_key(...)` hears keys while the canvas is focused, and makes it focusable.
@@ -114,18 +124,22 @@ canvas too.
 `CanvasWidget` paints a `Pixels` grid in any ratatui app, with no runtime:
 
 ```rust
-use ratcn::{CanvasWidget, Pixels};
+use ratcn::{CanvasMarker, CanvasWidget, Pixels};
 
-let mut pixels = Pixels::for_area(area);
+let mut pixels = Pixels::for_area(area, CanvasMarker::HalfBlock);
 pixels.line(0, 0, 20, 10, Color::Red);
 frame.render_widget(CanvasWidget::new(&pixels), area);
 ```
 
+For octants, size the grid with `CanvasMarker::Octant` and paint with
+`.marker(CanvasMarker::Octant)`.
+
 ## Limits
 
 - Smooth gradients and shaders need a terminal with true color.
-- Pixels are as wide as a cell and half as tall, so in most fonts they are
-  close to square, but not exactly.
+- A half-block pixel is a cell wide and half a cell tall, an octant pixel half
+  as wide and a quarter as tall: in most fonts both are close to square, but
+  not exactly.
 
 ## Full API
 

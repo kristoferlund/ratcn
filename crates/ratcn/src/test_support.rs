@@ -132,6 +132,11 @@ pub(crate) fn key(code: KeyCode) -> Event {
     Event::Key(KeyEvent::new(code))
 }
 
+/// The release of a key with no modifiers held.
+pub(crate) fn release(code: KeyCode) -> Event {
+    Event::KeyRelease(KeyEvent::new(code))
+}
+
 /// A key event with `modifiers` held.
 pub(crate) fn key_with(code: KeyCode, modifiers: Modifiers) -> Event {
     Event::Key(KeyEvent { code, modifiers })

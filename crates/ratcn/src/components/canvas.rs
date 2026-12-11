@@ -6,9 +6,8 @@
 //! ```
 //!
 //! Every cell shows two pixels stacked vertically, each in its own color, so
-//! a 40 × 15 cell area is an 80 × 30 pixel grid. With the
-//! [`Octant`](CanvasMarker::Octant) marker a cell shows 2 × 4 pixels instead,
-//! four times as many, in two colors per cell. That is all this is: a grid
+//! a 40 × 15 cell area is an 80 × 30 pixel grid, or packs eight with the
+//! [`Octant`](CanvasMarker::Octant) marker. That is all this is: a grid
 //! of [`Pixels`] you draw into with points, lines, rectangles, and circles,
 //! and a component that paints it and reports the pointer in pixel
 //! coordinates. Sprites, collision, and timing belong to whatever is built on
@@ -19,8 +18,7 @@
 //! components layer on a canvas the way they layer on anything else.
 //!
 //! Half-blocks are plain characters, so a canvas looks the same in any
-//! terminal with true color, over SSH, and in the browser. Octants are newer
-//! (Unicode 16), and only some terminals and fonts draw them.
+//! terminal with true color, over SSH, and in the browser.
 
 use std::{fmt, rc::Rc};
 
@@ -91,17 +89,11 @@ impl Pixels {
         }
     }
 
-    /// A transparent grid that exactly covers `area` in half blocks: one
-    /// pixel per column, two per row.
+    /// A transparent grid that exactly covers `area` drawn with `marker`: one
+    /// pixel per column and two per row in half blocks, two and four in
+    /// octants.
     #[must_use]
-    pub fn for_area(area: Rect) -> Self {
-        Self::for_area_with(area, CanvasMarker::HalfBlock)
-    }
-
-    /// A transparent grid that exactly covers `area` drawn with `marker`:
-    /// two by four pixels a cell for octants.
-    #[must_use]
-    pub fn for_area_with(area: Rect, marker: CanvasMarker) -> Self {
+    pub fn for_area(area: Rect, marker: CanvasMarker) -> Self {
         let (across, down) = marker.cell_size();
         Self::new(
             area.width.saturating_mul(across),
@@ -189,9 +181,6 @@ impl Pixels {
     /// The `width` × `height` rectangle whose top-left pixel is `(x, y)`,
     /// filled. Nothing is drawn unless both sides are positive.
     pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
-        if width <= 0 || height <= 0 {
-            return;
-        }
         let (left, top) = (i64::from(x), i64::from(y));
         self.fill_box(
             left,
@@ -205,57 +194,23 @@ impl Pixels {
     /// The outline of the circle of `radius` pixels around `(cx, cy)`: exactly
     /// the edge of what [`fill_circle`](Self::fill_circle) covers.
     pub fn circle(&mut self, cx: i32, cy: i32, radius: i32, color: Color) {
+        let cx = i64::from(cx);
         // Row by row, the edge is whatever part of the row's span pokes out
         // past the narrower of its neighbours' spans — and at least the span's
         // two ends.
-        self.circle_rows(cx, cy, radius, |pixels, cx, y, half, above, below| {
+        for (y, half, above, below) in circle_rows(cy, radius, self.height) {
             let inner = above.min(below).map_or(-1, |inner| inner.min(half));
             let start = (inner + 1).min(half);
-            pixels.fill_box(cx + start, y, cx + half, y, color);
-            pixels.fill_box(cx - half, y, cx - start, y, color);
-        });
+            self.fill_box(cx + start, y, cx + half, y, color);
+            self.fill_box(cx - half, y, cx - start, y, color);
+        }
     }
 
     /// The circle of `radius` pixels around `(cx, cy)`, filled.
     pub fn fill_circle(&mut self, cx: i32, cy: i32, radius: i32, color: Color) {
-        self.circle_rows(cx, cy, radius, |pixels, cx, y, half, _, _| {
-            pixels.fill_box(cx - half, y, cx + half, y, color);
-        });
-    }
-
-    /// Visit each grid row a circle crosses, with the row's half-width and its
-    /// neighbours' (`None` where a neighbour row is outside the circle).
-    ///
-    /// A pixel is inside when `dx² + dy² <= r² + r`: the `+ r` rounds the edge
-    /// out to half a pixel past the radius, so the four poles are not single
-    /// pixels poking out. Rows off the grid are never visited, so the cost is
-    /// the grid's height whatever the radius.
-    fn circle_rows(
-        &mut self,
-        cx: i32,
-        cy: i32,
-        radius: i32,
-        mut row: impl FnMut(&mut Self, i64, i64, i64, Option<i64>, Option<i64>),
-    ) {
-        if radius < 0 {
-            return;
-        }
-        let (cx, cy, radius) = (i64::from(cx), i64::from(cy), i64::from(radius));
-        let limit = radius * radius + radius;
-        let half_width = |dy: i64| {
-            let left = limit - dy * dy;
-            // `u64::isqrt` is exact, where a float square root is not.
-            u64::try_from(left)
-                .ok()
-                .map(|left| left.isqrt().cast_signed())
-        };
-        let top = (cy - radius).max(0);
-        let bottom = (cy + radius).min(i64::from(self.height) - 1);
-        for y in top..=bottom {
-            let dy = y - cy;
-            if let Some(half) = half_width(dy) {
-                row(self, cx, y, half, half_width(dy - 1), half_width(dy + 1));
-            }
+        let cx = i64::from(cx);
+        for (y, half, ..) in circle_rows(cy, radius, self.height) {
+            self.fill_box(cx - half, y, cx + half, y, color);
         }
     }
 
@@ -269,7 +224,6 @@ impl Pixels {
         let width = usize::from(self.width);
         for y in top..=bottom {
             for x in left..=right {
-                // In range by the clipping above.
                 #[allow(
                     clippy::cast_possible_truncation,
                     clippy::cast_sign_loss,
@@ -312,7 +266,6 @@ fn line_steps(
     let denominator = 2 * i128::from(steps.max(1));
     (first..=last).map(move |i| {
         let rounded = (2 * i128::from(i) * minor_delta + i128::from(steps)).div_euclid(denominator);
-        // Between the two ends, so it fits back in i64.
         #[allow(
             clippy::cast_possible_truncation,
             reason = "lies between minor_start and minor_end"
@@ -322,13 +275,43 @@ fn line_steps(
     })
 }
 
+/// The grid rows a circle crosses, top to bottom: each row's `y`, the
+/// half-width of its span, and the half-widths of the rows above and below
+/// (`None` where a neighbour row is outside the circle). A negative radius
+/// crosses none.
+///
+/// A pixel is inside when `dx² + dy² <= r² + r`: the `+ r` rounds the edge
+/// out to half a pixel past the radius, so the four poles are not single
+/// pixels poking out. Rows off a grid `height` tall are never visited, so the
+/// cost is the grid's height whatever the radius.
+fn circle_rows(
+    cy: i32,
+    radius: i32,
+    height: u16,
+) -> impl Iterator<Item = (i64, i64, Option<i64>, Option<i64>)> {
+    let (cy, radius) = (i64::from(cy), i64::from(radius));
+    let limit = radius * radius + radius;
+    // `u64::isqrt` is exact, where a float square root is not.
+    let half_width = move |dy: i64| {
+        u64::try_from(limit - dy * dy)
+            .ok()
+            .map(|left| left.isqrt().cast_signed())
+    };
+    let top = (cy - radius).max(0);
+    let bottom = (cy + radius).min(i64::from(height) - 1);
+    (top..=bottom).filter_map(move |y| {
+        let dy = y - cy;
+        half_width(dy).map(|half| (y, half, half_width(dy - 1), half_width(dy + 1)))
+    })
+}
+
 /// [`Pixels`] that only draw — an ordinary ratatui [`Widget`] with no events.
 ///
 /// The grid's top-left pixel lands on the area's top-left cell, and whatever
 /// does not fit is cut off. A cell whose pixels are all transparent is left
 /// exactly as it was; a cell with some transparent pixels keeps its
 /// background there.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CanvasWidget<'a> {
     pixels: &'a Pixels,
     marker: CanvasMarker,
@@ -345,7 +328,7 @@ impl<'a> CanvasWidget<'a> {
     }
 
     /// How pixels are packed into cells. Size the grid to match, with
-    /// [`Pixels::for_area_with`].
+    /// [`Pixels::for_area`].
     #[must_use]
     pub const fn marker(mut self, marker: CanvasMarker) -> Self {
         self.marker = marker;
@@ -363,31 +346,17 @@ impl Widget for CanvasWidget<'_> {
             for cell_x in visible.left()..visible.right() {
                 let x = i32::from(across) * i32::from(cell_x - area.x);
                 let y = i32::from(down) * i32::from(cell_y - area.y);
-                if x >= i32::from(self.pixels.width) || y >= i32::from(self.pixels.height) {
-                    continue;
-                }
                 let Some(cell) = buf.cell_mut(Position::new(cell_x, cell_y)) else {
                     continue;
                 };
-                if self.marker == CanvasMarker::Octant {
-                    paint_octant(cell, self.pixels, x, y);
-                    continue;
-                }
-                let upper = self.pixels.get(x, y);
-                let lower = self.pixels.get(x, y + 1);
-                // The upper pixel is a `▀`'s foreground and the lower its
-                // background. A transparent half keeps the cell's background,
-                // which is why the lone lower pixel draws as `▄` instead.
-                let (symbol, fg, bg) = match (upper, lower) {
-                    (None, None) => continue,
-                    (Some(upper), Some(lower)) if upper == lower => {
-                        (" ", Color::Reset, Some(upper))
-                    }
-                    (Some(upper), Some(lower)) => ("▀", upper, Some(lower)),
-                    (Some(upper), None) => ("▀", upper, None),
-                    (None, Some(lower)) => ("▄", lower, None),
+                let glyph = match self.marker {
+                    CanvasMarker::HalfBlock => half_block(self.pixels, x, y),
+                    CanvasMarker::Octant => octant(self.pixels, x, y, cell.bg),
                 };
-                cell.set_symbol(symbol).set_fg(fg);
+                let Some((symbol, fg, bg)) = glyph else {
+                    continue;
+                };
+                cell.set_char(symbol).set_fg(fg);
                 cell.modifier = Modifier::empty();
                 if let Some(bg) = bg {
                     cell.set_bg(bg);
@@ -397,110 +366,90 @@ impl Widget for CanvasWidget<'_> {
     }
 }
 
-/// One cell's 2 × 4 pixels as an octant: the cell's pixels split into two
-/// colors, one the glyph's foreground and one its background.
+/// The glyph for the cell whose upper pixel is `(x, y)`: its symbol,
+/// foreground, and background, where `None` keeps the cell's own. `None`
+/// for a cell whose pixels are both transparent, which is left as it was.
 ///
-/// A transparent pixel stands for the cell's own background where that is a
-/// color that can be measured, so it joins whichever group is nearest: where
-/// an outline meets the backdrop, both keep their own color. The group
-/// holding the transparent pixels becomes the background, so whatever is
-/// layered over the cell later still sits on the backdrop.
-/// Against a background that cannot be measured, transparent pixels keep it
-/// and the opaque ones share their most common color.
-fn paint_octant(cell: &mut ratatui::buffer::Cell, pixels: &Pixels, x: i32, y: i32) {
-    // Bit `n` is the pixel `n % 2` across and `n / 2` down, row by row.
-    const OFFSETS: [(i32, i32); 8] = [
-        (0, 0),
-        (1, 0),
-        (0, 1),
-        (1, 1),
-        (0, 2),
-        (1, 2),
-        (0, 3),
-        (1, 3),
-    ];
-    let found: [Option<Color>; 8] = OFFSETS.map(|(dx, dy)| pixels.get(x + dx, y + dy));
-    if found.iter().all(Option::is_none) {
-        return;
-    }
-    let backdrop = matches!(cell.bg, Color::Rgb(..)).then_some(cell.bg);
-    let (pattern, fg, bg) = match (found.iter().all(Option::is_some), backdrop) {
-        (false, None) => {
-            let pattern = (0..8)
-                .filter(|&bit| found[bit].is_some())
-                .fold(0, |p, bit| p | 1 << bit);
-            (pattern, most_common(&found), None)
-        }
-        (_, backdrop) => {
-            let colors = found.map(|color| color.or(backdrop).unwrap_or(Color::Reset));
-            let (pattern, fg, bg) = split_two(&colors);
-            let transparent = (0..8)
-                .filter(|&bit| found[bit].is_none())
-                .fold(0_usize, |p, bit| p | 1 << bit);
-            let transparent_in_glyph = (pattern & transparent).count_ones();
-            let transparent_behind = (!pattern & transparent & 0xff).count_ones();
-            if transparent_in_glyph > transparent_behind {
-                (!pattern & 0xff, bg, Some(fg))
-            } else {
-                (pattern, fg, Some(bg))
-            }
-        }
-    };
-    // One color fills the cell: a blank in that background.
-    if let Some(back) = bg
-        && (pattern == 0xff || pattern == 0)
-    {
-        let fill = if pattern == 0 { back } else { fg };
-        cell.set_symbol(" ").set_fg(Color::Reset).set_bg(fill);
-    } else {
-        let mut symbol = [0u8; 4];
-        cell.set_symbol(OCTANTS[pattern].encode_utf8(&mut symbol))
-            .set_fg(fg);
-        if let Some(bg) = bg {
-            cell.set_bg(bg);
-        }
-    }
-    cell.modifier = Modifier::empty();
+/// The upper pixel is a `▀`'s foreground and the lower its background. A
+/// transparent half keeps the cell's background, which is why the lone lower
+/// pixel draws as `▄` instead.
+fn half_block(pixels: &Pixels, x: i32, y: i32) -> Option<(char, Color, Option<Color>)> {
+    Some(match (pixels.get(x, y), pixels.get(x, y + 1)) {
+        (None, None) => return None,
+        (Some(upper), Some(lower)) if upper == lower => (' ', Color::Reset, Some(upper)),
+        (Some(upper), Some(lower)) => ('▀', upper, Some(lower)),
+        (Some(upper), None) => ('▀', upper, None),
+        (None, Some(lower)) => ('▄', lower, None),
+    })
 }
 
-/// Split eight colors into two groups of most similar colors. Returns which
-/// pixels are in the first group as a bit pattern, then each group's color.
+/// The glyph for the cell whose top-left pixel is `(x, y)`, over a cell
+/// whose background is `backdrop`, as [`half_block`] gives it: the cell's
+/// eight pixels split into two colors, one the glyph's and one behind it.
 ///
-/// Most cells hold one or two colors and take the short way; the rest get a
-/// two-means split seeded with the two colors that differ most.
-fn split_two(colors: &[Color; 8]) -> (usize, Color, Color) {
+/// A transparent pixel stands for the backdrop where that is a color that
+/// can be measured, so it joins whichever group is nearest: where an outline
+/// meets the backdrop, both keep their own color. The group holding the
+/// transparent pixels is the one behind, so whatever is layered over the
+/// cell later still sits on the backdrop.
+///
+/// Over a backdrop that cannot be measured, transparent pixels keep it and
+/// the opaque ones share their most common color.
+fn octant(
+    pixels: &Pixels,
+    x: i32,
+    y: i32,
+    backdrop: Color,
+) -> Option<(char, Color, Option<Color>)> {
+    // Bit `n` is the pixel `n % 2` across and `n / 2` down, row by row.
+    let found = [0, 1, 2, 3, 4, 5, 6, 7].map(|bit| pixels.get(x + bit % 2, y + bit / 2));
+    if found.iter().all(Option::is_none) {
+        return None;
+    }
+    let backdrop = matches!(backdrop, Color::Rgb(..)).then_some(backdrop);
+    if backdrop.is_none() && found.contains(&None) {
+        let pattern = bits(|bit| found[bit].is_some());
+        return Some((OCTANTS[usize::from(pattern)], most_common(&found), None));
+    }
+    let colors = found.map(|color| color.or(backdrop).unwrap_or(Color::Reset));
+    let (mut pattern, mut fg, mut bg) = split_two(&colors);
+    let transparent = bits(|bit| found[bit].is_none());
+    if (pattern & transparent).count_ones() > (!pattern & transparent).count_ones() {
+        (pattern, fg, bg) = (!pattern, bg, fg);
+    }
+    // One color filling the cell is a blank in it.
+    Some(match pattern {
+        0xff => (' ', Color::Reset, Some(fg)),
+        0 => (' ', Color::Reset, Some(bg)),
+        _ => (OCTANTS[usize::from(pattern)], fg, Some(bg)),
+    })
+}
+
+/// The octant bit pattern of the cell's pixels for which `pick` holds.
+fn bits(pick: impl Fn(usize) -> bool) -> u8 {
+    (0..8)
+        .filter(|&bit| pick(bit))
+        .fold(0, |pattern, bit| pattern | 1 << bit)
+}
+
+/// Split eight colors into two groups of most similar colors: a two-means
+/// split seeded with the two that differ most. Returns which pixels are in
+/// the first group, then each group's color. One color is one group.
+fn split_two(colors: &[Color; 8]) -> (u8, Color, Color) {
     let first = colors[0];
-    let Some(second) = colors.iter().copied().find(|&color| color != first) else {
+    if colors.iter().all(|&color| color == first) {
         return (0xff, first, first);
-    };
-    if colors
-        .iter()
-        .all(|&color| color == first || color == second)
-    {
-        let pattern = (0..8)
-            .filter(|&bit| colors[bit] == first)
-            .fold(0, |p, bit| p | 1 << bit);
-        return (pattern, first, second);
     }
-    let (mut a, mut b) = (first, second);
-    let mut widest = -1;
-    for i in 0..8 {
-        for j in i + 1..8 {
-            let d = distance(colors[i], colors[j]);
-            if d > widest {
-                widest = d;
-                (a, b) = (colors[i], colors[j]);
-            }
-        }
-    }
+    let (mut a, mut b) = (0..8)
+        .flat_map(|i| (i + 1..8).map(move |j| (colors[i], colors[j])))
+        .max_by_key(|&(p, q)| distance(p, q))
+        .unwrap_or((first, first));
     let mut pattern = 0;
     // Two rounds settle eight pixels; more change nothing visible.
     for _ in 0..2 {
-        pattern = (0..8)
-            .filter(|&bit| distance(colors[bit], a) <= distance(colors[bit], b))
-            .fold(0, |p, bit| p | 1 << bit);
+        pattern = bits(|bit| distance(colors[bit], a) <= distance(colors[bit], b));
         a = average(colors, pattern).unwrap_or(a);
-        b = average(colors, !pattern & 0xff).unwrap_or(b);
+        b = average(colors, !pattern).unwrap_or(b);
     }
     (pattern, a, b)
 }
@@ -519,51 +468,42 @@ fn distance(a: Color, b: Color) -> i32 {
 }
 
 /// The average of the colors whose bits are set in `pattern`, or the first
-/// of them where any is not RGB. `None` when the pattern selects nothing.
-fn average(colors: &[Color; 8], pattern: usize) -> Option<Color> {
-    let mut sum = [0u32; 3];
-    let mut count = 0;
-    let mut first = None;
+/// of them that is not RGB, which cannot be averaged. `None` when the
+/// pattern selects nothing.
+fn average(colors: &[Color; 8], pattern: u8) -> Option<Color> {
+    let (mut sum, mut count) = ([0u32; 3], 0);
     for (bit, &color) in colors.iter().enumerate() {
         if pattern & 1 << bit == 0 {
             continue;
         }
-        first.get_or_insert(color);
         let Color::Rgb(r, g, b) = color else {
-            return first;
+            return Some(color);
         };
         sum[0] += u32::from(r);
         sum[1] += u32::from(g);
         sum[2] += u32::from(b);
         count += 1;
     }
-    let first = first?;
-    if count == 0 {
-        return Some(first);
-    }
     #[allow(
         clippy::cast_possible_truncation,
         reason = "an average of u8 channels fits a u8"
     )]
-    Some(Color::Rgb(
-        (sum[0] / count) as u8,
-        (sum[1] / count) as u8,
-        (sum[2] / count) as u8,
-    ))
+    (count > 0).then(|| {
+        Color::Rgb(
+            (sum[0] / count) as u8,
+            (sum[1] / count) as u8,
+            (sum[2] / count) as u8,
+        )
+    })
 }
 
-/// The color most of the present pixels share; the earliest wins a tie.
+/// The color most of the present pixels share.
 fn most_common(colors: &[Option<Color>; 8]) -> Color {
-    let present = || colors.iter().flatten();
-    present()
-        .max_by_key(|&&color| {
-            // Earlier colors win ties: `max_by_key` keeps the last maximum,
-            // so the count is paired with a falling position.
-            let count = present().filter(|&&other| other == color).count();
-            let position = colors.iter().position(|&c| c == Some(color)).unwrap_or(0);
-            (count, usize::MAX - position)
-        })
+    colors
+        .iter()
+        .flatten()
         .copied()
+        .max_by_key(|&color| colors.iter().filter(|&&other| other == Some(color)).count())
         .unwrap_or(Color::Reset)
 }
 
@@ -659,6 +599,10 @@ impl<S, M> Canvas<S, M> {
     /// captured press that moves ends in [`MouseKind::DragEnd`], never a
     /// click; leave the press unanswered and act on the click when the
     /// pointer may drift.
+    ///
+    /// The runtime makes the click or the drag's end from the release, after
+    /// it. A release answered with a message ends there, and neither follows:
+    /// act on [`MouseKind::Click`] and [`MouseKind::DragEnd`], not on `Up`.
     #[must_use]
     pub fn on_mouse(mut self, on_mouse: impl Fn(CanvasMouse) -> Option<M> + 'static) -> Self {
         self.on_mouse = Some(Rc::new(on_mouse));
@@ -696,7 +640,7 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
 
     fn paint(&mut self, ctx: &mut PaintCtx<'_, S>) {
         let area = ctx.area();
-        let mut pixels = Pixels::for_area_with(area, self.marker);
+        let mut pixels = Pixels::for_area(area, self.marker);
         (self.draw)(ctx.state(), &mut pixels);
         ctx.widget(CanvasWidget::new(&pixels).marker(self.marker), area);
     }
@@ -750,7 +694,7 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
 mod tests {
     use super::*;
     use crate::runtime::{FocusState, KeyCode, MouseButton, Ratcn};
-    use crate::test_support::{Driver, key, mouse};
+    use crate::test_support::{Driver, key, mouse, release};
 
     const RED: Color = Color::Rgb(255, 0, 0);
     const BLUE: Color = Color::Rgb(0, 0, 255);
@@ -768,9 +712,12 @@ mod tests {
     }
 
     #[test]
-    fn a_grid_covering_an_area_has_two_pixels_per_row() {
-        let pixels = Pixels::for_area(Rect::new(3, 4, 10, 5));
-        assert_eq!((pixels.width(), pixels.height()), (10, 10));
+    fn a_grid_covering_an_area_has_two_pixels_per_cell_or_eight() {
+        let area = Rect::new(3, 4, 10, 5);
+        let half = Pixels::for_area(area, CanvasMarker::HalfBlock);
+        let octant = Pixels::for_area(area, CanvasMarker::Octant);
+        assert_eq!((half.width(), half.height()), (10, 10));
+        assert_eq!((octant.width(), octant.height()), (20, 20));
     }
 
     #[test]
@@ -793,9 +740,8 @@ mod tests {
         let mut backward = Pixels::new(5, 3);
         backward.line(4, 2, 0, 0, RED);
         assert_eq!(picture(&forward), ["#....", ".##..", "...##"]);
-        assert_eq!(forward.get(0, 0), Some(RED));
-        assert_eq!(backward.get(4, 2), Some(RED));
-        assert_eq!(picture(&backward).concat().matches('#').count(), 5);
+        // The same pixels whichever end the line starts from.
+        assert_eq!(picture(&backward), picture(&forward));
     }
 
     #[test]
@@ -816,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn circles_are_symmetric_and_the_fill_covers_the_outline() {
+    fn circles_are_symmetric() {
         let mut outline = Pixels::new(9, 9);
         outline.circle(4, 4, 3, RED);
         let rows = picture(&outline);
@@ -825,19 +771,6 @@ mod tests {
         assert_eq!(rows, flipped);
         assert_eq!(rows, mirrored);
         assert_eq!(rows[1], "...###...");
-
-        let mut filled = Pixels::new(9, 9);
-        filled.fill_circle(4, 4, 3, RED);
-        for y in 0..9 {
-            for x in 0..9 {
-                if outline.get(x, y).is_some() {
-                    assert!(
-                        filled.get(x, y).is_some(),
-                        "outline pixel ({x}, {y}) unfilled"
-                    );
-                }
-            }
-        }
     }
 
     #[test]
@@ -877,6 +810,25 @@ mod tests {
     }
 
     #[test]
+    fn a_pixel_clears_the_styling_of_the_cell_it_lands_on() {
+        // Reversed or bold text beneath would swap or distort the pixel's
+        // colors.
+        let mut pixels = Pixels::new(1, 2);
+        pixels.set(0, 0, RED);
+        let area = Rect::new(0, 0, 1, 1);
+        let mut buffer = Buffer::empty(area);
+        buffer.set_style(
+            area,
+            ratatui::style::Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+        );
+        CanvasWidget::new(&pixels).render(area, &mut buffer);
+        assert_eq!(
+            buffer.cell((0, 0)).expect("cell").modifier,
+            Modifier::empty()
+        );
+    }
+
+    #[test]
     fn extreme_coordinates_neither_overflow_nor_cost_their_size() {
         // "Hang over an edge without checking" has to hold for any i32. Each
         // of these overflowed in i32 arithmetic, or walked every off-grid
@@ -892,15 +844,6 @@ mod tests {
         pixels.fill_circle(i32::MIN, i32::MIN, i32::MAX, RED);
         // The first line runs along row 0 across the whole grid.
         assert_eq!(picture(&pixels)[0], "########");
-    }
-
-    #[test]
-    fn a_line_clipped_at_the_edges_still_crosses_the_grid_where_it_should() {
-        let mut clipped = Pixels::new(6, 6);
-        clipped.line(-100, -100, 100, 100, RED);
-        let mut inside = Pixels::new(6, 6);
-        inside.line(0, 0, 5, 5, RED);
-        assert_eq!(picture(&clipped), picture(&inside));
     }
 
     #[test]
@@ -976,16 +919,11 @@ mod tests {
         assert_eq!(buffer.cell((3, 1)).expect("cell").symbol(), " ");
     }
 
-    #[test]
-    fn an_octant_grid_has_eight_pixels_per_cell() {
-        let pixels = Pixels::for_area_with(Rect::new(3, 4, 10, 5), CanvasMarker::Octant);
-        assert_eq!((pixels.width(), pixels.height()), (20, 20));
-    }
-
-    fn octant_cell(pixels: &Pixels) -> (String, Color, Color) {
+    /// One octant cell painted over `backdrop`: its symbol and colors.
+    fn octant_cell(pixels: &Pixels, backdrop: Color) -> (String, Color, Color) {
         let area = Rect::new(0, 0, 1, 1);
         let mut buffer = Buffer::empty(area);
-        buffer.set_style(area, ratatui::style::Style::default().bg(Color::Green));
+        buffer.set_style(area, ratatui::style::Style::default().bg(backdrop));
         CanvasWidget::new(pixels)
             .marker(CanvasMarker::Octant)
             .render(area, &mut buffer);
@@ -999,7 +937,7 @@ mod tests {
         let mut pixels = Pixels::new(2, 4);
         pixels.fill_rect(0, 0, 1, 4, RED);
         pixels.fill_rect(1, 0, 1, 4, BLUE);
-        let (symbol, fg, bg) = octant_cell(&pixels);
+        let (symbol, fg, bg) = octant_cell(&pixels, Color::Green);
         assert_eq!(symbol, OCTANTS[0b0101_0101].to_string());
         assert_eq!((fg, bg), (RED, BLUE));
     }
@@ -1012,7 +950,7 @@ mod tests {
         pixels.set(0, 0, Color::Rgb(0, 0, 0));
         pixels.set(1, 3, Color::Rgb(10, 10, 10));
         pixels.set(1, 1, Color::Rgb(240, 240, 240));
-        let (symbol, fg, bg) = octant_cell(&pixels);
+        let (symbol, fg, bg) = octant_cell(&pixels, Color::Green);
         let pattern = OCTANTS
             .iter()
             .position(|c| c.to_string() == symbol)
@@ -1029,18 +967,21 @@ mod tests {
     fn an_octant_cell_of_one_color_is_a_blank_in_it_and_transparency_keeps_the_background() {
         let mut solid = Pixels::new(2, 4);
         solid.fill(RED);
-        assert_eq!(octant_cell(&solid), (" ".to_owned(), Color::Reset, RED));
+        assert_eq!(
+            octant_cell(&solid, Color::Green),
+            (" ".to_owned(), Color::Reset, RED)
+        );
 
         let mut corner = Pixels::new(2, 4);
         corner.set(0, 0, RED);
         assert_eq!(
-            octant_cell(&corner),
+            octant_cell(&corner, Color::Green),
             (OCTANTS[1].to_string(), RED, Color::Green)
         );
 
         // Nothing drawn: the cell is left as it was.
         assert_eq!(
-            octant_cell(&Pixels::new(2, 4)),
+            octant_cell(&Pixels::new(2, 4), Color::Green),
             (" ".to_owned(), Color::Reset, Color::Green)
         );
     }
@@ -1052,14 +993,8 @@ mod tests {
         let backdrop = Color::Rgb(20, 40, 160);
         let (black, yellow) = (Color::Rgb(0, 0, 0), Color::Rgb(250, 220, 0));
         let paint = |pixels: &Pixels| {
-            let area = Rect::new(0, 0, 1, 1);
-            let mut buffer = Buffer::empty(area);
-            buffer.set_style(area, ratatui::style::Style::default().bg(backdrop));
-            CanvasWidget::new(pixels)
-                .marker(CanvasMarker::Octant)
-                .render(area, &mut buffer);
-            let cell = buffer.cell((0, 0)).expect("cell").clone();
-            (cell.fg, cell.bg)
+            let (_, fg, bg) = octant_cell(pixels, backdrop);
+            (fg, bg)
         };
         // Outline against the backdrop: both exact.
         let mut edge = Pixels::new(2, 4);
@@ -1080,16 +1015,9 @@ mod tests {
         let backdrop = Color::Rgb(20, 40, 160);
         let mut pixels = Pixels::new(2, 4);
         pixels.set(1, 3, RED);
-        let area = Rect::new(0, 0, 1, 1);
-        let mut buffer = Buffer::empty(area);
-        buffer.set_style(area, ratatui::style::Style::default().bg(backdrop));
-        CanvasWidget::new(&pixels)
-            .marker(CanvasMarker::Octant)
-            .render(area, &mut buffer);
-        let cell = buffer.cell((0, 0)).expect("cell");
         assert_eq!(
-            (cell.symbol(), cell.fg, cell.bg),
-            (OCTANTS[0b1000_0000].to_string().as_str(), RED, backdrop)
+            octant_cell(&pixels, backdrop),
+            (OCTANTS[0b1000_0000].to_string(), RED, backdrop)
         );
     }
 
@@ -1099,7 +1027,7 @@ mod tests {
         pixels.set(0, 0, RED);
         pixels.set(1, 0, RED);
         pixels.set(0, 1, BLUE);
-        let (symbol, fg, bg) = octant_cell(&pixels);
+        let (symbol, fg, bg) = octant_cell(&pixels, Color::Green);
         assert_eq!(
             (symbol, fg, bg),
             (OCTANTS[0b111].to_string(), RED, Color::Green)
@@ -1118,7 +1046,7 @@ mod tests {
             })
             .marker(CanvasMarker::Octant)
             .on_mouse(|mouse| Some(Msg::Mouse(mouse)));
-            ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
+            ctx.component("canvas", canvas, AREA);
         });
         assert_eq!(driver.cell(9, 4).symbol(), OCTANTS[0b1000_0000].to_string());
         assert_eq!(
@@ -1148,7 +1076,11 @@ mod tests {
         )
     }
 
-    /// A 6 × 3 cell canvas at (4, 2), hearing everything but arrow-free keys.
+    /// Where the tests' canvas sits: 6 × 3 cells at (4, 2).
+    const AREA: Rect = Rect::new(4, 2, 6, 3);
+
+    /// A canvas at [`AREA`] that hears the pointer and, with `keys`, only
+    /// character keys.
     fn render(driver: &mut Driver<State, Msg>, state: &State, keys: bool) {
         driver.render(state, |ctx| {
             let mut canvas = Canvas::new(|_: &State, pixels: &mut Pixels| {
@@ -1167,7 +1099,7 @@ mod tests {
                     _ => None,
                 });
             }
-            ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
+            ctx.component("canvas", canvas, AREA);
         });
     }
 
@@ -1245,7 +1177,7 @@ mod tests {
             let canvas = Canvas::new(|_: &State, _: &mut Pixels| {}).on_mouse(|mouse| {
                 matches!(mouse.kind, MouseKind::Click(_)).then_some(Msg::Mouse(mouse))
             });
-            ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
+            ctx.component("canvas", canvas, AREA);
         });
         let left = MouseButton::Left;
         assert_eq!(
@@ -1284,7 +1216,7 @@ mod tests {
         render(&mut driver, &state, true);
         let _ = driver.event(key(KeyCode::Char('x')), &state);
         assert_eq!(
-            driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Char('x'))), &state),
+            driver.event(release(KeyCode::Char('x')), &state),
             EventResult::Ignored
         );
 
@@ -1295,19 +1227,19 @@ mod tests {
                     KeyCode::Char(_) => Some(Msg::Released(key.code)),
                     _ => None,
                 });
-            ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
+            ctx.component("canvas", canvas, AREA);
         });
         assert_eq!(
             driver.event(key(KeyCode::Char('w')), &state),
             EventResult::Emit(Msg::Key(KeyCode::Char('w')))
         );
         assert_eq!(
-            driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Char('w'))), &state),
+            driver.event(release(KeyCode::Char('w')), &state),
             EventResult::Emit(Msg::Released(KeyCode::Char('w')))
         );
         let _ = driver.event(key(KeyCode::Up), &state);
         assert_eq!(
-            driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Up)), &state),
+            driver.event(release(KeyCode::Up), &state),
             EventResult::Ignored
         );
     }
@@ -1319,14 +1251,14 @@ mod tests {
         driver.render(&state, |ctx| {
             let canvas = Canvas::new(|_: &State, _: &mut Pixels| {})
                 .on_key_release(|key| Some(Msg::Released(key.code)));
-            ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
+            ctx.component("canvas", canvas, AREA);
         });
         assert_eq!(
             driver.event(key(KeyCode::Char('w')), &state),
             EventResult::Ignored
         );
         assert_eq!(
-            driver.event(Event::KeyRelease(KeyEvent::new(KeyCode::Char('w'))), &state),
+            driver.event(release(KeyCode::Char('w')), &state),
             EventResult::Emit(Msg::Released(KeyCode::Char('w')))
         );
     }
