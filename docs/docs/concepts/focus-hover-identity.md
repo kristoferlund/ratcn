@@ -66,28 +66,42 @@ match exactly; your own hotkey checks can use the same matching through
 `KeyChord::matches`. There is no per-pane focus memory, so jumping back into a
 pane starts at its first focusable leaf again.
 
-**Stepping from your own keys.** `Ratcn::step_focus(&focus, Step::Forward)`
-returns the focus Tab would move to from `focus`, and `Step::Backward` the one
-Shift+Tab would, `TabWrap` and an open modal included. It emits nothing: store
-the returned `FocusState` yourself. Use it to bind another key to traversal,
-for example an arrow key that `handle_event` returned as `Ignored`:
+**Stepping from your own keys.** `ratcn.step_focus(&focus, Step::Forward)`
+returns the next target in Tab order on the last rendered frame.
+`Step::Backward` goes the other way. Both respect `TabWrap` and stay inside
+an open modal.
+
+The query doesn't send a key to any component. For example, the first Tab
+closes an open [Select](../components/select) without moving focus.
+`step_focus` returns the next target without closing the panel.
+
+To bind Up and Down, let components handle each key first. If nothing
+handles it, send the new focus through the same `update` function as in
+[State and messages](./state-and-messages):
 
 ```rust
-if ratcn.handle_event(key, &state) == EventResult::Ignored {
-    let step = match key.code {
-        KeyCode::Down => Some(Step::Forward),
-        KeyCode::Up => Some(Step::Backward),
-        _ => None,
-    };
-    if let Some(next) = step.and_then(|step| ratcn.step_focus(&state.focus, step)) {
-        state.focus = next;
+match ratcn.handle_event(key, &state) {
+    EventResult::Emit(msg) => update(&mut state, msg),
+    EventResult::Ignored if !key.modifiers.any() => {
+        let step = match key.code {
+            KeyCode::Down => Some(Step::Forward),
+            KeyCode::Up => Some(Step::Backward),
+            _ => None,
+        };
+        if let Some(next) = step.and_then(|step| ratcn.step_focus(&state.focus, step)) {
+            update(&mut state, Msg::FocusChanged(next));
+        }
     }
+    EventResult::Consumed | EventResult::Ignored => {}
 }
 ```
 
-It returns `None` when the step would not move focus: before the first render,
-when nothing else can hold focus, or when the step leaves the tree under
-`TabWrap::Escape`.
+An open modal consumes unhandled keys, so this `Ignored` fallback only runs
+outside modals.
+
+`step_focus` returns `None` when the step would not move focus: before the
+first render, when nothing else can hold focus, or when the step leaves the
+tree under `TabWrap::Escape`.
 
 **Parked focus.** If the focused component disappears, is disabled, or
 collapses to zero size, the runtime keeps the stored path as it is rather than
