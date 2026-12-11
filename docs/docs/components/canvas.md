@@ -6,7 +6,7 @@ description: "A pixel drawing surface for Ratatui apps: two half-block pixels pe
 
 A drawing surface made of pixels. Every cell holds two of them, stacked
 vertically and drawn as a half-block (`▀`), each in its own color, so a canvas
-40 cells wide and 15 rows tall is an 80 × 30 pixel grid.
+40 cells wide and 15 rows tall is a 40 × 30 pixel grid.
 
 <div class="ratcn-preview-window" style="--ratcn-preview-height: 420px">
   <div class="ratcn-preview-chrome" aria-hidden="true">
