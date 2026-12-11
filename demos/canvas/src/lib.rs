@@ -88,7 +88,12 @@ impl App {
             Msg::Pointer(mouse) => {
                 let at = (f64::from(mouse.x), f64::from(mouse.y));
                 match mouse.kind {
-                    MouseKind::Moved => world.pointer = Some(at),
+                    // Motion with no button held also ends a burn whose
+                    // release landed off the canvas, where it never saw it.
+                    MouseKind::Moved => {
+                        world.pointer = Some(at);
+                        world.pressing = false;
+                    }
                     MouseKind::Drag(MouseButton::Left) => {
                         world.pointer = Some(at);
                         world.pressing = true;

@@ -108,6 +108,11 @@ impl Pixels {
 
     /// A straight line from `(x0, y0)` to `(x1, y1)`, both ends included.
     pub fn line(&mut self, x0: i32, y0: i32, x1: i32, y1: i32, color: Color) {
+        // Clip first, so a line running far off the grid costs only the
+        // pixels on it. Ends already on the grid are kept exactly.
+        let Some((x0, y0, x1, y1)) = self.clip_line(x0, y0, x1, y1) else {
+            return;
+        };
         // Bresenham: step along both axes at once, letting the accumulated
         // error decide when the minor axis advances.
         let dx = (x1 - x0).abs();
@@ -116,7 +121,7 @@ impl Pixels {
         let step_y = if y0 < y1 { 1 } else { -1 };
         let (mut x, mut y, mut error) = (x0, y0, dx + dy);
         loop {
-            self.set(x, y, color);
+            self.fill_box(x, y, x, y, color);
             if x == x1 && y == y1 {
                 break;
             }
@@ -138,65 +143,155 @@ impl Pixels {
         if width <= 0 || height <= 0 {
             return;
         }
-        let (right, bottom) = (x + width - 1, y + height - 1);
-        self.line(x, y, right, y, color);
-        self.line(x, bottom, right, bottom, color);
-        self.line(x, y, x, bottom, color);
-        self.line(right, y, right, bottom, color);
+        let (left, top) = (i64::from(x), i64::from(y));
+        let right = left + i64::from(width) - 1;
+        let bottom = top + i64::from(height) - 1;
+        self.fill_box(left, top, right, top, color);
+        self.fill_box(left, bottom, right, bottom, color);
+        self.fill_box(left, top, left, bottom, color);
+        self.fill_box(right, top, right, bottom, color);
     }
 
     /// The `width` × `height` rectangle whose top-left pixel is `(x, y)`,
-    /// filled.
+    /// filled. Nothing is drawn unless both sides are positive.
     pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
-        // Clip first, so a huge rectangle costs only the pixels on the grid.
-        let left = x.max(0);
-        let top = y.max(0);
-        let right = x.saturating_add(width).min(i32::from(self.width));
-        let bottom = y.saturating_add(height).min(i32::from(self.height));
-        for row in top..bottom {
-            for column in left..right {
-                self.set(column, row, color);
-            }
-        }
-    }
-
-    /// The outline of the circle of `radius` pixels around `(cx, cy)`.
-    pub fn circle(&mut self, cx: i32, cy: i32, radius: i32, color: Color) {
-        if radius < 0 {
+        if width <= 0 || height <= 0 {
             return;
         }
-        // Midpoint circle: walk one eighth of the arc and mirror it.
-        let (mut x, mut y, mut error) = (radius, 0, 1 - radius);
-        while x >= y {
-            for (px, py) in [(x, y), (y, x), (-y, x), (-x, y)] {
-                self.set(cx + px, cy + py, color);
-                self.set(cx - px, cy - py, color);
-            }
-            y += 1;
-            if error < 0 {
-                error += 2 * y + 1;
-            } else {
-                x -= 1;
-                error += 2 * (y - x) + 1;
-            }
-        }
+        let (left, top) = (i64::from(x), i64::from(y));
+        self.fill_box(
+            left,
+            top,
+            left + i64::from(width) - 1,
+            top + i64::from(height) - 1,
+            color,
+        );
+    }
+
+    /// The outline of the circle of `radius` pixels around `(cx, cy)`: exactly
+    /// the edge of what [`fill_circle`](Self::fill_circle) covers.
+    pub fn circle(&mut self, cx: i32, cy: i32, radius: i32, color: Color) {
+        // Row by row, the edge is whatever part of the row's span pokes out
+        // past the narrower of its neighbours' spans — and at least the span's
+        // two ends.
+        self.circle_rows(cx, cy, radius, |pixels, cx, y, half, above, below| {
+            let inner = above.min(below).map_or(-1, |inner| inner.min(half));
+            let start = (inner + 1).min(half);
+            pixels.fill_box(cx + start, y, cx + half, y, color);
+            pixels.fill_box(cx - half, y, cx - start, y, color);
+        });
     }
 
     /// The circle of `radius` pixels around `(cx, cy)`, filled.
     pub fn fill_circle(&mut self, cx: i32, cy: i32, radius: i32, color: Color) {
+        self.circle_rows(cx, cy, radius, |pixels, cx, y, half, _, _| {
+            pixels.fill_box(cx - half, y, cx + half, y, color);
+        });
+    }
+
+    /// Visit each grid row a circle crosses, with the row's half-width and its
+    /// neighbours' (`None` where a neighbour row is outside the circle).
+    ///
+    /// A pixel is inside when `dx² + dy² <= r² + r`: the `+ r` rounds the edge
+    /// out to half a pixel past the radius, so the four poles are not single
+    /// pixels poking out. Rows off the grid are never visited, so the cost is
+    /// the grid's height whatever the radius.
+    fn circle_rows(
+        &mut self,
+        cx: i32,
+        cy: i32,
+        radius: i32,
+        mut row: impl FnMut(&mut Self, i64, i64, i64, Option<i64>, Option<i64>),
+    ) {
         if radius < 0 {
             return;
         }
-        // `+ radius` rounds the edge out to where the outline above runs,
-        // rather than leaving single pixels poking out at the four poles.
+        let (cx, cy, radius) = (i64::from(cx), i64::from(cy), i64::from(radius));
         let limit = radius * radius + radius;
-        for dy in -radius..=radius {
-            for dx in -radius..=radius {
-                if dx * dx + dy * dy <= limit {
-                    self.set(cx + dx, cy + dy, color);
-                }
+        let half_width = |dy: i64| {
+            let left = limit - dy * dy;
+            // `u64::isqrt` is exact, where a float square root is not.
+            u64::try_from(left)
+                .ok()
+                .map(|left| left.isqrt().cast_signed())
+        };
+        let top = (cy - radius).max(0);
+        let bottom = (cy + radius).min(i64::from(self.height) - 1);
+        for y in top..=bottom {
+            let dy = y - cy;
+            if let Some(half) = half_width(dy) {
+                row(self, cx, y, half, half_width(dy - 1), half_width(dy + 1));
             }
         }
+    }
+
+    /// Color every pixel from `(left, top)` to `(right, bottom)` inclusive,
+    /// clipped to the grid. Wide coordinates, so no caller's sums overflow.
+    fn fill_box(&mut self, left: i64, top: i64, right: i64, bottom: i64, color: Color) {
+        let left = left.max(0);
+        let top = top.max(0);
+        let right = right.min(i64::from(self.width) - 1);
+        let bottom = bottom.min(i64::from(self.height) - 1);
+        let width = usize::from(self.width);
+        for y in top..=bottom {
+            for x in left..=right {
+                // In range by the clipping above.
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "clipped to the grid above, so non-negative and within u16"
+                )]
+                let index = y as usize * width + x as usize;
+                self.colors[index] = Some(color);
+            }
+        }
+    }
+
+    /// The part of the line from `(x0, y0)` to `(x1, y1)` on the grid, or
+    /// `None` when it misses (Liang–Barsky). An end already on the grid is
+    /// returned exactly; one moved to the grid's edge is rounded to a pixel.
+    fn clip_line(&self, x0: i32, y0: i32, x1: i32, y1: i32) -> Option<(i64, i64, i64, i64)> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let (fx0, fy0) = (f64::from(x0), f64::from(y0));
+        let (dx, dy) = (f64::from(x1) - fx0, f64::from(y1) - fy0);
+        let (max_x, max_y) = (f64::from(self.width - 1), f64::from(self.height - 1));
+        let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
+        for (p, q) in [(-dx, fx0), (dx, max_x - fx0), (-dy, fy0), (dy, max_y - fy0)] {
+            if p == 0.0 {
+                if q < 0.0 {
+                    return None;
+                }
+            } else if p < 0.0 {
+                enter = enter.max(q / p);
+            } else {
+                leave = leave.min(q / p);
+            }
+        }
+        if enter > leave {
+            return None;
+        }
+        // Rounded onto the grid's pixels, and clamped in case rounding
+        // stepped just past an edge.
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "clamped to the grid, so within u16"
+        )]
+        let at = |start: f64, delta: f64, t: f64, max: f64| {
+            (start + delta * t).round().clamp(0.0, max) as i64
+        };
+        let start = if enter > 0.0 {
+            (at(fx0, dx, enter, max_x), at(fy0, dy, enter, max_y))
+        } else {
+            (i64::from(x0), i64::from(y0))
+        };
+        let end = if leave < 1.0 {
+            (at(fx0, dx, leave, max_x), at(fy0, dy, leave, max_y))
+        } else {
+            (i64::from(x1), i64::from(y1))
+        };
+        Some((start.0, start.1, end.0, end.1))
     }
 
     fn index(&self, x: i32, y: i32) -> Option<usize> {
@@ -227,15 +322,19 @@ impl<'a> CanvasWidget<'a> {
 
 impl Widget for CanvasWidget<'_> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let area = area.intersection(buf.area);
-        let rows = area.height.min(self.pixels.height.div_ceil(2));
-        let columns = area.width.min(self.pixels.width);
-        for row in 0..rows {
-            for column in 0..columns {
-                let (x, y) = (i32::from(column), 2 * i32::from(row));
+        // The grid's origin stays at the area's corner even where the buffer
+        // cuts the area off, so only the visible part is walked.
+        let visible = area.intersection(buf.area);
+        for cell_y in visible.top()..visible.bottom() {
+            for cell_x in visible.left()..visible.right() {
+                let x = i32::from(cell_x - area.x);
+                let y = 2 * i32::from(cell_y - area.y);
+                if x >= i32::from(self.pixels.width) || y >= i32::from(self.pixels.height) {
+                    continue;
+                }
                 let upper = self.pixels.get(x, y);
                 let lower = self.pixels.get(x, y + 1);
-                let Some(cell) = buf.cell_mut(Position::new(area.x + column, area.y + row)) else {
+                let Some(cell) = buf.cell_mut(Position::new(cell_x, cell_y)) else {
                     continue;
                 };
                 // The upper pixel is a `▀`'s foreground and the lower its
@@ -264,7 +363,7 @@ impl Widget for CanvasWidget<'_> {
 ///
 /// A terminal reports the pointer by cell, and a cell holds two pixels, so
 /// `y` is always the upper of the two: even, with `y + 1` under the pointer
-/// too. While a press the canvas captured is held, the pointer may leave the
+/// too. While a press the canvas answered is held, the pointer may leave the
 /// canvas, and `x` and `y` follow it off the grid — negative, or past its
 /// size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,8 +426,11 @@ impl<S, M> Canvas<S, M> {
     /// Hear the pointer: presses, releases, clicks, drags, motion, and the
     /// wheel, in pixel coordinates. Return `None` to let an event pass.
     ///
-    /// A press on the canvas captures the pointer until its release, so a
-    /// drag that wanders off the canvas still reports here.
+    /// A press answered with a message captures the pointer until its
+    /// release, so a drag that wanders off the canvas still reports here. A
+    /// captured press that moves ends in [`MouseKind::DragEnd`], never a
+    /// click; leave the press unanswered and act on the click when the
+    /// pointer may drift.
     #[must_use]
     pub fn on_mouse(mut self, on_mouse: impl Fn(CanvasMouse) -> Option<M> + 'static) -> Self {
         self.on_mouse = Some(Rc::new(on_mouse));
@@ -367,16 +469,23 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
                 let Some(on_mouse) = &self.on_mouse else {
                     return EventResult::Ignored;
                 };
-                if let MouseKind::Down(button) = mouse.kind {
-                    ctx.capture_pointer(button);
-                }
                 let area = ctx.area();
-                on_mouse(CanvasMouse {
+                let message = on_mouse(CanvasMouse {
                     kind: mouse.kind,
                     x: i32::from(mouse.column) - i32::from(area.x),
                     y: 2 * (i32::from(mouse.row) - i32::from(area.y)),
                     modifiers: mouse.modifiers,
-                })
+                });
+                // A press the app answered starts a stroke it wants to follow,
+                // off the canvas if need be. One it let pass is left to the
+                // runtime: still a click if it drifts, still a drag for an
+                // ancestor that wants one.
+                if let MouseKind::Down(button) = mouse.kind
+                    && message.is_some()
+                {
+                    ctx.capture_pointer(button);
+                }
+                message
             }
             Event::Key(key) => self.on_key.as_ref().and_then(|on_key| on_key(*key)),
             _ => None,
@@ -519,6 +628,76 @@ mod tests {
         assert_eq!((cell(4).symbol(), cell(4).bg), ("e", Color::Green));
     }
 
+    #[test]
+    fn extreme_coordinates_neither_overflow_nor_cost_their_size() {
+        // "Hang over an edge without checking" has to hold for any i32. Each
+        // of these overflowed in i32 arithmetic, or walked every off-grid
+        // pixel, which at these sizes would never finish.
+        let mut pixels = Pixels::new(8, 6);
+        pixels.line(i32::MIN, 0, i32::MAX, 0, RED);
+        pixels.line(i32::MIN, i32::MIN, i32::MAX, i32::MAX, RED);
+        pixels.rect(i32::MAX, 0, i32::MAX, 2, RED);
+        pixels.rect(i32::MIN, i32::MIN, i32::MAX, i32::MAX, RED);
+        pixels.fill_rect(i32::MIN, i32::MIN, i32::MAX, i32::MAX, RED);
+        pixels.circle(i32::MAX, 0, i32::MAX, RED);
+        pixels.circle(4, 3, i32::MAX, RED);
+        pixels.fill_circle(i32::MIN, i32::MIN, i32::MAX, RED);
+        // The first line runs along row 0 across the whole grid.
+        assert_eq!(picture(&pixels)[0], "########");
+    }
+
+    #[test]
+    fn a_line_clipped_at_the_edges_still_crosses_the_grid_where_it_should() {
+        let mut clipped = Pixels::new(6, 6);
+        clipped.line(-100, -100, 100, 100, RED);
+        let mut inside = Pixels::new(6, 6);
+        inside.line(0, 0, 5, 5, RED);
+        assert_eq!(picture(&clipped), picture(&inside));
+    }
+
+    #[test]
+    fn a_filled_circle_stays_inside_its_outline() {
+        // A filled disc with a rim in another color must not grow corner
+        // nubs past the rim: the fill is exactly the outline plus what it
+        // encloses.
+        for radius in 0..30 {
+            let size = u16::try_from(2 * radius + 3).expect("small radius");
+            let center = radius + 1;
+            let mut outline = Pixels::new(size, size);
+            outline.circle(center, center, radius, RED);
+            let mut filled = Pixels::new(size, size);
+            filled.fill_circle(center, center, radius, RED);
+            for y in 0..i32::from(size) {
+                for x in 0..i32::from(size) {
+                    let on_rim = outline.get(x, y).is_some();
+                    let in_fill = filled.get(x, y).is_some();
+                    assert!(
+                        !on_rim || in_fill,
+                        "r={radius}: rim ({x}, {y}) outside the fill"
+                    );
+                    if in_fill && !on_rim {
+                        let enclosed = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                            .iter()
+                            .all(|(dx, dy)| filled.get(x + dx, y + dy).is_some());
+                        assert!(enclosed, "r={radius}: fill ({x}, {y}) past the rim");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_widget_cut_off_by_the_buffer_keeps_its_origin_at_the_area_corner() {
+        // Rendering into a sub-buffer that starts inside the area must cut
+        // the grid off, not slide it over.
+        let mut pixels = Pixels::new(4, 4);
+        pixels.set(2, 2, RED);
+        let mut buffer = Buffer::empty(Rect::new(2, 1, 4, 4));
+        CanvasWidget::new(&pixels).render(Rect::new(0, 0, 4, 2), &mut buffer);
+        assert_eq!(buffer.cell((2, 1)).expect("cell").fg, RED);
+        assert_eq!(buffer.cell((3, 1)).expect("cell").symbol(), " ");
+    }
+
     #[derive(Default)]
     struct State {
         focus: FocusState,
@@ -623,6 +802,31 @@ mod tests {
         assert_eq!(
             pointer(driver.event(mouse(MouseKind::Up(left), 15, 8), &state)),
             (MouseKind::Up(left), 11, 12)
+        );
+    }
+
+    #[test]
+    fn a_press_left_unanswered_is_not_captured_and_still_clicks_after_drifting() {
+        // Capture is for strokes the app follows. A press it let pass must
+        // behave as anywhere else: a release after a small drift is a click.
+        let mut driver = driver();
+        let state = State::default();
+        driver.render(&state, |ctx| {
+            let canvas = Canvas::new(|_: &State, _: &mut Pixels| {}).on_mouse(|mouse| {
+                matches!(mouse.kind, MouseKind::Click(_)).then_some(Msg::Mouse(mouse))
+            });
+            ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
+        });
+        let left = MouseButton::Left;
+        assert_eq!(
+            driver.event(mouse(MouseKind::Down(left), 5, 3), &state),
+            EventResult::Ignored
+        );
+        let _ = driver.event(mouse(MouseKind::Moved, 6, 3), &state);
+        // The runtime synthesizes the click from the release.
+        assert_eq!(
+            pointer(driver.event(mouse(MouseKind::Up(left), 6, 3), &state)),
+            (MouseKind::Click(left), 2, 2)
         );
     }
 

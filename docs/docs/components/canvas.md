@@ -71,9 +71,13 @@ whose `x` and `y` are pixels from the canvas's top-left corner. Return a
 message, or `None` to let the event pass.
 
 A terminal reports the pointer by cell, not by pixel, so `y` is always the
-upper of the cell's two pixels. A press captures the pointer until its release,
-so a drag that leaves the canvas keeps reporting, with coordinates past its
-edges.
+upper of the cell's two pixels.
+
+A press you answer with a message captures the pointer until its release, so a
+drag that leaves the canvas keeps reporting, with coordinates past its edges.
+A captured press that moves ends as a drag, never a click. When you only want
+clicks, leave the press unanswered and answer the click: a pointer that drifts
+a cell while pressed still clicks.
 
 ## Keys and focus
 
