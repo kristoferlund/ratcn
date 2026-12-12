@@ -220,7 +220,12 @@ impl demo_shared::Demo for App {
                 Constraint::Length(scene_width),
                 Constraint::Length(pause.width()),
             ];
-            let wide = [scene_width, pause.width(), hint_width, 4]
+            // Whether the widest scene's controls and hint fit, so every scene
+            // keeps the same layout at a given width.
+            let widest_hint = HINTS.iter().map(|hint| Line::from(*hint).width()).max();
+            let widest_hint = u16::try_from(widest_hint.unwrap_or(0)).unwrap_or(u16::MAX);
+            let widest_pause = Button::<Msg>::new("Pause").width();
+            let wide = [picker.width(), widest_pause, widest_hint, 4]
                 .into_iter()
                 .fold(0, u16::saturating_add)
                 <= row.width;
