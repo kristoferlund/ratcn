@@ -13,6 +13,7 @@
 // shape their `handle_event` implementations share.
 pub(crate) mod barchart;
 pub(crate) mod button;
+pub(crate) mod canvas;
 pub(crate) mod checkbox;
 pub(crate) mod cycle;
 pub(crate) mod dialog;
