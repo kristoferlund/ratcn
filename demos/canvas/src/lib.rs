@@ -202,9 +202,7 @@ impl demo_shared::Demo for App {
 
             // Declared after the canvas, so it paints over the pixels.
             let picker = Cycle::new(SCENES).selection(|s: &AppState| s.scene, Msg::Scene);
-            // The toolbar fits what it shows now: measured on the shown
-            // option alone, the scene control is as wide as it paints.
-            let scene_width = Cycle::<AppState, Msg>::new([SCENES[state.scene]]).width();
+            // Reserve the widest scene so Pause stays put as the scene changes.
             let pause = Button::new(if state.paused { "Play" } else { "Pause" })
                 .secondary()
                 .on_press(|| Msg::TogglePause);
@@ -217,7 +215,7 @@ impl demo_shared::Demo for App {
                 ..area.inner(Margin::new(4, 2))
             };
             let [scene_area, pause_area, hint_area] = Layout::horizontal([
-                Constraint::Length(scene_width),
+                Constraint::Length(picker.width()),
                 Constraint::Length(pause.width()),
                 Constraint::Length(hint_width),
             ])

@@ -2304,8 +2304,8 @@ impl<State, Msg> Ratcn<State, Msg> {
         if !self.has_rendered {
             return EventResult::Ignored;
         }
-        let stale = !self.modal_stack_matches(state);
-        if stale && !matches!(event, Event::KeyRelease(_)) {
+        let modal_changed = !self.modal_stack_matches(state);
+        if modal_changed && !matches!(event, Event::KeyRelease(_)) {
             if let Event::Mouse(raw) = event {
                 self.consume_mouse_without_routing(raw);
             }
@@ -2314,13 +2314,13 @@ impl<State, Msg> Ratcn<State, Msg> {
 
         let result = match event {
             Event::Mouse(raw) => self.handle_mouse(raw, state),
-            Event::KeyRelease(key) => self.route_release(key, state, stale),
+            Event::KeyRelease(key) => self.route_release(key, state, modal_changed),
             ref event => self.route_to_focus(event, state),
         };
         // An open modal is a floor under the whole surface: nothing it covers
         // may report an event as unhandled, or the app would act on input the
         // modal was meant to block.
-        if matches!(result, EventResult::Ignored) && (stale || self.modal_is_open()) {
+        if matches!(result, EventResult::Ignored) && (modal_changed || self.modal_is_open()) {
             EventResult::Consumed
         } else {
             result
@@ -2507,7 +2507,8 @@ impl<State, Msg> Ratcn<State, Msg> {
     // Only offer the reported symbol to the original focused path when
     // there is a single possible pairing. Never guess a keyboard layout.
     fn symbol_owner(&self, code: KeyCode, state: &State) -> Option<usize> {
-        let symbol = |code| matches!(code, KeyCode::Char(c) if !c.is_alphabetic());
+        let symbol =
+            |code| matches!(code, KeyCode::Char(c) if !c.is_alphabetic() && !c.is_whitespace());
         if !symbol(code) {
             return None;
         }
@@ -2530,9 +2531,14 @@ impl<State, Msg> Ratcn<State, Msg> {
     /// A release finishes what the press started, so like a captured pointer
     /// it reaches the component that heard the press even after focus moved
     /// or a layer took the screen over. It never moves focus.
-    fn route_release(&mut self, key: KeyEvent, state: &State, stale: bool) -> EventResult<Msg> {
+    fn route_release(
+        &mut self,
+        key: KeyEvent,
+        state: &State,
+        modal_changed: bool,
+    ) -> EventResult<Msg> {
         let Some(index) = self.held_index(key.code).or_else(|| {
-            if stale {
+            if modal_changed {
                 None
             } else {
                 self.symbol_owner(key.code, state)
@@ -2544,7 +2550,7 @@ impl<State, Msg> Ratcn<State, Msg> {
         self.held_keys.remove(index);
         // Opening a modal must not swallow a release. Closing one must
         // not deliver input to a dialog the app already considers gone.
-        if stale
+        if modal_changed
             && self.modal_binding.as_ref().is_some_and(|read| {
                 self.surface.modal_roots().any(|root| {
                     chain.contains(&root)
