@@ -565,7 +565,7 @@ mod tests {
         let mut buf = Buffer::empty(frame);
         let mut ui = Ratcn::new();
         ui.render_into(&mut buf, frame, &(), &crate::Theme::default_dark(), |ctx| {
-            let canvas = Canvas::new(|_: &(), pixels| {
+            let canvas = Canvas::new(|(): &(), pixels| {
                 pixels.set(0, 0, RED);
                 pixels.set(2, 2, BLUE);
             })
