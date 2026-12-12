@@ -82,6 +82,16 @@ impl CanvasMarker {
 /// Coordinates start at the top-left pixel, `x` growing right and `y` growing
 /// down. They are signed, and anything drawn off the grid is clipped, so a
 /// shape may hang over an edge without the caller checking first.
+///
+/// ```
+/// use ratatui::style::Color;
+/// use ratcn::Pixels;
+///
+/// let mut pixels = Pixels::new(20, 10);
+/// pixels.fill(Color::Rgb(10, 10, 30));
+/// pixels.fill_circle(10, 5, 3, Color::Rgb(255, 200, 0));
+/// assert_eq!(pixels.get(10, 5), Some(Color::Rgb(255, 200, 0)));
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pixels {
     marker: CanvasMarker,
@@ -332,10 +342,26 @@ fn circle_rows(
 
 /// [`Pixels`] that only draw — an ordinary ratatui [`Widget`] with no events.
 ///
+/// **Usable in any ratatui app.** Nothing here depends on
+/// [`Ratcn`](crate::runtime::Ratcn) or the component layer — it is an ordinary
+/// [`Widget`], so `frame.render_widget(...)` is all it needs.
+///
 /// The grid's top-left pixel lands on the area's top-left cell, and whatever
 /// does not fit is cut off. A cell whose pixels are all transparent is left
 /// exactly as it was; a cell with some transparent pixels keeps its
 /// background there.
+///
+/// ```
+/// use ratatui::{buffer::Buffer, layout::Rect, style::Color, widgets::Widget};
+/// use ratcn::{CanvasMarker, CanvasWidget, Pixels};
+///
+/// let area = Rect::new(0, 0, 20, 5);
+/// let mut pixels = Pixels::for_area(area, CanvasMarker::HalfBlock);
+/// pixels.line(0, 0, 19, 9, Color::Red);
+///
+/// let mut buf = Buffer::empty(area);
+/// CanvasWidget::new(&pixels).render(area, &mut buf);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CanvasWidget<'a> {
     pixels: &'a Pixels,
@@ -550,12 +576,11 @@ type OnKeyFn<M> = Box<dyn Fn(KeyEvent) -> Option<M>>;
 /// A drawing surface: pixels you draw from app state each frame, with the
 /// pointer reported in pixel coordinates.
 ///
-/// `draw` receives a transparent [`Pixels`] grid exactly covering the canvas
-/// — one pixel per column and two per row, or two and four with the
-/// [`Octant`](CanvasMarker::Octant) [`marker`](Self::marker) — and app state
-/// to draw from. It runs once per frame, so an animation is app state that
-/// changes over time and a host that keeps rendering.
-/// The area must fit [`Pixels::for_area`].
+/// `draw` receives app state and a fresh transparent [`Pixels`] grid sized to
+/// the canvas — one pixel per column and two per row, or two and four with
+/// the [`Octant`](CanvasMarker::Octant) [`marker`](Self::marker). It runs once
+/// per frame, so an animation is app state that changes over time in a host
+/// that keeps rendering. The area must fit [`CanvasMarker::pixel_size`].
 ///
 /// [`on_mouse`](Self::on_mouse) hears every pointer event on the canvas and
 /// [`on_key`](Self::on_key) every key while it is focused, and
@@ -565,6 +590,27 @@ type OnKeyFn<M> = Box<dyn Fn(KeyEvent) -> Option<M>>;
 /// A primary press the canvas answers with a message is the canvas's, and
 /// does not also move focus to it. Answer [`MouseKind::Click`] instead where
 /// a click should both act and focus.
+///
+/// ```
+/// # use ratatui::{layout::Rect, style::Color};
+/// # use ratcn::{Canvas, runtime::{DeclareCtx, MouseButton, MouseKind}};
+/// # struct State { ball: (i32, i32) }
+/// # enum Msg { Clicked(i32, i32) }
+/// # fn declare(ctx: &mut DeclareCtx<'_, State, Msg>, area: Rect) {
+/// ctx.component(
+///     "board",
+///     Canvas::new(|state: &State, pixels| {
+///         pixels.fill(Color::Rgb(10, 10, 30));
+///         pixels.fill_circle(state.ball.0, state.ball.1, 3, Color::Rgb(255, 200, 0));
+///     })
+///     .on_mouse(|mouse| match mouse.kind {
+///         MouseKind::Click(MouseButton::Left) => Some(Msg::Clicked(mouse.x, mouse.y)),
+///         _ => None,
+///     }),
+///     area,
+/// );
+/// # }
+/// ```
 pub struct Canvas<S, M> {
     draw: DrawFn<S>,
     marker: CanvasMarker,
