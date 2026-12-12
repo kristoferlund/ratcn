@@ -144,31 +144,34 @@ text and editing keys first.
 
 ## Key releases
 
-Components act on key presses. An app that tracks held keys, such as a game,
-can hear releases too: open the session with
-`SessionOptions::new().key_releases()` and use Canvas's `on_key_release`.
-Custom components set `ScopeOptions::default().key_releases(true)` and match
-`Event::KeyRelease`. Only paths that opt in retain keys.
+Most components only act on key presses. An app that tracks held keys, such as
+a game, can listen for releases as well: open the session with
+`SessionOptions::new().key_releases()` and attach `.on_key_release(...)` to a
+[Canvas](../components/canvas). Custom components opt in with
+`ScopeOptions::default().key_releases(true)` and match `Event::KeyRelease`.
 
-The runtime pairs the release with the press, even across a focus change or
-an opening dialog. Removing the target cancels the pairing. Releases never
-move focus. Backends distinguish `Event::KeyRepeat` from a new press; the
-runtime delivers repeats as `Event::Key` to the original path, suppressing
-them while a modal covers it. A fresh press starts a new pairing.
+For components that opt in, the runtime records which component received each
+press so the matching release returns to that same target, even if focus moves
+or a modal opens in the meantime. Removing the target cancels the pairing, and
+a release never moves focus. Components that do not opt in record no held keys.
+Backends distinguish `Event::KeyRepeat` from a fresh press: the runtime routes
+repeats to the original target as `Event::Key` (suppressing them while a modal
+covers it), while a fresh press starts a new pairing.
 
-The runtime remembers up to 32 simultaneous keys, dropping the oldest if
-releases are lost. When the terminal loses focus, reset your held actions and
-call `ratcn.clear_held_keys()`. Letters pair regardless of case, as do Tab
-and BackTab. Some backends discard the base key of shifted symbols: `!` may
-be released as `1`. With just one pending non-letter character on the same
-focused path, the handler receives the reported character. Avoid binding
-held actions to shifted symbols when exact pairing matters.
+The runtime tracks up to 32 simultaneous held keys, dropping the oldest if
+releases are lost. When the terminal loses focus, reset your app's held actions
+and call `ratcn.clear_held_keys()`. Letters pair regardless of case, and `Tab`
+pairs with `BackTab`. Because some backends lose the base key of shifted symbols
+(`!` may arrive on release as `1`), an unmatched symbol release is still offered
+to the focused target with the character the backend reported when only one
+non-letter character is held there. Avoid binding held actions to shifted
+symbols if exact pairing matters.
 
-Releases need a terminal that speaks the
+Key releases require a terminal that supports the
 [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
-such as kitty, Ghostty, or foot. Other terminals ignore the request, and the
-app sees presses only. Crossterm on Windows reports releases without being
-asked. The browser does not report them.
+such as kitty, Ghostty, or foot. Other terminals ignore the request and report
+presses only. Crossterm on Windows reports releases without being asked, while
+the browser does not report them.
 
 ## Keys outside the map
 
