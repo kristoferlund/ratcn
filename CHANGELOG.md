@@ -12,6 +12,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Canvas` and `CanvasWidget`: a drawing surface of `Pixels`, two half-block
   pixels per cell, with points, lines, rectangles, and circles, and pointer
   events in pixel coordinates. Try `cargo run -p canvas`.
+- Key releases: `SessionOptions::key_releases` asks kitty-protocol terminals
+  for them, `Canvas::on_key_release` and `ScopeOptions::key_releases` receive
+  them, and `Ratcn::clear_held_keys` resets pairing. Repeats now convert to
+  `Event::KeyRepeat`, not `Event::Key`; components still see `Event::Key`.
 - `Dialog::dismiss_on_backdrop`: a click on the backdrop around a modal dialog
   emits its `on_dismiss` message. Off by default.
 - `Ratcn::step_focus` returns the next or previous target in Tab order from a
