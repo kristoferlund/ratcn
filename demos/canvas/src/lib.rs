@@ -95,7 +95,11 @@ impl App {
         let world = &mut self.state.world;
         match msg {
             Msg::Focus(focus) => self.state.focus = focus,
-            Msg::Scene(scene) => self.state.scene = scene,
+            // A stroke's release lands on another scene's handler: end it here.
+            Msg::Scene(scene) => {
+                self.state.scene = scene;
+                world.burning = false;
+            }
             Msg::TogglePause => self.state.paused = !self.state.paused,
             Msg::Hover(x, y) if live => world.pointer = Some((x, y)),
             Msg::Burn(x, y) if live => {
@@ -168,23 +172,19 @@ impl demo_shared::Demo for App {
             })
             // The two ways a canvas hears the pointer.
             .on_mouse(move |mouse| {
+                use MouseButton::Left;
                 let (x, y) = (f64::from(mouse.x), f64::from(mouse.y));
-                let left = MouseButton::Left;
                 match (scene, mouse.kind) {
                     (_, MouseKind::Moved) => Some(Msg::Hover(x, y)),
                     // A stroke: answering the press captures the pointer, so
                     // the drag and its release report here, even off the
                     // canvas.
-                    (FIRE, MouseKind::Down(button) | MouseKind::Drag(button)) if button == left => {
-                        Some(Msg::Burn(x, y))
-                    }
-                    (FIRE, MouseKind::Up(button)) if button == left => Some(Msg::BurnEnd),
+                    (FIRE, MouseKind::Down(Left) | MouseKind::Drag(Left)) => Some(Msg::Burn(x, y)),
+                    (FIRE, MouseKind::Up(Left)) => Some(Msg::BurnEnd),
                     // A click: the press is left unanswered, so it also
                     // focuses the canvas for Space, and the runtime makes the
                     // click from the release.
-                    (FIREWORKS, MouseKind::Click(button)) if button == left => {
-                        Some(Msg::Launch(x, y))
-                    }
+                    (FIREWORKS, MouseKind::Click(Left)) => Some(Msg::Launch(x, y)),
                     _ => None,
                 }
             })
@@ -194,7 +194,7 @@ impl demo_shared::Demo for App {
             ctx.component("canvas", canvas, area);
 
             // Declared after the canvas, so it paints over the pixels.
-            let scene = Cycle::new(SCENES).selection(|s: &AppState| s.scene, Msg::Scene);
+            let picker = Cycle::new(SCENES).selection(|s: &AppState| s.scene, Msg::Scene);
             // The toolbar fits what it shows now: measured on the shown
             // option alone, the scene control is as wide as it paints.
             let scene_width = Cycle::<AppState, Msg>::new([SCENES[state.scene]]).width();
@@ -229,7 +229,7 @@ impl demo_shared::Demo for App {
                 toolbar,
             );
             ctx.paint_widget(hint, hint_area);
-            ctx.component("scene", scene, scene_area);
+            ctx.component("scene", picker, scene_area);
             ctx.component("pause", pause, pause_area);
 
             // Paused, a plain box over the frozen scene: text and pixels on
