@@ -1431,6 +1431,10 @@ fn focus_path_rejects_inactive_layers_and_descends_in_active_modal() {
 struct ReleaseScope;
 
 impl Component<FocusTestState, FocusTestMsg> for ReleaseScope {
+    fn scope_options(&self, _: &FocusTestState) -> ScopeOptions {
+        ScopeOptions::default().key_releases(true)
+    }
+
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, FocusTestState, FocusTestMsg>) {
         let area = ctx.area();
         ctx.component(ChildId::Static("leaf"), FocusLeaf::enabled(), area);
@@ -1443,7 +1447,11 @@ impl Component<FocusTestState, FocusTestMsg> for ReleaseScope {
         ctx: &mut EventCtx<'_>,
     ) -> EventResult<FocusTestMsg> {
         match event {
-            Event::KeyRelease(_) => EventResult::Emit(FocusTestMsg::Parent(ctx.path().to_vec())),
+            Event::KeyRelease(_)
+            | Event::Key(KeyEvent {
+                code: KeyCode::Right,
+                ..
+            }) => EventResult::Emit(FocusTestMsg::Parent(ctx.path().to_vec())),
             _ => EventResult::Ignored,
         }
     }
@@ -1521,11 +1529,15 @@ fn repeats_of_a_held_key_keep_its_release_where_the_first_press_went() {
     };
     let mut driver = focus_driver(10, 2);
     render_release_scopes(&mut driver, &state);
-    let _ = driver.event(press(KeyCode::Right), &state);
+    assert_eq!(
+        driver.event(press(KeyCode::Right), &state),
+        heard_by_scope()
+    );
 
     state.focus = FocusState::intent([ChildId::Static("other"), ChildId::Static("leaf")]);
     render_release_scopes(&mut driver, &state);
-    let _ = driver.event(press(KeyCode::Right), &state);
+    let repeat = Event::KeyRepeat(KeyEvent::new(KeyCode::Right));
+    assert_eq!(driver.event(repeat, &state), heard_by_scope());
 
     assert_eq!(
         driver.event(release(KeyCode::Right), &state),
@@ -1591,12 +1603,119 @@ fn a_release_whose_press_target_is_gone_reaches_nothing() {
     driver.render(&state, |ctx| {
         ctx.component("other", ReleaseScope, Rect::new(0, 0, 10, 1));
     });
+    // Reusing the same identity later must not revive the discarded press.
+    render_release_scopes(&mut driver, &state);
 
     assert_eq!(
         driver.event(release(KeyCode::Char('w')), &state),
         EventResult::Ignored,
         "the focused scope never heard the press, so it does not hear the release"
     );
+}
+
+#[test]
+fn held_input_is_opt_in_bounded_and_not_logged() {
+    let state = FocusTestState::default();
+    let mut driver = focus_driver(10, 2);
+    driver.render(&state, |ctx| {
+        ctx.component("ordinary", FocusLeaf::enabled(), Rect::new(0, 0, 10, 1));
+    });
+    for c in '一'..='俿' {
+        let _ = driver.event(press(KeyCode::Char(c)), &state);
+    }
+    assert!(driver.ratcn.held_keys.is_empty());
+    render_release_scopes(&mut driver, &state);
+    for c in '一'..='俿' {
+        let _ = driver.event(press(KeyCode::Char(c)), &state);
+    }
+    assert_eq!(driver.ratcn.held_keys.len(), MAX_HELD_KEYS);
+    assert!(!format!("{:?}", driver.ratcn).contains('俿'));
+    driver.ratcn.clear_held_keys();
+    assert_eq!(
+        driver.event(release(KeyCode::Char('俿')), &state),
+        EventResult::Ignored
+    );
+}
+
+#[test]
+fn a_fresh_press_recovers_from_a_lost_release_without_sending_repeats_to_new_focus() {
+    let mut state = FocusTestState::default();
+    let mut driver = focus_driver(10, 2);
+    render_release_scopes(&mut driver, &state);
+    let _ = driver.event(press(KeyCode::Right), &state);
+    state.focus = FocusState::intent(["scope", "leaf"]);
+    assert_eq!(
+        driver.event(press(KeyCode::Right), &state),
+        heard_by_scope()
+    );
+    assert_eq!(
+        driver.event(release(KeyCode::Right), &state),
+        heard_by_scope()
+    );
+}
+
+#[test]
+fn opening_a_bound_modal_does_not_swallow_releases_between_frames() {
+    let mut state = ModalTestState::default();
+    let mut driver = Driver::with(
+        Ratcn::new()
+            .focus(|s: &ModalTestState| &s.focus, ModalTestMsg::Focus)
+            .modals(|s| &s.modals),
+        10,
+        2,
+    );
+    let draw = |ctx: &mut DeclareCtx<'_, ModalTestState, ModalTestMsg>| {
+        let canvas = |name| {
+            crate::Canvas::new(|_: &ModalTestState, _| {})
+                .on_key_release(move |_| Some(ModalTestMsg::Routed(name)))
+        };
+        ctx.component("base", canvas("base"), ctx.area());
+        if ctx.state().modals.is_open("dialog") {
+            ctx.modal("dialog", canvas("dialog"), ctx.area());
+        }
+    };
+    driver.render(&state, draw);
+    for code in [KeyCode::Up, KeyCode::Down] {
+        let _ = driver.event(press(code), &state);
+    }
+    state.modals.open("dialog", &mut state.focus).expect("open");
+    let up = EventResult::Emit(ModalTestMsg::Routed("base"));
+    assert_eq!(driver.event(release(KeyCode::Up), &state), up);
+    driver.render(&state, draw);
+    assert_eq!(
+        driver.event(Event::KeyRepeat(KeyEvent::new(KeyCode::Down)), &state),
+        EventResult::Consumed
+    );
+    assert_eq!(driver.event(release(KeyCode::Down), &state), up);
+    let _ = driver.event(press(KeyCode::Up), &state);
+    let _ = state.modals.close(&mut state.focus);
+    assert_eq!(
+        driver.event(release(KeyCode::Up), &state),
+        EventResult::Consumed
+    );
+}
+
+#[cfg(feature = "termina")]
+#[test]
+fn kitty_shift_changes_preserve_tab_pairing_and_offer_unmatched_symbols_locally() {
+    let mut state = FocusTestState {
+        focus: FocusState::intent(["scope", "leaf"]),
+    };
+    let mut driver = focus_driver(10, 2);
+    render_release_scopes(&mut driver, &state);
+    let parse = |bytes: &str| {
+        let mut parser = termina::Parser::default();
+        parser.parse(bytes.as_bytes(), false);
+        Event::try_from(parser.pop().expect("kitty key")).expect("supported key")
+    };
+    let _ = driver.event(parse("\x1b[49:33;2u"), &state);
+    assert_eq!(
+        driver.event(parse("\x1b[49;1:3u"), &state),
+        heard_by_scope()
+    );
+    let _ = driver.event(parse("\x1b[9;2u"), &state);
+    state.focus = FocusState::intent(["other", "leaf"]);
+    assert_eq!(driver.event(parse("\x1b[9;1:3u"), &state), heard_by_scope());
 }
 
 #[test]

@@ -645,8 +645,8 @@ impl<S, M> Canvas<S, M> {
         self
     }
 
-    /// Hear keys let go while the canvas is focused, which this makes it able
-    /// to be. Paired with [`on_key`](Self::on_key), it tracks a held key.
+    /// Hear releases of keys pressed while this canvas had focus, even if
+    /// focus moves before release. This makes the canvas focusable.
     /// Return `None` to let a release pass.
     ///
     /// Releases arrive only where the backend reports them, which most
@@ -716,7 +716,9 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
     }
 
     fn scope_options(&self, _state: &S) -> ScopeOptions {
-        ScopeOptions::default().focusable(self.on_key.is_some() || self.on_key_release.is_some())
+        ScopeOptions::default()
+            .focusable(self.on_key.is_some() || self.on_key_release.is_some())
+            .key_releases(self.on_key_release.is_some())
     }
 }
 
@@ -769,7 +771,7 @@ mod tests {
         let mut buf = Buffer::empty(frame);
         let mut ui = Ratcn::new();
         ui.render_into(&mut buf, frame, &(), &crate::Theme::default_dark(), |ctx| {
-            let canvas = Canvas::new(|_: &(), pixels| {
+            let canvas = Canvas::new(|(): &(), pixels| {
                 pixels.set(0, 0, RED);
                 pixels.set(2, 2, BLUE);
             })
