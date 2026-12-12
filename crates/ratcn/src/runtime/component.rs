@@ -965,11 +965,21 @@ impl PointerShape {
 pub struct ScopeOptions {
     pub(crate) tab_wrap: TabWrap,
     pub(crate) focusable: bool,
+    pub(crate) key_releases: bool,
     pub(crate) hover_focus: bool,
     pub(crate) focus_keys: Vec<FocusKeyBinding>,
 }
 
 impl ScopeOptions {
+    /// Remember presses routed through this scope so their releases can
+    /// return here even after focus moves. Off by default. This does not
+    /// ask the terminal to report releases; see [`Event::KeyRelease`].
+    #[must_use]
+    pub const fn key_releases(mut self, enabled: bool) -> Self {
+        self.key_releases = enabled;
+        self
+    }
+
     /// What Tab does when it runs off the end of this scope's children.
     ///
     /// See [`TabWrap`]: the default lets the event escape so an ancestor

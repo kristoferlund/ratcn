@@ -142,11 +142,40 @@ deliberately needs to override `j`, check it before calling `Ratcn::handle_event
 letters into traversal keys: a custom text editor needs to receive its own
 text and editing keys first.
 
+## Key releases
+
+Components act on key presses. An app that tracks held keys, such as a game,
+can hear releases too: open the session with
+`SessionOptions::new().key_releases()` and use Canvas's `on_key_release`.
+Custom components set `ScopeOptions::default().key_releases(true)` and match
+`Event::KeyRelease`. Only paths that opt in retain keys.
+
+The runtime pairs the release with the press, even across a focus change or
+an opening dialog. Removing the target cancels the pairing. Releases never
+move focus. Backends distinguish `Event::KeyRepeat` from a new press; the
+runtime delivers repeats as `Event::Key` to the original path, suppressing
+them while a modal covers it. A fresh press starts a new pairing.
+
+The runtime remembers up to 32 simultaneous keys, dropping the oldest if
+releases are lost. When the terminal loses focus, reset your held actions and
+call `ratcn.clear_held_keys()`. Letters pair regardless of case, as do Tab
+and BackTab. Some backends discard the base key of shifted symbols: `!` may
+be released as `1`. With just one pending non-letter character on the same
+focused path, the handler receives the reported character. Avoid binding
+held actions to shifted symbols when exact pairing matters.
+
+Releases need a terminal that speaks the
+[kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
+such as kitty, Ghostty, or foot. Other terminals ignore the request, and the
+app sees presses only. Crossterm on Windows reports releases without being
+asked. The browser does not report them.
+
 ## Keys outside the map
 
 Typing a letter does not jump to a matching item: there is no typeahead.
 
-A backend key this vocabulary has no place for, such as a key release or a
-function key beyond `F(u8)`, does not convert into an `Event` and is ignored. See
+A backend key this vocabulary has no place for, such as a modifier key on its
+own or a function key beyond `F(u8)`, does not convert into an `Event` and is
+ignored. See
 [`KeyCode`](https://docs.rs/ratcn/latest/ratcn/runtime/enum.KeyCode.html) for
 the full list of what is representable.

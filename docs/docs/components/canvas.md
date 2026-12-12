@@ -99,6 +99,10 @@ stroke you captured; otherwise act on the click or the drag's end.
 Return `None` for keys you don't use, so Tab still moves focus on.
 To consume a key without changing app state, return a no-op message.
 
+`.on_key_release(...)` hears keys let go, so a game can move while a key is
+held and stop when it is released. The terminal has to be asked for releases;
+see [Key releases](../concepts/keyboard#key-releases).
+
 A press the canvas answers with a message doesn't also move focus to it. Answer
 the click instead, or leave the press unanswered, when a click should focus the
 canvas too.

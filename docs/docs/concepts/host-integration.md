@@ -73,6 +73,8 @@ mode:
   distinct from the user hitting Enter.
 - `.adaptive()` follows the terminal's colors; see
   [Opening adaptively](#opening-adaptively).
+- `.key_releases()` reports key releases too, for apps that track held keys;
+  see [Key releases](./keyboard#key-releases).
 
 ### Synchronized output
 
@@ -192,8 +194,8 @@ after the draw shows the frame's [pointer shape](./mouse#pointer-shape), and the
 `take_clipboard` match carries out [the clipboard](#the-clipboard) write.
 
 A `termina::Event` goes straight to `Ratcn::handle_event`, through a `TryFrom`
-conversion the runtime provides. Resize, terminal focus, and key releases come
-back as `EventResult::Ignored` for the host to act on. For global shortcuts, see
+conversion the runtime provides. Resize and terminal focus come back as
+`EventResult::Ignored` for the host to act on. For global shortcuts, see
 [App shortcuts](./rendering-and-events#app-shortcuts).
 
 ### The window title

@@ -378,8 +378,9 @@ type OnKeyFn<M> = Box<dyn Fn(KeyEvent) -> Option<M>>;
 /// host that keeps rendering. The area must fit [`Pixels::for_area`].
 ///
 /// [`on_mouse`](Self::on_mouse) hears every pointer event on the canvas and
-/// [`on_key`](Self::on_key) every key while it is focused; each answers with a
-/// message or `None`. A canvas takes focus only with an `on_key` handler.
+/// [`on_key`](Self::on_key) every key while it is focused, and
+/// [`on_key_release`](Self::on_key_release) every key let go; each answers
+/// with a message or `None`. A canvas takes focus only with a key handler.
 ///
 /// A primary press the canvas answers with a message is the canvas's, and
 /// does not also move focus to it. Answer [`MouseKind::Click`] instead where
@@ -388,6 +389,7 @@ pub struct Canvas<S, M> {
     draw: DrawFn<S>,
     on_mouse: Option<OnMouseFn<M>>,
     on_key: Option<OnKeyFn<M>>,
+    on_key_release: Option<OnKeyFn<M>>,
 }
 
 impl<S, M> fmt::Debug for Canvas<S, M> {
@@ -395,6 +397,7 @@ impl<S, M> fmt::Debug for Canvas<S, M> {
         f.debug_struct("Canvas")
             .field("on_mouse", &self.on_mouse.is_some())
             .field("on_key", &self.on_key.is_some())
+            .field("on_key_release", &self.on_key_release.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -407,6 +410,7 @@ impl<S, M> Canvas<S, M> {
             draw: Box::new(draw),
             on_mouse: None,
             on_key: None,
+            on_key_release: None,
         }
     }
 
@@ -436,6 +440,21 @@ impl<S, M> Canvas<S, M> {
     #[must_use]
     pub fn on_key(mut self, on_key: impl Fn(KeyEvent) -> Option<M> + 'static) -> Self {
         self.on_key = Some(Box::new(on_key));
+        self
+    }
+
+    /// Hear releases of keys pressed while this canvas had focus, even if
+    /// focus moves before release. This makes the canvas focusable.
+    /// Return `None` to let a release pass.
+    ///
+    /// Releases arrive only where the backend reports them, which most
+    /// terminals do only when asked; see [`Event::KeyRelease`].
+    #[must_use]
+    pub fn on_key_release(
+        mut self,
+        on_key_release: impl Fn(KeyEvent) -> Option<M> + 'static,
+    ) -> Self {
+        self.on_key_release = Some(Box::new(on_key_release));
         self
     }
 }
@@ -484,13 +503,19 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
                 message
             }
             Event::Key(key) => self.on_key.as_ref().and_then(|on_key| on_key(*key)),
+            Event::KeyRelease(key) => self
+                .on_key_release
+                .as_ref()
+                .and_then(|on_key_release| on_key_release(*key)),
             _ => None,
         };
         message.map_or(EventResult::Ignored, EventResult::Emit)
     }
 
     fn scope_options(&self, _state: &S) -> ScopeOptions {
-        ScopeOptions::default().focusable(self.on_key.is_some())
+        ScopeOptions::default()
+            .focusable(self.on_key.is_some() || self.on_key_release.is_some())
+            .key_releases(self.on_key_release.is_some())
     }
 }
 
@@ -498,7 +523,7 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
 mod tests {
     use super::*;
     use crate::runtime::{FocusState, KeyCode, MouseButton, Ratcn};
-    use crate::test_support::{Driver, key, mouse};
+    use crate::test_support::{Driver, key, mouse, release};
 
     const RED: Color = Color::Rgb(255, 0, 0);
     const BLUE: Color = Color::Rgb(0, 0, 255);
@@ -763,6 +788,7 @@ mod tests {
         Focus(FocusState),
         Mouse(CanvasMouse),
         Key(KeyCode),
+        Released(KeyCode),
     }
 
     fn driver() -> Driver<State, Msg> {
@@ -901,6 +927,63 @@ mod tests {
             EventResult::Emit(Msg::Key(KeyCode::Char('x')))
         );
         assert_eq!(driver.event(key(KeyCode::Up), &state), EventResult::Ignored);
+    }
+
+    #[test]
+    fn releases_reach_only_their_own_handler_and_unanswered_releases_pass() {
+        // A held key is tracked from its press to its release, so a release
+        // must never pass for a press: a canvas hearing only presses ignores
+        // it, and one hearing releases tells it apart.
+        let mut driver = driver();
+        let state = State::default();
+        render(&mut driver, &state, true);
+        let _ = driver.event(key(KeyCode::Char('x')), &state);
+        assert_eq!(
+            driver.event(release(KeyCode::Char('x')), &state),
+            EventResult::Ignored
+        );
+
+        driver.render(&state, |ctx| {
+            let canvas = Canvas::new(|_: &State, _: &mut Pixels| {})
+                .on_key(|key| Some(Msg::Key(key.code)))
+                .on_key_release(|key| match key.code {
+                    KeyCode::Char(_) => Some(Msg::Released(key.code)),
+                    _ => None,
+                });
+            ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
+        });
+        assert_eq!(
+            driver.event(key(KeyCode::Char('w')), &state),
+            EventResult::Emit(Msg::Key(KeyCode::Char('w')))
+        );
+        assert_eq!(
+            driver.event(release(KeyCode::Char('w')), &state),
+            EventResult::Emit(Msg::Released(KeyCode::Char('w')))
+        );
+        let _ = driver.event(key(KeyCode::Up), &state);
+        assert_eq!(
+            driver.event(release(KeyCode::Up), &state),
+            EventResult::Ignored
+        );
+    }
+
+    #[test]
+    fn a_release_handler_alone_makes_a_canvas_focusable() {
+        let mut driver = driver();
+        let state = State::default();
+        driver.render(&state, |ctx| {
+            let canvas = Canvas::new(|_: &State, _: &mut Pixels| {})
+                .on_key_release(|key| Some(Msg::Released(key.code)));
+            ctx.component("canvas", canvas, Rect::new(4, 2, 6, 3));
+        });
+        assert_eq!(
+            driver.event(key(KeyCode::Char('w')), &state),
+            EventResult::Ignored
+        );
+        assert_eq!(
+            driver.event(release(KeyCode::Char('w')), &state),
+            EventResult::Emit(Msg::Released(KeyCode::Char('w')))
+        );
     }
 
     #[test]
