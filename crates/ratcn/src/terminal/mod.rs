@@ -1520,7 +1520,10 @@ mod tests {
 
         for (sent, expected) in [
             ("\x1b[119u", press(KeyCode::Char('w'))),
-            ("\x1b[119;1:2u", press(KeyCode::Char('w'))),
+            (
+                "\x1b[119;1:2u",
+                Some(Event::KeyRepeat(KeyEvent::new(KeyCode::Char('w')))),
+            ),
             ("\x1b[119;1:3u", release(KeyCode::Char('w'))),
             ("\x1b[32u", press(KeyCode::Char(' '))),
             ("\x1b[97:65;2u", press(KeyCode::Char('A'))),

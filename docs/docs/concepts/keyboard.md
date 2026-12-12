@@ -146,15 +146,23 @@ text and editing keys first.
 
 Components act on key presses. An app that tracks held keys, such as a game,
 can hear releases too: open the session with
-`SessionOptions::new().key_releases()` and match `Event::KeyRelease`, or use
-Canvas's `on_key_release`. A release goes to the component that heard the
-press, even if focus moved or a dialog opened while the key was held, and it
-never moves focus. A release whose press went nowhere is ignored.
+`SessionOptions::new().key_releases()` and use Canvas's `on_key_release`.
+Custom components set `ScopeOptions::default().key_releases(true)` and match
+`Event::KeyRelease`. Only paths that opt in retain keys.
 
-A release can still be lost, for example when the terminal loses focus while a
-key is held. Let go of held keys when it suits your app, such as when it opens
-a dialog. Until a release of that key arrives, its next press still releases
-to the old place.
+The runtime pairs the release with the press, even across a focus change or
+an opening dialog. Removing the target cancels the pairing. Releases never
+move focus. Backends distinguish `Event::KeyRepeat` from a new press; the
+runtime delivers repeats as `Event::Key` to the original path, suppressing
+them while a modal covers it. A fresh press starts a new pairing.
+
+The runtime remembers up to 32 simultaneous keys, dropping the oldest if
+releases are lost. When the terminal loses focus, reset your held actions and
+call `ratcn.clear_held_keys()`. Letters pair regardless of case, as do Tab
+and BackTab. Some backends discard the base key of shifted symbols: `!` may
+be released as `1`. With just one pending non-letter character on the same
+focused path, the handler receives the reported character. Avoid binding
+held actions to shifted symbols when exact pairing matters.
 
 Releases need a terminal that speaks the
 [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),

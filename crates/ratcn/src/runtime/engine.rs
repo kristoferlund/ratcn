@@ -1703,17 +1703,19 @@ pub struct Ratcn<State, Msg> {
     clipboard: Option<String>,
     /// The pointer shape the last committed frame painted.
     pointer_shape: PointerShape,
-    /// Each key whose press was routed and whose release has not arrived,
-    /// with where the press went, so the release goes there too.
+    /// Only paths that explicitly requested releases retain key state.
     held_keys: Vec<HeldKey>,
 }
+
+// A terminal may ignore the keyboard flags or lose releases. Bound both
+// retained input and the work per event, even on a press-only stream.
+const MAX_HELD_KEYS: usize = 32;
 
 /// Where a key's press was routed, kept until its release.
 ///
 /// The chain is kept by identity: the path of its deepest node, and how many
 /// of that path's outer nodes the chain left out. The release rebuilds the
 /// same chain from them, whatever focus, layers, and takeover say by then.
-#[derive(Debug)]
 struct HeldKey {
     code: KeyCode,
     leaf: Vec<ChildId>,
@@ -1724,6 +1726,7 @@ struct HeldKey {
 /// folded, since Shift can change while the key is down.
 fn held_code(code: KeyCode) -> KeyCode {
     match code {
+        KeyCode::BackTab => KeyCode::Tab,
         KeyCode::Char(char) => {
             let mut lower = char.to_lowercase();
             match (lower.next(), lower.next()) {
@@ -1751,7 +1754,7 @@ impl<State, Msg> fmt::Debug for Ratcn<State, Msg> {
             .field("reveal_pending", &self.reveal_pending)
             .field("clipboard", &self.clipboard)
             .field("pointer_shape", &self.pointer_shape)
-            .field("held_keys", &self.held_keys)
+            .field("held_keys", &self.held_keys.len())
             .finish()
     }
 }
@@ -2236,6 +2239,11 @@ impl<State, Msg> Ratcn<State, Msg> {
         }
         self.transients
             .retain(|path, _| self.surface.leaf_of(path).is_some());
+        self.held_keys.retain(|held| {
+            self.surface.leaf_of(&held.leaf).is_some_and(|index| {
+                self.surface.nodes[index].live && !self.surface.on_inert_layer(index)
+            })
+        });
         // The hover, focus, and reveal this frame settled, published with the
         // surface they were resolved against — a pass that never got here
         // leaves the previous ones in charge, exactly as it leaves the
@@ -2284,7 +2292,8 @@ impl<State, Msg> Ratcn<State, Msg> {
     /// otherwise land on a layer the app considers closed. So with
     /// [`modals`](Ratcn::modals) bound, an event is consumed without routing
     /// whenever the semantic modal stack disagrees with the retained modal
-    /// roots.
+    /// roots. A paired release can still finish a press outside a closing
+    /// modal; it cannot start an action in a newly opened layer.
     ///
     /// Events are ignored entirely before the first successful render, and when
     /// the backend event does not convert into an [`Event`].
@@ -2295,25 +2304,23 @@ impl<State, Msg> Ratcn<State, Msg> {
         if !self.has_rendered {
             return EventResult::Ignored;
         }
-        if !self.modal_stack_matches(state) {
-            match event {
-                Event::Mouse(raw) => self.consume_mouse_without_routing(raw),
-                // As a button's release ends its gesture unrouted here.
-                Event::KeyRelease(key) => drop(self.take_held_key(key.code)),
-                _ => {}
+        let stale = !self.modal_stack_matches(state);
+        if stale && !matches!(event, Event::KeyRelease(_)) {
+            if let Event::Mouse(raw) = event {
+                self.consume_mouse_without_routing(raw);
             }
             return EventResult::Consumed;
         }
 
         let result = match event {
             Event::Mouse(raw) => self.handle_mouse(raw, state),
-            Event::KeyRelease(key) => self.route_release(key, state),
+            Event::KeyRelease(key) => self.route_release(key, state, stale),
             ref event => self.route_to_focus(event, state),
         };
         // An open modal is a floor under the whole surface: nothing it covers
         // may report an event as unhandled, or the app would act on input the
         // modal was meant to block.
-        if matches!(result, EventResult::Ignored) && self.modal_is_open() {
+        if matches!(result, EventResult::Ignored) && (stale || self.modal_is_open()) {
             EventResult::Consumed
         } else {
             result
@@ -2362,9 +2369,30 @@ impl<State, Msg> Ratcn<State, Msg> {
     fn route_to_focus(&mut self, event: &Event, state: &State) -> EventResult<Msg> {
         let focus = self.surface.resolve_focus(self.stored_focus(state));
         let chain = self.key_bubble_chain(&focus);
-        if let Event::Key(key) = event {
-            self.hold_key(key.code, &chain);
-        }
+        let event = match event {
+            Event::Key(key) => {
+                self.hold_key(key.code, &chain);
+                event
+            }
+            Event::KeyRepeat(key) => {
+                if let Some(index) = self.held_index(key.code) {
+                    let owner = self.held_chain(index);
+                    if owner != chain {
+                        // Never type through a modal or run focus shortcuts
+                        // in a different scope on behalf of the old one.
+                        if !self.surface.interactive(owner[0]) {
+                            return EventResult::Consumed;
+                        }
+                        return self.dispatch_chain(&owner, &Event::Key(*key), state);
+                    }
+                } else if self.tracks_releases(&chain) {
+                    // A repeat alone cannot start a second held action.
+                    return EventResult::Consumed;
+                }
+                &Event::Key(*key)
+            }
+            _ => event,
+        };
 
         let routed = self.dispatch_chain(&chain, event, state);
         if !matches!(routed, EventResult::Ignored) {
@@ -2427,20 +2455,32 @@ impl<State, Msg> Ratcn<State, Msg> {
         }
     }
 
-    /// Remember where a press of `code` is routed, unless an earlier press of
-    /// it is still held on a declared path: a held key repeats as presses, and
-    /// those must not move its release elsewhere. A press routed nowhere
-    /// leaves nothing to remember.
+    /// Forget all pending key pairings, for example after terminal focus
+    /// loss. Reset the application's held actions at the same time.
+    pub fn clear_held_keys(&mut self) {
+        self.held_keys.clear();
+    }
+
+    fn tracks_releases(&self, chain: &[usize]) -> bool {
+        chain
+            .iter()
+            .any(|&i| self.surface.nodes[i].options.key_releases)
+    }
+
+    /// A real press supersedes an earlier press whose release was lost.
     fn hold_key(&mut self, code: KeyCode, chain: &[usize]) {
-        if let Some(held) = self.take_held_key(code)
-            && self.surface.leaf_of(&held.leaf).is_some()
-        {
-            self.held_keys.push(held);
+        if let Some(index) = self.held_index(code) {
+            self.held_keys.remove(index);
+        }
+        if !self.tracks_releases(chain) {
             return;
         }
         let (Some(&first), Some(&last)) = (chain.first(), chain.last()) else {
             return;
         };
+        if self.held_keys.len() == MAX_HELD_KEYS {
+            self.held_keys.remove(0);
+        }
         self.held_keys.push(HeldKey {
             code: held_code(code),
             leaf: self.surface.path_of(last).to_vec(),
@@ -2448,11 +2488,40 @@ impl<State, Msg> Ratcn<State, Msg> {
         });
     }
 
-    /// Forget, and answer, where the press of `code` went.
-    fn take_held_key(&mut self, code: KeyCode) -> Option<HeldKey> {
+    fn held_index(&self, code: KeyCode) -> Option<usize> {
+        if self.held_keys.is_empty() {
+            return None;
+        }
         let code = held_code(code);
-        let position = self.held_keys.iter().position(|held| held.code == code)?;
-        Some(self.held_keys.swap_remove(position))
+        self.held_keys.iter().position(|held| held.code == code)
+    }
+
+    fn held_chain(&self, index: usize) -> Vec<usize> {
+        let held = &self.held_keys[index];
+        let mut chain = self.surface.nodes_along_path(&held.leaf);
+        chain.drain(..held.skipped);
+        chain
+    }
+
+    // Terminals can report Shift+1 as '!' on press and '1' on release.
+    // Only offer the reported symbol to the original focused path when
+    // there is a single possible pairing. Never guess a keyboard layout.
+    fn symbol_owner(&self, code: KeyCode, state: &State) -> Option<usize> {
+        let symbol = |code| matches!(code, KeyCode::Char(c) if !c.is_alphabetic());
+        if !symbol(code) {
+            return None;
+        }
+        let mut candidates = self
+            .held_keys
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| symbol(h.code));
+        let (index, _) = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        let focus = self.surface.resolve_focus(self.stored_focus(state));
+        (self.key_bubble_chain(&focus) == self.held_chain(index)).then_some(index)
     }
 
     /// Route a key's release down the chain its press went down, if that
@@ -2460,18 +2529,34 @@ impl<State, Msg> Ratcn<State, Msg> {
     ///
     /// A release finishes what the press started, so like a captured pointer
     /// it reaches the component that heard the press even after focus moved
-    /// or a layer took the screen over. A release with no routed press, or
-    /// whose press went to a path no longer declared, reaches nothing. It
-    /// never moves focus.
-    fn route_release(&mut self, key: KeyEvent, state: &State) -> EventResult<Msg> {
-        let Some(held) = self.take_held_key(key.code) else {
+    /// or a layer took the screen over. It never moves focus.
+    fn route_release(&mut self, key: KeyEvent, state: &State, stale: bool) -> EventResult<Msg> {
+        let Some(index) = self.held_index(key.code).or_else(|| {
+            if stale {
+                None
+            } else {
+                self.symbol_owner(key.code, state)
+            }
+        }) else {
             return EventResult::Ignored;
         };
-        if self.surface.leaf_of(&held.leaf).is_none() {
+        let chain = self.held_chain(index);
+        self.held_keys.remove(index);
+        // Opening a modal must not swallow a release. Closing one must
+        // not deliver input to a dialog the app already considers gone.
+        if stale
+            && self.modal_binding.as_ref().is_some_and(|read| {
+                self.surface.modal_roots().any(|root| {
+                    chain.contains(&root)
+                        && !read(state).ids().any(|id| id == self.surface.id_of(root))
+                })
+            })
+        {
+            return EventResult::Consumed;
+        }
+        if !self.tracks_releases(&chain) {
             return EventResult::Ignored;
         }
-        let mut chain = self.surface.nodes_along_path(&held.leaf);
-        chain.drain(..held.skipped);
         self.dispatch_chain(&chain, &Event::KeyRelease(key), state)
     }
 

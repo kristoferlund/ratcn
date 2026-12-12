@@ -15,21 +15,24 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Event {
-    /// A key was pressed, or is being held and repeats.
+    /// A key was pressed. Components also receive this for repeats.
     Key(KeyEvent),
+    /// The backend identified a held key repeating. The runtime routes
+    /// this as [`Key`](Self::Key), keeping it with its original owner.
+    KeyRepeat(KeyEvent),
     /// A key was let go.
     ///
-    /// It goes where the key's press went, even if focus has moved or a modal
-    /// has opened since, and bubbles the same way. A release whose press was
-    /// never routed, or went to a component no longer declared, reaches
-    /// nothing. It never moves focus: a released Tab or
+    /// A scope opting in with [`ScopeOptions::key_releases`](super::ScopeOptions::key_releases)
+    /// or `Canvas::on_key_release` keeps the press path, even if focus moves
+    /// or a modal opens. Removing that path cancels the pairing.
+    /// A release never moves focus: a released Tab or
     /// [`focus_key`](super::Ratcn::focus_key) chord does nothing. Components
     /// that match only [`Key`](Self::Key) ignore it.
     ///
     /// A release can still be lost, for one when the terminal loses focus
-    /// while the key is down, so an app that tracks held keys should let go
-    /// of them when it suits, such as when it opens a dialog. Until a release
-    /// of that key arrives, its next press still releases to the old place.
+    /// while the key is down. Reset app state and call
+    /// [`Ratcn::clear_held_keys`](super::Ratcn::clear_held_keys) on focus loss.
+    /// A fresh press replaces an earlier pairing for that key.
     ///
     /// Terminals report releases only when asked, with the `termina`
     /// feature's `SessionOptions::key_releases` or crossterm's
@@ -37,7 +40,9 @@ pub enum Event {
     /// keyboard protocol. Crossterm on Windows reports them unasked. The
     /// browser never does. Shift may change between a press and its release,
     /// so `A` can be released as `a`; a letter's release finds its press
-    /// either way.
+    /// either way, as do Tab and BackTab. For shifted symbols the backend
+    /// can lose the base key. An unmatched symbol release may be offered
+    /// to the same focused path, with the character the backend reported.
     KeyRelease(KeyEvent),
     /// Text arrived in one piece from the terminal or browser clipboard, rather
     /// than as individual key presses.
@@ -854,31 +859,34 @@ mod ratzilla_conv {
     }
 }
 
-/// `code` as Caps Lock types it: a letter's case flipped, so Shift with Caps
-/// Lock gives lowercase. A terminal reporting every key as an escape code
-/// names the unshifted key and reports Caps Lock beside it.
+/// Caps Lock types letters, not chords: Ctrl+q stays Ctrl+q. Keep the
+/// original code when a case change would require more than one character.
 #[cfg(any(feature = "crossterm", feature = "termina"))]
-fn caps_locked(code: KeyCode) -> KeyCode {
-    let KeyCode::Char(char) = code else {
-        return code;
-    };
-    let flipped: String = if char.is_lowercase() {
-        char.to_uppercase().collect()
-    } else {
-        char.to_lowercase().collect()
-    };
-    let mut chars = flipped.chars();
-    match (chars.next(), chars.next()) {
-        (Some(flipped), None) => KeyCode::Char(flipped),
-        _ => code,
+fn terminal_key(mut code: KeyCode, modifiers: Modifiers, caps_lock: bool) -> KeyEvent {
+    fn single(mut chars: impl Iterator<Item = char>) -> Option<char> {
+        let first = chars.next()?;
+        chars.next().is_none().then_some(first)
     }
+    if caps_lock
+        && !modifiers.ctrl
+        && !modifiers.alt
+        && let KeyCode::Char(c) = code
+    {
+        let flipped = if c.is_lowercase() {
+            single(c.to_uppercase())
+        } else {
+            single(c.to_lowercase())
+        };
+        code = KeyCode::Char(flipped.unwrap_or(c));
+    }
+    KeyEvent { code, modifiers }
 }
 
 #[cfg(feature = "crossterm")]
 mod crossterm_conv {
     use super::{
         Event, KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent, MouseKind, ScrollDirection,
-        Unsupported, caps_locked,
+        Unsupported, terminal_key,
     };
     use ratatui::crossterm::event as ct;
 
@@ -960,18 +968,11 @@ mod crossterm_conv {
             ct::KeyCode::Esc => KeyCode::Esc,
             _ => return Err(Unsupported),
         };
-        // Caps Lock types letters, not chords: Ctrl+q stays Ctrl+q.
-        let held = modifiers(event.modifiers);
-        let code = if event.state.contains(ct::KeyEventState::CAPS_LOCK) && !held.ctrl && !held.alt
-        {
-            caps_locked(code)
-        } else {
-            code
-        };
-        Ok(KeyEvent {
+        Ok(terminal_key(
             code,
-            modifiers: held,
-        })
+            modifiers(event.modifiers),
+            event.state.contains(ct::KeyEventState::CAPS_LOCK),
+        ))
     }
 
     impl TryFrom<ct::Event> for Event {
@@ -979,10 +980,11 @@ mod crossterm_conv {
 
         fn try_from(event: ct::Event) -> Result<Self, Self::Error> {
             match event {
-                ct::Event::Key(event) if event.kind == ct::KeyEventKind::Release => {
-                    key(event).map(Event::KeyRelease)
-                }
-                ct::Event::Key(event) => KeyEvent::try_from(event).map(Event::Key),
+                ct::Event::Key(event) => key(event).map(match event.kind {
+                    ct::KeyEventKind::Press => Event::Key,
+                    ct::KeyEventKind::Repeat => Event::KeyRepeat,
+                    ct::KeyEventKind::Release => Event::KeyRelease,
+                }),
                 ct::Event::Mouse(mouse) => Ok(Event::Mouse(mouse.into())),
                 ct::Event::Paste(s) => Ok(Event::Paste(s)),
                 _ => Err(Unsupported),
@@ -995,7 +997,7 @@ mod crossterm_conv {
 mod termina_conv {
     use super::{
         Event, KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent, MouseKind, ScrollDirection,
-        Unsupported, caps_locked,
+        Unsupported, terminal_key,
     };
     use termina::event as tn;
 
@@ -1079,18 +1081,11 @@ mod termina_conv {
             tn::KeyCode::Escape => KeyCode::Esc,
             _ => return Err(Unsupported),
         };
-        // Caps Lock types letters, not chords: Ctrl+q stays Ctrl+q.
-        let held = modifiers(event.modifiers);
-        let code = if event.state.contains(tn::KeyEventState::CAPS_LOCK) && !held.ctrl && !held.alt
-        {
-            caps_locked(code)
-        } else {
-            code
-        };
-        Ok(KeyEvent {
+        Ok(terminal_key(
             code,
-            modifiers: held,
-        })
+            modifiers(event.modifiers),
+            event.state.contains(tn::KeyEventState::CAPS_LOCK),
+        ))
     }
 
     /// Termina keeps terminal *responses* — CSI, OSC, DCS — in the same enum as
@@ -1102,10 +1097,11 @@ mod termina_conv {
 
         fn try_from(event: termina::Event) -> Result<Self, Self::Error> {
             match event {
-                termina::Event::Key(event) if event.kind == tn::KeyEventKind::Release => {
-                    key(event).map(Event::KeyRelease)
-                }
-                termina::Event::Key(event) => KeyEvent::try_from(event).map(Event::Key),
+                termina::Event::Key(event) => key(event).map(match event.kind {
+                    tn::KeyEventKind::Press => Event::Key,
+                    tn::KeyEventKind::Repeat => Event::KeyRepeat,
+                    tn::KeyEventKind::Release => Event::KeyRelease,
+                }),
                 termina::Event::Mouse(mouse) => Ok(Event::Mouse(mouse.into())),
                 termina::Event::Paste(s) => Ok(Event::Paste(s)),
                 _ => Err(Unsupported),
@@ -1172,9 +1168,7 @@ mod termina_tests {
     }
 
     #[test]
-    fn a_release_converts_into_its_own_event_and_a_repeat_into_a_press() {
-        // A repeat is the user still pressing, so it must act like a press; a
-        // release must stay distinguishable, or a held key never stops.
+    fn termina_preserves_releases_and_repeats_for_routing() {
         let held = tn::KeyEvent {
             code: tn::KeyCode::Char('j'),
             kind: tn::KeyEventKind::Release,
@@ -1198,7 +1192,7 @@ mod termina_tests {
                 kind: tn::KeyEventKind::Repeat,
                 ..held
             })),
-            Ok(Event::Key(j))
+            Ok(Event::KeyRepeat(j))
         );
         // A `KeyEvent` on its own is a press, so a release is not one.
         assert_eq!(KeyEvent::try_from(held), Err(Unsupported));
@@ -1381,7 +1375,7 @@ mod crossterm_tests {
     }
 
     #[test]
-    fn crossterm_releases_convert_into_their_own_event_and_repeats_into_presses() {
+    fn crossterm_preserves_releases_and_repeats_for_routing() {
         let event = |kind| {
             ct::Event::Key(ct::KeyEvent::new_with_kind(
                 ct::KeyCode::Char('w'),
@@ -1397,7 +1391,7 @@ mod crossterm_tests {
         );
         assert_eq!(
             Event::try_from(event(ct::KeyEventKind::Repeat)),
-            Ok(Event::Key(w))
+            Ok(Event::KeyRepeat(w))
         );
         assert_eq!(
             KeyEvent::try_from(ct::KeyEvent::new_with_kind(
