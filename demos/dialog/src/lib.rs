@@ -183,6 +183,7 @@ impl App {
             .offset(offset)
             .on_offset_change(Msg::DialogMoved)
             .on_dismiss(|| Msg::CancelPressed)
+            .dismiss_on_backdrop()
             .title("Sci-fi writers")
             .outer_width(DIALOG_WIDTH)
             .outer_height(DIALOG_HEIGHT)
