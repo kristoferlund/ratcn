@@ -4,8 +4,9 @@ description: "A one-of-many control for Ratatui apps that cycles in place: it sh
 
 # Cycle
 
-A one-of-many control that cycles through its options in place. It shows only
-the current option, and each press advances to the next, wrapping at the end.
+A one-of-many control that cycles through its options in place. It shows the
+current option between `<` and `>`, and each press advances to the next,
+wrapping at the end.
 It suits settings rows, where a column of values should read as values rather
 than as a wall of chrome.
 
@@ -37,10 +38,23 @@ The selection is app-owned and arrives through `.selection(read, on_change)`:
 the user moved to. Without the binding the Cycle paints but is not focusable
 and answers no events.
 
+## The markers
+
+A Cycle shows `<` and `>` either side of its value, `< Medium >`, so it reads
+as something that cycles rather than a button that does one thing. A click on
+the `<` steps back; a click anywhere else steps on. Choose other markers, or
+none at all. If the markers would leave fewer than two columns for the
+value, both disappear and the entire field steps forward.
+
+```rust
+let custom = Cycle::new(["Small", "Medium", "Large"]).markers("‹", "›");
+let bare = Cycle::new(["Small", "Medium", "Large"]).markers("", "");
+```
+
 ## Settings rows
 
 The value sits in a subtle field at rest, which brightens while hovered or
-focused. A Cycle is exactly as wide as the text it shows, in
+focused. A Cycle is exactly as wide as the text it shows and its markers, in
 both paint and hit target, so the fill hugs the value instead of stretching
 across the row.
 
@@ -60,8 +74,8 @@ ctx.component(
 ```
 
 For layouts that reserve space instead, `Cycle::width()` (and
-`MeasuredComponent`) return the widest option plus its padding: the columns no
-value ever outgrows.
+`MeasuredComponent`) return the widest option plus its padding and markers: the
+columns no value ever outgrows.
 
 ## Where a Checkbox ends
 
@@ -98,7 +112,8 @@ frame.render_widget(CycleWidget::new(SIZES[state.size]).themed(&theme), area);
 
 You supply the interaction states with `.focused(...)`, `.hovered(...)`, and
 `.disabled(...)`. Replace `.themed(...)` with `.style(...)` to supply exact
-colors.
+colors. `.width()` measures the value shown, with its padding and markers, for
+a layout that fits the cycle to what it shows rather than its widest option.
 
 ## Keyboard and mouse
 
@@ -106,7 +121,8 @@ colors.
 |---|---|
 | `Enter` `Space` &nbsp;`→` `l` &nbsp;`Ctrl+N` | Next option, wrapping to the first |
 | `←` `h` &nbsp;`Ctrl+P` | Previous option, wrapping to the last |
-| Left click | Next option |
+| Left click on `<` | Previous option |
+| Left click elsewhere | Next option |
 
 Mouse input needs capture enabled in the host. See [Mouse input](../concepts/mouse).
 
