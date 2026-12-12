@@ -9,9 +9,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `Canvas` and `CanvasWidget`: a drawing surface of `Pixels`, two half-block
-  pixels per cell, with points, lines, rectangles, and circles, and pointer
-  events in pixel coordinates. Try `cargo run -p canvas`.
+- `Canvas` and `CanvasWidget`: a drawing surface of `Pixels` — two half-block
+  pixels per cell, or 2 × 4 with `CanvasMarker::Octant` — with points, lines,
+  rectangles, and circles, and pointer events in pixel coordinates. Try
+  `cargo run -p canvas`.
 - `Canvas::on_key_release` and `ScopeOptions::key_releases` opt into paired
   key events. `SessionOptions::key_releases` requests them from kitty-protocol
   terminals. Backend conversion distinguishes `Event::KeyRelease` (also

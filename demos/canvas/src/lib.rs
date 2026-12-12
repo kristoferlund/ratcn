@@ -19,7 +19,7 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph},
 };
 use ratcn::{
-    Button, Canvas, Cycle, Pixels, Theme,
+    Button, Canvas, CanvasMarker, Cycle, Pixels, Theme,
     runtime::{
         Event, EventResult, FocusState, KeyCode, MouseButton, MouseKind, PointerShape, Ratcn,
     },
@@ -47,6 +47,11 @@ const GRAVITY: f64 = 21.0;
 /// Seconds of life left when a spark has cooled from white into its hue and
 /// starts to fade.
 const HOT: f64 = 1.2;
+
+/// How the canvas packs pixels into cells. The world is simulated at the
+/// size this gives, so try `CanvasMarker::Octant` for four times the pixels;
+/// the scenes are measured in pixels, so they then look smaller.
+const MARKER: CanvasMarker = CanvasMarker::HalfBlock;
 
 type Rgb = (f64, f64, f64);
 
@@ -152,11 +157,12 @@ impl demo_shared::Demo for App {
     }
 
     fn draw(&mut self, buffer: &mut Buffer, area: Rect, theme: &Theme) {
-        // The canvas covers the whole area, two half-block pixels to a cell,
-        // so the world simulates at the size it will be shown.
-        self.state
-            .world
-            .resize(area.width, area.height.saturating_mul(2));
+        // The canvas covers the whole area, so the world simulates at the
+        // size it will be shown.
+        let Some((width, height)) = MARKER.pixel_size(area) else {
+            return;
+        };
+        self.state.world.resize(width, height);
         self.advance();
 
         let state = &self.state;
@@ -170,6 +176,7 @@ impl demo_shared::Demo for App {
                     _ => world.draw_fire(pixels),
                 }
             })
+            .marker(MARKER)
             // The two ways a canvas hears the pointer.
             .on_mouse(move |mouse| {
                 use MouseButton::Left;
