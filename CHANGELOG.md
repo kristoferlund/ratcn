@@ -7,28 +7,36 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
+Pixel drawing and key releases, for games, visualizations, and anything held
+down. Neither change below breaks a build, but both change what an app sees,
+so this is 0.2. A patch release (0.2.x) is never breaking.
+
 ### Changed
 
-- `Cycle` shows `<` and `>` around its value by default, so it no longer looks
-  like a button, and is two columns wider; a click on the `<` steps back. The
-  new `markers` builder chooses others, `.markers("", "")` restores the old
-  look, and `CycleWidget::width` measures the value shown.
+- `Cycle` shows `<` and `>` around its value, so it no longer looks like a
+  button. It is two columns wider, and a click on the `<` steps back.
+  `.markers(previous, next)` picks other markers; `.markers("", "")` restores
+  the old look.
+- Converting a backend event turns a key repeat into `Event::KeyRepeat` rather
+  than `Event::Key`. Components still receive `Event::Key`, so only apps that
+  convert and match events themselves see the difference.
 
 ### Added
 
-- `Canvas` and `CanvasWidget`: a drawing surface of `Pixels` — two half-block
-  pixels per cell, or 2 × 4 with `CanvasMarker::Octant` — with points, lines,
-  rectangles, and circles, and pointer events in pixel coordinates. Try
-  `cargo run -p canvas`.
-- Key releases: `SessionOptions::key_releases` asks kitty-protocol terminals
-  for them, `Canvas::on_key_release` and `ScopeOptions::key_releases` receive
-  them, and `Ratcn::clear_held_keys` resets pairing. Repeats now convert to
-  `Event::KeyRepeat`, not `Event::Key`; components still see `Event::Key`.
+- `Canvas`: a pixel drawing surface. Draw points, lines, rectangles, and
+  circles in RGB on `Pixels`, two pixels per cell, or 2 × 4 with
+  `CanvasMarker::Octant`, and get clicks and drags in pixel coordinates.
+  `CanvasWidget` paints without the runtime. Try `cargo run -p canvas`.
+- Key releases, for held-key input such as games: `SessionOptions::key_releases`
+  asks kitty-protocol terminals for them, and `Canvas::on_key_release` gets
+  each release where its press went. Custom components opt in with
+  `ScopeOptions::key_releases`; `Ratcn::clear_held_keys` forgets held keys.
 - `Dialog::dismiss_on_backdrop`: a click on the backdrop around a modal dialog
   emits its `on_dismiss` message. Off by default.
 - `Ratcn::step_focus` returns the next or previous target in Tab order from a
-  given `FocusState`, so apps can bind their own traversal keys without
-  changing the default key bindings.
+  `FocusState`, so apps can bind their own traversal keys.
 
 ## [0.1.1] - 2026-11-29
 
@@ -385,7 +393,8 @@ See the [full version comparison][0.0.2] for all API removals and smaller change
 
 First public release.
 
-[Unreleased]: https://github.com/kristoferlund/ratcn/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/kristoferlund/ratcn/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kristoferlund/ratcn/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kristoferlund/ratcn/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/kristoferlund/ratcn/compare/v0.0.6...v0.1.0
 [0.0.6]: https://github.com/kristoferlund/ratcn/compare/v0.0.5...v0.0.6
