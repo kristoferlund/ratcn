@@ -275,6 +275,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "canvas"
+version = "0.1.1"
+dependencies = [
+ "ratatui",
+ "ratcn",
+ "ratzilla",
+ "shared",
+]
+
+[[package]]
 name = "cargo-platform"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2070,6 +2080,7 @@ dependencies = [
  "barchart-horizontal",
  "button-large",
  "button-small",
+ "canvas",
  "checkbox",
  "cycle",
  "dialog",

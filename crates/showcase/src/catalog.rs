@@ -114,6 +114,10 @@ pub static ENTRIES: &[Entry] = &[
         open: || Box::new(button_small::App::new()),
     },
     Entry {
+        name: "canvas",
+        open: || Box::new(canvas::App::new()),
+    },
+    Entry {
         name: "checkbox",
         open: || Box::new(checkbox::App::new()),
     },

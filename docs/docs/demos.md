@@ -119,6 +119,7 @@ the previews embedded on the [component pages](./components/button).
 | [Dialog](./components/dialog) | `dialog`: a modal layer with actions, draggable by its border |
 | [Toast](./components/toast) | `toast`: transient notifications your app owns |
 | [Tooltip](./components/tooltip) | `tooltip`: hover or Tab to a button and its bubble floats above |
+| [Canvas](./components/canvas) | `canvas`: fireworks, a plasma shader, and fire, drawn in pixels under a toolbar of ordinary controls |
 | [Checkbox](./components/checkbox) | `checkbox`: one component as checkbox, ASCII checklist, and switch |
 | [Cycle](./components/cycle) | `cycle`: settings rows with the value cycling in place |
 | [Progress](./components/progress) | `progress`: a bare bar, a downloading label-and-percentage pair, and a finished one |
