@@ -43,11 +43,12 @@ and answers no events.
 A Cycle shows `<` and `>` either side of its value, `< Medium >`, so it reads
 as something that cycles rather than a button that does one thing. A click on
 the `<` steps back; a click anywhere else steps on. Choose other markers, or
-none at all:
+none at all. If the markers would leave fewer than two columns for the
+value, both disappear and the entire field steps forward.
 
 ```rust
-Cycle::new(["Small", "Medium", "Large"]).markers("‹", "›")
-Cycle::new(["Small", "Medium", "Large"]).markers("", "") // the value alone
+let custom = Cycle::new(["Small", "Medium", "Large"]).markers("‹", "›");
+let bare = Cycle::new(["Small", "Medium", "Large"]).markers("", "");
 ```
 
 ## Settings rows
