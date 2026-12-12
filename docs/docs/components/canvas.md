@@ -63,13 +63,13 @@ hang over an edge without bounds checks.
 
 Cells whose pixels are all transparent leave whatever was painted beneath them
 untouched. Once you draw any pixel in a cell, that cell's glyph is replaced and
-its remaining transparent pixel shows the cell's previous background rather than
+its remaining transparent pixels show the cell's previous background rather than
 another canvas underneath. If you need pixel-by-pixel layering, draw everything
 into one `Pixels` grid.
 
 Anything declared after the canvas paints over it, so buttons, dialogs, and
 toasts layer on top as usual. Because a background color alone leaves the
-canvas's half-block glyphs visible underneath, clear the region with Ratatui's
+canvas's block glyphs visible underneath, clear the region with Ratatui's
 `Clear` widget first, as the demo's toolbar does.
 
 There are no sprites, images, text, or collision. Those belong to whatever you
@@ -78,22 +78,24 @@ build on top, and `set` is enough to build them.
 ## Finer pixels
 
 `.marker(CanvasMarker::Octant)` packs 2 × 4 pixels into each cell instead of
-1 × 2, so the same area holds four times as many. The catch is color: a cell
-shows two colors. An opaque cell with one or two colors keeps them exactly.
-With more colors, the renderer approximates them with two RGB averages,
-using the library's standard approximation for named colors. If any color
-is indexed or `Reset`, it uses the two most frequent colors instead.
+1 × 2, quadrupling the resolution in the same area. The trade-off is color: a
+terminal cell only has a foreground and a background, so each octant cell can
+show at most two colors.
 
-In a partly transparent cell, the original background stays intact. The
-opaque pixels share their most common color.
+When all eight pixels are opaque and use one or two colors, those colors are
+preserved exactly. With three or more colors, the renderer approximates the cell
+with two averaged RGB clusters (converting named ANSI colors to RGB first), or
+falls back to the two most frequent colors if the cell contains an indexed color
+or `Color::Reset`. In a partly transparent cell, the underlying background stays
+intact and the opaque pixels take their most common color.
 
 ```rust
 Canvas::new(draw).marker(CanvasMarker::Octant)
 ```
 
-Octants are Unicode 16 characters. Terminals that draw block characters
-themselves, such as Ghostty, show them; elsewhere they need a font that has
-them, so offer half blocks as a fallback.
+Octants are Unicode 16 characters. Terminals that render block glyphs natively,
+such as Ghostty, display them out of the box; other terminals need a font with
+Unicode 16 support, so keep half-blocks available as a fallback.
 
 ## The pointer
 
@@ -138,16 +140,18 @@ not also move focus to the canvas. Leave the press unanswered and handle
 
 ```rust
 use ratatui::style::Color;
-use ratcn::{CanvasMarker, CanvasWidget, Pixels};
+use ratcn::{CanvasWidget, Pixels};
 
-let mut pixels = Pixels::for_area(area, CanvasMarker::HalfBlock);
+let mut pixels = Pixels::for_area(area);
 pixels.line(0, 0, 20, 10, Color::Red);
 frame.render_widget(CanvasWidget::new(&pixels), area);
 ```
 
-For octants, pass `CanvasMarker::Octant` to `Pixels::for_area`. The widget
-uses the grid's marker automatically. `Pixels::new(width, height)` defaults
-to half blocks. `CanvasWidget::marker` overrides the packing without resizing.
+For octants, construct the grid with
+`Pixels::for_area_with(area, CanvasMarker::Octant)` and
+`CanvasWidget::new(&pixels)` will use that marker automatically. Grids built
+with `Pixels::new(width, height)` default to half-blocks, and `.marker(...)` on
+`CanvasWidget` overrides how the grid is packed without resizing it.
 
 ## Limits
 

@@ -121,19 +121,38 @@ impl Pixels {
         }
     }
 
-    /// A transparent grid that exactly covers `area`. [`CanvasWidget::new`]
-    /// uses the same marker automatically.
+    /// A transparent half-block grid that exactly covers `area`: one pixel per
+    /// column, two per row.
+    ///
+    /// For another marker, use [`for_area_with`](Self::for_area_with).
     ///
     /// # Panics
     ///
     /// Panics if [`CanvasMarker::pixel_size`] returns `None`.
     #[must_use]
-    pub fn for_area(area: Rect, marker: CanvasMarker) -> Self {
+    pub fn for_area(area: Rect) -> Self {
+        Self::for_area_with(area, CanvasMarker::HalfBlock)
+    }
+
+    /// A transparent grid that exactly covers `area` using `marker`.
+    /// [`CanvasWidget::new`] uses the same marker automatically.
+    ///
+    /// # Panics
+    ///
+    /// Panics if [`CanvasMarker::pixel_size`] returns `None`.
+    #[must_use]
+    pub fn for_area_with(area: Rect, marker: CanvasMarker) -> Self {
         let (width, height) = marker.pixel_size(area).expect("canvas exceeds grid limits");
         Self {
             marker,
             ..Self::new(width, height)
         }
+    }
+
+    /// How [`CanvasWidget::new`] packs this grid into terminal cells.
+    #[must_use]
+    pub const fn marker(&self) -> CanvasMarker {
+        self.marker
     }
 
     /// Pixels across.
@@ -353,10 +372,10 @@ fn circle_rows(
 ///
 /// ```
 /// use ratatui::{buffer::Buffer, layout::Rect, style::Color, widgets::Widget};
-/// use ratcn::{CanvasMarker, CanvasWidget, Pixels};
+/// use ratcn::{CanvasWidget, Pixels};
 ///
 /// let area = Rect::new(0, 0, 20, 5);
-/// let mut pixels = Pixels::for_area(area, CanvasMarker::HalfBlock);
+/// let mut pixels = Pixels::for_area(area);
 /// pixels.line(0, 0, 19, 9, Color::Red);
 ///
 /// let mut buf = Buffer::empty(area);
@@ -704,7 +723,7 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
 
     fn paint(&mut self, ctx: &mut PaintCtx<'_, S>) {
         let area = ctx.area();
-        let mut pixels = Pixels::for_area(area, self.marker);
+        let mut pixels = Pixels::for_area_with(area, self.marker);
         (self.draw)(ctx.state(), &mut pixels);
         // A clipped layer provides only the visible buffer. Keep the same
         // origin as the pointer, even when the top or left edge is hidden.
@@ -782,8 +801,11 @@ mod tests {
     #[test]
     fn a_grid_covering_an_area_has_two_pixels_per_cell_or_eight() {
         let area = Rect::new(3, 4, 10, 5);
-        let half = Pixels::for_area(area, CanvasMarker::HalfBlock);
-        let octant = Pixels::for_area(area, CanvasMarker::Octant);
+        let half = Pixels::for_area(area);
+        let octant = Pixels::for_area_with(area, CanvasMarker::Octant);
+        assert_eq!(half.marker(), CanvasMarker::HalfBlock);
+        assert_eq!(octant.marker(), CanvasMarker::Octant);
+        assert_eq!(Pixels::new(10, 10).marker(), CanvasMarker::HalfBlock);
         assert_eq!((half.width(), half.height()), (10, 10));
         assert_eq!((octant.width(), octant.height()), (20, 20));
     }
@@ -800,7 +822,7 @@ mod tests {
     #[test]
     fn the_widget_uses_the_grids_marker_unless_overridden() {
         let area = Rect::new(0, 0, 1, 1);
-        let mut pixels = Pixels::for_area(area, CanvasMarker::Octant);
+        let mut pixels = Pixels::for_area_with(area, CanvasMarker::Octant);
         pixels.set(1, 3, BLUE);
         let mut buf = Buffer::empty(area);
         CanvasWidget::new(&pixels).render(area, &mut buf);
@@ -815,7 +837,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "canvas exceeds grid limits")]
     fn an_unrepresentable_grid_is_rejected_instead_of_losing_rows() {
-        let _ = Pixels::for_area(Rect::new(0, 0, 1, 32_768), CanvasMarker::HalfBlock);
+        let _ = Pixels::for_area(Rect::new(0, 0, 1, 32_768));
     }
 
     #[test]
