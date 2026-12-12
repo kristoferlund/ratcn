@@ -13,7 +13,7 @@ use std::{f64::consts::TAU, time::Duration};
 
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint, Layout, Margin, Rect},
+    layout::{Constraint, Flex, Layout, Margin, Rect},
     style::{Color, Modifier, Style},
     text::Line,
     widgets::{Block, Clear, Paragraph},
@@ -216,15 +216,36 @@ impl demo_shared::Demo for App {
                 height: 1,
                 ..area.inner(Margin::new(4, 2))
             };
-            let [scene_area, pause_area, hint_area] = Layout::horizontal([
+            let controls = [
                 Constraint::Length(scene_width),
                 Constraint::Length(pause.width()),
-                Constraint::Length(hint_width),
-            ])
-            .spacing(2)
-            .areas(row);
+            ];
+            let wide = [scene_width, pause.width(), hint_width, 4]
+                .into_iter()
+                .fold(0, u16::saturating_add)
+                <= row.width;
+            let (scene_area, pause_area, hint_area) = if wide {
+                let [scene, pause, hint] = Layout::horizontal(
+                    controls.into_iter().chain([Constraint::Length(hint_width)]),
+                )
+                .spacing(2)
+                .areas(row);
+                (scene, pause, Some(hint))
+            } else {
+                // Too narrow for the hint, as in a phone browser: the two
+                // controls alone, centered across the canvas.
+                let [scene, pause] = Layout::horizontal(controls)
+                    .spacing(2)
+                    .flex(Flex::Center)
+                    .areas(Rect {
+                        x: area.x,
+                        width: area.width,
+                        ..row
+                    });
+                (scene, pause, None)
+            };
             let toolbar = scene_area
-                .union(hint_area)
+                .union(hint_area.unwrap_or(pause_area))
                 .outer(Margin::new(2, 1))
                 .intersection(area);
 
@@ -235,7 +256,9 @@ impl demo_shared::Demo for App {
                 Block::new().style(Style::default().bg(theme.surface)),
                 toolbar,
             );
-            ctx.paint_widget(hint, hint_area);
+            if let Some(hint_area) = hint_area {
+                ctx.paint_widget(hint, hint_area);
+            }
             ctx.component("scene", picker, scene_area);
             ctx.component("pause", pause, pause_area);
 
