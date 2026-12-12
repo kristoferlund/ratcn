@@ -171,6 +171,16 @@ impl<'a> CycleWidget<'a> {
         self
     }
 
+    /// Columns this cycle paints when given room: its value, a column of
+    /// field either side, and its markers. An area this wide shows it whole.
+    #[must_use]
+    pub fn width(&self) -> u16 {
+        [self.previous_marker, self.value, self.next_marker]
+            .into_iter()
+            .map(text_width::display_width_u16)
+            .fold(2, u16::saturating_add)
+    }
+
     /// Paint the focused background.
     #[must_use]
     pub const fn focused(mut self, focused: bool) -> Self {
@@ -312,10 +322,9 @@ impl<S, M> Cycle<S, M> {
     pub fn width(&self) -> u16 {
         self.options
             .iter()
-            .map(|option| text_width::display_width_u16(option))
+            .map(|option| self.widget(option).width())
             .max()
-            .unwrap_or(0)
-            .saturating_add(self.chrome_width())
+            .unwrap_or_else(|| self.widget("").width())
     }
 
     /// Whether a value area this wide paints the markers: they need their
@@ -323,14 +332,12 @@ impl<S, M> Cycle<S, M> {
     /// Paint and hit-testing both ask this, so a click never answers to a
     /// marker that is not shown.
     fn shows_markers(&self, width: u16) -> bool {
-        width >= self.chrome_width()
+        width >= self.widget("").width()
     }
 
-    /// Columns around the value: the field either side, and the markers.
-    fn chrome_width(&self) -> u16 {
-        text_width::display_width_u16(&self.previous_marker)
-            .saturating_add(text_width::display_width_u16(&self.next_marker))
-            .saturating_add(2)
+    /// The widget that paints `value` with this cycle's markers.
+    fn widget<'a>(&'a self, value: &'a str) -> CycleWidget<'a> {
+        CycleWidget::new(value).markers(&self.previous_marker, &self.next_marker)
     }
 
     /// Bind the selection and the message that moves it.
@@ -372,8 +379,8 @@ impl<S, M> Cycle<S, M> {
     /// the [`align`](Self::align) edge of the declared area. The Cycle is as
     /// wide as the value it shows, no wider.
     fn value_area(&self, area: Rect, state: &S) -> Rect {
-        let value = self.current(state).map_or(0, text_width::display_width_u16);
-        let width = value.saturating_add(self.chrome_width()).min(area.width);
+        let value = self.current(state).unwrap_or_default();
+        let width = self.widget(value).width().min(area.width);
         let x = self.aligned_x(area, width);
         crate::geometry::fixed_height(Rect { x, width, ..area }, 1)
     }
@@ -448,8 +455,8 @@ impl<S: 'static, M: 'static> Component<S, M> for Cycle<S, M> {
             return;
         };
         let style = resolve_style(self.style.as_deref(), ctx.theme, CycleStyle::from_theme);
-        let widget = CycleWidget::new(value)
-            .markers(&self.previous_marker, &self.next_marker)
+        let widget = self
+            .widget(value)
             .focused(ctx.focused())
             .hovered(ctx.hovered() && self.can_act())
             .disabled(self.disabled)
@@ -1034,6 +1041,15 @@ mod tests {
             driver.event(mouse(MouseKind::Click(MouseButton::Left), 2, 2), &state),
             EventResult::Emit(Msg::Size(2))
         );
+    }
+
+    /// The widget measures what it paints, so a layout can size a cycle to
+    /// the value it shows rather than its widest option.
+    #[test]
+    fn a_cycle_widget_measures_its_value_padding_and_markers() {
+        assert_eq!(CycleWidget::new("Small").width(), 9);
+        assert_eq!(CycleWidget::new("Small").markers("", "").width(), 7);
+        assert_eq!(CycleWidget::new("Small").markers("‹‹", "››").width(), 11);
     }
 
     /// The previous marker steps back, so the markers work as well as tell.

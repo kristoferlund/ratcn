@@ -111,7 +111,8 @@ frame.render_widget(CycleWidget::new(SIZES[state.size]).themed(&theme), area);
 
 You supply the interaction states with `.focused(...)`, `.hovered(...)`, and
 `.disabled(...)`. Replace `.themed(...)` with `.style(...)` to supply exact
-colors.
+colors. `.width()` measures the value shown, with its padding and markers, for
+a layout that fits the cycle to what it shows rather than its widest option.
 
 ## Keyboard and mouse
 

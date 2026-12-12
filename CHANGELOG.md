@@ -11,8 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `Cycle` shows `<` and `>` around its value by default, so it no longer looks
   like a button, and is two columns wider; a click on the `<` steps back. The
-  new `markers` builder chooses others, and `.markers("", "")` restores the
-  old look.
+  new `markers` builder chooses others, `.markers("", "")` restores the old
+  look, and `CycleWidget::width` measures the value shown.
 
 ### Added
 
