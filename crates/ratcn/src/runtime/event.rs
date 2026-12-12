@@ -40,7 +40,7 @@ pub enum Event {
     /// keyboard protocol. Crossterm on Windows reports them unasked. The
     /// browser never does. Shift may change between a press and its release,
     /// so `A` can be released as `a`; a letter's release finds its press
-    /// either way, as do Tab and BackTab. For shifted symbols the backend
+    /// either way, as do Tab and `BackTab`. For shifted symbols the backend
     /// can lose the base key. An unmatched symbol release may be offered
     /// to the same focused path, with the character the backend reported.
     KeyRelease(KeyEvent),
