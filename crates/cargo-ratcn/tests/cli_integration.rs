@@ -8,23 +8,19 @@ use assert_cmd::Command as AssertCommand;
 use tempfile::{TempDir, tempdir};
 use toml::Value;
 
-const COMPONENTS: &[&str] = &[
-    "barchart",
-    "button",
-    "checkbox",
-    "cycle",
-    "dialog",
-    "input",
-    "list",
-    "progress",
-    "scroll_area",
-    "select",
-    "table",
-    "tabs",
-    "textarea",
-    "toast",
-    "tooltip",
-];
+fn components() -> Vec<String> {
+    let mut names = fs::read_dir(ratcn_path().join("src/components"))
+        .expect("component sources")
+        .filter_map(|entry| {
+            let path = entry.expect("component entry").path();
+            let name = path.file_name()?.to_str()?.strip_suffix(".rs")?;
+            (name != "mod").then(|| name.to_owned())
+        })
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    assert!(!names.is_empty());
+    names
+}
 
 const MAIN_SOURCE: &str = "fn main() {\n    println!(\"existing application code\");\n}\n";
 const INIT_OUTPUT: &str = "┌   cargo ratcn init \n│\n└  You're all set!\n";
@@ -258,7 +254,7 @@ fn cargo_external_subcommand_invocation_forwards_the_subcommand_name() {
         &list,
         " cargo ratcn add ",
         "Add one with `cargo ratcn add <name>`",
-        std::iter::once("Available components").chain(COMPONENTS.iter().copied()),
+        std::iter::once("Available components".to_owned()).chain(components()),
     );
 }
 
@@ -366,7 +362,7 @@ fn listing_components_is_sorted_and_does_not_modify_the_initialized_project() {
         &output,
         " cargo ratcn add ",
         "Add one with `cargo ratcn add <name>`",
-        std::iter::once("Available components").chain(COMPONENTS.iter().copied()),
+        std::iter::once("Available components".to_owned()).chain(components()),
     );
 
     assert_eq!(
@@ -611,28 +607,12 @@ fn adding_every_available_component_creates_a_compilable_consumer_crate() {
     let project = temporary.path();
     initialize_for_add(project);
 
-    let output = run_cli(
-        project,
-        &[
-            "add",
-            "barchart",
-            "button",
-            "checkbox",
-            "cycle",
-            "dialog",
-            "input",
-            "list",
-            "progress",
-            "scroll_area",
-            "select",
-            "table",
-            "tabs",
-            "textarea",
-            "toast",
-            "tooltip",
-        ],
-    );
-    let mut expected_messages = COMPONENTS
+    let names = components();
+    let args = std::iter::once("add")
+        .chain(names.iter().map(String::as_str))
+        .collect::<Vec<_>>();
+    let output = run_cli(project, &args);
+    let mut expected_messages = names
         .iter()
         .map(|component| format!("Added src/components/{component}.rs (ratcn {RATCN_VERSION})"))
         .collect::<Vec<_>>();
@@ -642,7 +622,7 @@ fn adding_every_available_component_creates_a_compilable_consumer_crate() {
         "Imports".to_owned(),
     ]);
     expected_messages.extend(
-        COMPONENTS
+        names
             .iter()
             .map(|component| format!("use crate::components::{component};")),
     );
@@ -653,7 +633,10 @@ fn adding_every_available_component_creates_a_compilable_consumer_crate() {
         &expected_messages,
     );
 
-    for component in COMPONENTS {
+    let mut module = String::from("// This file is managed by cargo ratcn.\n");
+    for component in names {
+        use std::fmt::Write as _;
+        writeln!(module, "pub mod {component};").expect("write module declaration");
         assert!(
             project
                 .join("src/components")
@@ -665,22 +648,7 @@ fn adding_every_available_component_creates_a_compilable_consumer_crate() {
     assert_eq!(
         fs::read_to_string(project.join("src/components/mod.rs"))
             .expect("managed module should be created"),
-        "// This file is managed by cargo ratcn.\n\
-pub mod barchart;\n\
-pub mod button;\n\
-pub mod checkbox;\n\
-pub mod cycle;\n\
-pub mod dialog;\n\
-pub mod input;\n\
-pub mod list;\n\
-pub mod progress;\n\
-pub mod scroll_area;\n\
-pub mod select;\n\
-pub mod table;\n\
-pub mod tabs;\n\
-pub mod textarea;\n\
-pub mod toast;\n\
-pub mod tooltip;\n"
+        module
     );
 
     cargo_check(project);

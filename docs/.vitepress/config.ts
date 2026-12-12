@@ -204,6 +204,7 @@ export default defineConfig({
           items: [
             { text: 'BarChartWidget', link: '/docs/components/barchart' },
             { text: 'Button', link: '/docs/components/button' },
+            { text: 'Canvas', link: '/docs/components/canvas' },
             { text: 'Checkbox', link: '/docs/components/checkbox' },
             { text: 'Cycle', link: '/docs/components/cycle' },
             { text: 'Dialog', link: '/docs/components/dialog' },
