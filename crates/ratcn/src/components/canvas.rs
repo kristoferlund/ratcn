@@ -370,9 +370,8 @@ impl Widget for CanvasWidget<'_> {
 /// keeps the cell's own.
 type Glyph = (char, Color, Option<Color>);
 
-/// The glyph for the cell whose upper pixel is `(x, y)`: its symbol,
-/// foreground, and background, where `None` keeps the cell's own. `None`
-/// for a cell whose pixels are both transparent, which is left as it was.
+/// The glyph for the cell whose upper pixel is `(x, y)`, or `None` where both
+/// pixels are transparent and the cell is left as it was.
 ///
 /// The upper pixel is a `▀`'s foreground and the lower its background. A
 /// transparent half keeps the cell's background, which is why the lone lower
