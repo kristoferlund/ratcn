@@ -78,9 +78,13 @@ build on top, and `set` is enough to build them.
 
 `.marker(CanvasMarker::Octant)` packs 2 × 4 pixels into each cell instead of
 1 × 2, so the same area holds four times as many. The catch is color: a cell
-shows two colors, so where its eight pixels hold more, they are split into the
-two groups of most similar colors. Pixel art, charts, and line drawings lose
-little; gradients and photographs lose more.
+shows two colors. An opaque cell with one or two colors keeps them exactly.
+With more colors, the renderer approximates them with two RGB averages,
+using the library's standard approximation for named colors. If any color
+is indexed or `Reset`, it uses the two most frequent colors instead.
+
+In a partly transparent cell, the original background stays intact. The
+opaque pixels share their most common color.
 
 ```rust
 Canvas::new(draw).marker(CanvasMarker::Octant)
@@ -136,14 +140,17 @@ pixels.line(0, 0, 20, 10, Color::Red);
 frame.render_widget(CanvasWidget::new(&pixels), area);
 ```
 
-For octants, size the grid with `CanvasMarker::Octant` and paint with
-`.marker(CanvasMarker::Octant)`.
+For octants, pass `CanvasMarker::Octant` to `Pixels::for_area`. The widget
+uses the grid's marker automatically. `Pixels::new(width, height)` defaults
+to half blocks. `CanvasWidget::marker` overrides the packing without resizing.
 
 ## Limits
 
-- Each pixel dimension must fit in `u16` (at most 32,767 cell rows in half
-  blocks). The grid is limited to `Pixels::MAX_PIXELS` (16,777,216 pixels).
-  Larger sizes panic before allocation rather than silently dropping pixels.
+- Each pixel dimension must fit in `u16`: up to 32,767 rows in half blocks,
+  or 32,767 columns and 16,383 rows in octants. The grid is limited to
+  `Pixels::MAX_PIXELS` (16,777,216 pixels). Call `marker.pixel_size(area)`
+  to check the dimensions without allocating. It returns `None` for sizes
+  that would panic at construction.
 - Smooth gradients and shaders need a terminal with true color.
 - A half-block pixel is a cell wide and half a cell tall, an octant pixel half
   as wide and a quarter as tall: in most fonts both are close to square, but

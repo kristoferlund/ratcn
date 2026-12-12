@@ -375,7 +375,7 @@ impl Widget for CanvasWidget<'_> {
                 };
                 let glyph = match self.marker {
                     CanvasMarker::HalfBlock => half_block(self.pixels, x, y),
-                    CanvasMarker::Octant => octant(self.pixels, x, y, cell.bg),
+                    CanvasMarker::Octant => octant(self.pixels, x, y),
                 };
                 let Some((symbol, fg, bg)) = glyph else {
                     continue;
@@ -410,37 +410,19 @@ fn half_block(pixels: &Pixels, x: i32, y: i32) -> Option<Glyph> {
     })
 }
 
-/// The glyph for the cell whose top-left pixel is `(x, y)`, over a cell
-/// whose background is `backdrop`, as [`half_block`] gives it: the cell's
-/// eight pixels split into two colors, one the glyph's and one behind it.
-///
-/// A transparent pixel stands for the backdrop where that is a color that
-/// can be measured, so it joins whichever group is nearest: where an outline
-/// meets the backdrop, both keep their own color. The group holding the
-/// transparent pixels is the one behind, so whatever is layered over the
-/// cell later still sits on the backdrop.
-///
-/// Over a backdrop that cannot be measured, transparent pixels keep it and
-/// the opaque ones share their most common color.
-fn octant(pixels: &Pixels, x: i32, y: i32, backdrop: Color) -> Option<Glyph> {
+/// Partial coverage reserves the background for the underlying cell.
+/// Only a fully opaque cell can spend both colors on its pixels.
+fn octant(pixels: &Pixels, x: i32, y: i32) -> Option<Glyph> {
     // Bit `n` is the pixel `n % 2` across and `n / 2` down, row by row.
     let found = [0, 1, 2, 3, 4, 5, 6, 7].map(|bit| pixels.get(x + bit % 2, y + bit / 2));
-    if found.iter().all(Option::is_none) {
-        return None;
+    let coverage = bits(|bit| found[bit].is_some());
+    match coverage {
+        0 => return None,
+        0xff => {}
+        _ => return Some((OCTANTS[usize::from(coverage)], most_common(&found), None)),
     }
-    let backdrop = matches!(backdrop, Color::Rgb(..)).then_some(backdrop);
-    if backdrop.is_none() && found.contains(&None) {
-        let pattern = bits(|bit| found[bit].is_some());
-        return Some((OCTANTS[usize::from(pattern)], most_common(&found), None));
-    }
-    // Every pixel is opaque here or the backdrop stands in, so the fallback
-    // never shows.
-    let colors = found.map(|color| color.or(backdrop).unwrap_or(Color::Reset));
-    let (mut pattern, mut fg, mut bg) = split_two(&colors);
-    let transparent = bits(|bit| found[bit].is_none());
-    if (pattern & transparent).count_ones() > (!pattern & transparent).count_ones() {
-        (pattern, fg, bg) = (!pattern, bg, fg);
-    }
+    let colors = found.map(|color| color.unwrap_or(Color::Reset));
+    let (pattern, fg, bg) = split_two(&colors);
     // One color filling the cell is a blank in it.
     Some(match pattern {
         0xff => (' ', Color::Reset, Some(fg)),
@@ -456,54 +438,62 @@ fn bits(pick: impl Fn(usize) -> bool) -> u8 {
         .fold(0, |pattern, bit| pattern | 1 << bit)
 }
 
-/// Split eight colors into two groups of most similar colors: a two-means
-/// split seeded with the two that differ most. Returns which pixels are in
-/// the first group, then each group's color. One color is one group.
+/// Preserve exact palette entries whenever the cell already fits. Otherwise
+/// approximate it by two means seeded with the most distant pair.
 fn split_two(colors: &[Color; 8]) -> (u8, Color, Color) {
     let first = colors[0];
-    if colors.iter().all(|&color| color == first) {
+    let Some(&second) = colors.iter().find(|&&c| c != first) else {
         return (0xff, first, first);
+    };
+    if colors.iter().all(|&c| c == first || c == second) {
+        return (bits(|i| colors[i] == first), first, second);
     }
+
+    let mut rgb = [(0, 0, 0); 8];
+    for (sample, &color) in rgb.iter_mut().zip(colors) {
+        let Some(channels) = crate::color::resolve_rgb(color) else {
+            // Indexed and reset colors are terminal-defined. Keep the two
+            // most frequent entries instead of inventing RGB distances.
+            let bg = most_common(&colors.map(Some));
+            let fg = most_common(&colors.map(|c| (c != bg).then_some(c)));
+            return (bits(|i| colors[i] == fg), fg, bg);
+        };
+        *sample = channels;
+    }
+
     let (mut a, mut b) = (0..8)
-        .flat_map(|i| (i + 1..8).map(move |j| (colors[i], colors[j])))
+        .flat_map(|i| (i + 1..8).map(move |j| (rgb[i], rgb[j])))
         .max_by_key(|&(p, q)| distance(p, q))
         // Eight colors always make pairs.
-        .unwrap_or((first, first));
+        .unwrap_or((rgb[0], rgb[0]));
     let mut pattern = 0;
-    // Two rounds settle eight pixels; more change nothing visible.
+    // Keep the work per cell bounded.
     for _ in 0..2 {
-        pattern = bits(|bit| distance(colors[bit], a) <= distance(colors[bit], b));
-        a = average(colors, pattern).unwrap_or(a);
-        b = average(colors, !pattern).unwrap_or(b);
+        pattern = bits(|bit| distance(rgb[bit], a) <= distance(rgb[bit], b));
+        a = average(&rgb, pattern).unwrap_or(a);
+        b = average(&rgb, !pattern).unwrap_or(b);
     }
-    (pattern, a, b)
+    (
+        pattern,
+        Color::Rgb(a.0, a.1, a.2),
+        Color::Rgb(b.0, b.1, b.2),
+    )
 }
 
-/// Squared distance between two colors. Colors that are not RGB cannot be
-/// measured: they are the same or as far apart as colors get.
-fn distance(a: Color, b: Color) -> i32 {
-    match (a, b) {
-        (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => {
-            let d = |x: u8, y: u8| (i32::from(x) - i32::from(y)).pow(2);
-            d(r1, r2) + d(g1, g2) + d(b1, b2)
-        }
-        _ if a == b => 0,
-        _ => 3 * 255 * 255,
-    }
+type Rgb = (u8, u8, u8);
+
+fn distance(a: Rgb, b: Rgb) -> i32 {
+    let d = |x: u8, y: u8| (i32::from(x) - i32::from(y)).pow(2);
+    d(a.0, b.0) + d(a.1, b.1) + d(a.2, b.2)
 }
 
-/// The average of the colors whose bits are set in `pattern`, or the first
-/// of them that is not RGB, which cannot be averaged. `None` when the
-/// pattern selects nothing.
-fn average(colors: &[Color; 8], pattern: u8) -> Option<Color> {
+/// The average of the selected colors, or `None` for an empty group.
+fn average(colors: &[Rgb; 8], pattern: u8) -> Option<Rgb> {
     let (mut sum, mut count) = ([0u32; 3], 0);
-    for (bit, &color) in colors.iter().enumerate() {
+    for (bit, &(r, g, b)) in colors.iter().enumerate() {
         if pattern & 1 << bit == 0 {
             continue;
         }
-        let Color::Rgb(r, g, b) = color else {
-            return Some(color);
-        };
         sum[0] += u32::from(r);
         sum[1] += u32::from(g);
         sum[2] += u32::from(b);
@@ -514,7 +504,7 @@ fn average(colors: &[Color; 8], pattern: u8) -> Option<Color> {
         reason = "an average of u8 channels fits a u8"
     )]
     (count > 0).then(|| {
-        Color::Rgb(
+        (
             (sum[0] / count) as u8,
             (sum[1] / count) as u8,
             (sum[2] / count) as u8,
@@ -750,6 +740,30 @@ mod tests {
         let octant = Pixels::for_area(area, CanvasMarker::Octant);
         assert_eq!((half.width(), half.height()), (10, 10));
         assert_eq!((octant.width(), octant.height()), (20, 20));
+    }
+
+    #[test]
+    fn octant_dimensions_can_be_checked_before_allocating_or_drawing() {
+        let size = |w, h| CanvasMarker::Octant.pixel_size(Rect::new(0, 0, w, h));
+        assert_eq!(size(1, 16_383), Some((2, 65_532)));
+        assert_eq!(size(1, 16_384), None);
+        assert_eq!(size(32_768, 1), None);
+        assert_eq!(size(2048, 1025), None);
+    }
+
+    #[test]
+    fn the_widget_uses_the_grids_marker_unless_overridden() {
+        let area = Rect::new(0, 0, 1, 1);
+        let mut pixels = Pixels::for_area(area, CanvasMarker::Octant);
+        pixels.set(1, 3, BLUE);
+        let mut buf = Buffer::empty(area);
+        CanvasWidget::new(&pixels).render(area, &mut buf);
+        assert_eq!(buf[(0, 0)].symbol(), OCTANTS[128].to_string());
+        buf.reset();
+        CanvasWidget::new(&pixels)
+            .marker(CanvasMarker::HalfBlock)
+            .render(area, &mut buf);
+        assert_eq!(buf[(0, 0)].symbol(), " ");
     }
 
     #[test]
@@ -1008,6 +1022,80 @@ mod tests {
     }
 
     #[test]
+    fn every_two_color_mask_keeps_exact_palette_entries() {
+        for (fg, bg) in [
+            (RED, BLUE),
+            (Color::Red, Color::Blue),
+            (Color::Indexed(9), Color::Indexed(7)),
+        ] {
+            for mask in 0..=u8::MAX {
+                let mut pixels = Pixels::new(2, 4);
+                for bit in 0..8 {
+                    pixels.set(
+                        bit % 2,
+                        bit / 2,
+                        if mask & (1 << bit) != 0 { fg } else { bg },
+                    );
+                }
+                let (glyph, ink, paper) = octant_cell(&pixels, Color::Reset);
+                let pattern = OCTANTS
+                    .iter()
+                    .position(|c| c.to_string() == glyph)
+                    .expect("octant");
+                for bit in 0..8 {
+                    let shown = if pattern & (1 << bit) != 0 {
+                        ink
+                    } else {
+                        paper
+                    };
+                    assert_eq!(Some(shown), pixels.get(bit % 2, bit / 2), "mask {mask:08b}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multicolor_cells_share_the_theme_palette_and_respect_terminal_colors() {
+        let mut colors = [Color::White; 8];
+        colors[0] = Color::Black;
+        colors[1] = Color::Red;
+        let (_, fg, bg) = split_two(&colors);
+        assert!([fg, bg].contains(&Color::Rgb(64, 0, 0)));
+        colors[0] = Color::Rgb(4, 0, 0);
+        let (_, fg, bg) = split_two(&colors);
+        assert!([fg, bg].contains(&Color::Rgb(66, 0, 0)));
+
+        colors[0] = Color::Reset;
+        colors[1..4].fill(Color::Indexed(3));
+        let (_, fg, bg) = split_two(&colors);
+        assert_eq!((fg, bg), (Color::Indexed(3), Color::White));
+    }
+
+    #[test]
+    fn a_partial_octant_never_recolors_the_backdrop() {
+        for (left, right) in [
+            (Color::Red, Color::Blue),
+            (Color::Rgb(120, 0, 0), Color::Rgb(255, 255, 255)),
+        ] {
+            for row in 0..4 {
+                let mut pixels = Pixels::new(2, 4);
+                pixels.set(0, row, left);
+                pixels.set(1, row, right);
+                for backdrop in [
+                    Color::Rgb(0, 0, 0),
+                    Color::Green,
+                    Color::Reset,
+                    Color::Indexed(8),
+                ] {
+                    let (glyph, _, bg) = octant_cell(&pixels, backdrop);
+                    assert_eq!(glyph, OCTANTS[3 << (2 * row)].to_string());
+                    assert_eq!(bg, backdrop);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn an_octant_cell_of_many_colors_splits_into_the_two_most_alike_groups() {
         // Two near-blacks and six near-whites: the darks share one color.
         let mut pixels = Pixels::new(2, 4);
@@ -1078,8 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn opaque_pixels_over_an_unmeasurable_background_share_their_most_common_color() {
-        // Transparent pixels keep a background that cannot be measured.
+    fn opaque_pixels_in_partial_cells_share_their_most_common_color() {
         let mut corner = Pixels::new(2, 4);
         corner.set(0, 0, RED);
         assert_eq!(
