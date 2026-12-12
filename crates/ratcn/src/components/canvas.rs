@@ -602,8 +602,10 @@ impl<S, M> Canvas<S, M> {
     /// pointer may drift.
     ///
     /// The runtime makes the click or the drag's end from the release, after
-    /// it. A release answered with a message ends there, and neither follows:
-    /// act on [`MouseKind::Click`] and [`MouseKind::DragEnd`], not on `Up`.
+    /// it, and a release answered with a message is followed by neither.
+    /// Answer `Up` only where neither is wanted, as when ending a captured
+    /// stroke; otherwise act on [`MouseKind::Click`] and
+    /// [`MouseKind::DragEnd`].
     #[must_use]
     pub fn on_mouse(mut self, on_mouse: impl Fn(CanvasMouse) -> Option<M> + 'static) -> Self {
         self.on_mouse = Some(Rc::new(on_mouse));
