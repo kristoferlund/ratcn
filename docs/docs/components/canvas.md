@@ -98,9 +98,14 @@ otherwise act on `MouseKind::Click` or `MouseKind::DragEnd`.
 
 ## Keys and focus
 
-`.on_key(...)` hears keys while the canvas is focused, and makes the canvas
-focusable. Return `None` for keys you don't use so Tab still moves focus on. To
-consume a key without changing app state, return a no-op message.
+Adding `.on_key(...)` or `.on_key_release(...)` makes the canvas focusable.
+`.on_key(...)` hears keys while the canvas is focused; return `None` for keys
+you don't use so Tab still moves focus on, or return a no-op message to consume
+a key without changing app state.
+
+`.on_key_release(...)` hears keys let go, so a game can move while a key is
+held and stop when it is released. The terminal has to be asked for releases;
+see [Key releases](../concepts/keyboard#key-releases).
 
 A mouse press (`MouseKind::Down`) that `on_mouse` answers with a message does
 not also move focus to the canvas. Leave the press unanswered and handle

@@ -172,7 +172,8 @@ the component cannot act — disabled, or no items — then match on the event k
 mouse arm first and key arm second, falling through to `Ignored`. `Button`
 matches both kinds into one `bool`, `Dialog` answers its dismiss key before the
 border hit-test and then dispatches on the drag phase, and `ScrollArea` has
-nothing to guard on. Only `Event::Mouse` and `Event::Key` are handled anywhere.
+nothing to guard on. Components match the event kinds they use — mostly
+`Event::Mouse` and `Event::Key` — and let every other kind pass.
 
 **A demo registers itself.** Any directory under `demos/` is a workspace member,
 and one with a `Trunk.toml` is built for the docs site. Serve a single demo with

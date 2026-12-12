@@ -142,11 +142,43 @@ deliberately needs to override `j`, check it before calling `Ratcn::handle_event
 letters into traversal keys: a custom text editor needs to receive its own
 text and editing keys first.
 
+## Key releases
+
+Most components only act on key presses. An app that tracks held keys, such as
+a game, can listen for releases as well: open the session with
+`SessionOptions::new().key_releases()` and attach `.on_key_release(...)` to a
+[Canvas](../components/canvas). Custom components opt in with
+`ScopeOptions::default().key_releases(true)` and match `Event::KeyRelease`.
+
+For components that opt in, the runtime records which component received each
+press so the matching release returns to that same target, even if focus moves
+or a modal opens in the meantime. Removing the target cancels the pairing, and
+a release never moves focus. Components that do not opt in record no held keys.
+Backends distinguish `Event::KeyRepeat` from a fresh press: the runtime routes
+repeats to the original target as `Event::Key` (suppressing them while a modal
+covers it), while a fresh press starts a new pairing.
+
+The runtime tracks up to 32 simultaneous held keys, dropping the oldest if
+releases are lost. When the terminal loses focus, reset your app's held actions
+and call `ratcn.clear_held_keys()`. Letters pair regardless of case, and `Tab`
+pairs with `BackTab`. Because some backends lose the base key of shifted symbols
+(`!` may arrive on release as `1`), an unmatched symbol release is still offered
+to the focused target with the character the backend reported when only one
+non-letter character is held there. Avoid binding held actions to shifted
+symbols if exact pairing matters.
+
+Key releases require a terminal that supports the
+[kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/),
+such as kitty, Ghostty, or foot. Other terminals ignore the request and report
+presses only. Crossterm on Windows reports releases without being asked, while
+the browser does not report them.
+
 ## Keys outside the map
 
 Typing a letter does not jump to a matching item: there is no typeahead.
 
-A backend key this vocabulary has no place for, such as a key release or a
-function key beyond `F(u8)`, does not convert into an `Event` and is ignored. See
+A backend key this vocabulary has no place for, such as a modifier key on its
+own or a function key beyond `F(u8)`, does not convert into an `Event` and is
+ignored. See
 [`KeyCode`](https://docs.rs/ratcn/latest/ratcn/runtime/enum.KeyCode.html) for
 the full list of what is representable.
