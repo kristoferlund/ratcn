@@ -1,5 +1,5 @@
 ---
-description: "A pixel drawing surface for Ratatui apps: two half-block pixels per cell, each in its own color, with points, lines, rectangles, circles, and pointer events in pixel coordinates."
+description: "A pixel drawing surface for Ratatui apps: two half-block pixels per cell, or eight with octants, with points, lines, rectangles, circles, and pointer events in pixel coordinates."
 ---
 
 # Canvas
@@ -63,17 +63,39 @@ hang over an edge without bounds checks.
 
 Cells whose pixels are all transparent leave whatever was painted beneath them
 untouched. Once you draw any pixel in a cell, that cell's glyph is replaced and
-its remaining transparent pixel shows the cell's previous background rather than
+its remaining transparent pixels show the cell's previous background rather than
 another canvas underneath. If you need pixel-by-pixel layering, draw everything
 into one `Pixels` grid.
 
 Anything declared after the canvas paints over it, so buttons, dialogs, and
 toasts layer on top as usual. Because a background color alone leaves the
-canvas's half-block glyphs visible underneath, clear the region with Ratatui's
+canvas's block glyphs visible underneath, clear the region with Ratatui's
 `Clear` widget first, as the demo's toolbar does.
 
 There are no sprites, images, text, or collision. Those belong to whatever you
 build on top, and `set` is enough to build them.
+
+## Finer pixels
+
+`.marker(CanvasMarker::Octant)` packs 2 × 4 pixels into each cell instead of
+1 × 2, quadrupling the resolution in the same area. The trade-off is color: a
+terminal cell only has a foreground and a background, so each octant cell can
+show at most two colors.
+
+When all eight pixels are opaque and use one or two colors, those colors are
+preserved exactly. With three or more colors, the renderer approximates the cell
+with two averaged RGB clusters (converting named ANSI colors to RGB first), or
+falls back to the two most frequent colors if the cell contains an indexed color
+or `Color::Reset`. In a partly transparent cell, the underlying background stays
+intact and the opaque pixels take their most common color.
+
+```rust
+Canvas::new(draw).marker(CanvasMarker::Octant)
+```
+
+Octants are Unicode 16 characters. Terminals that render block glyphs natively,
+such as Ghostty, display them out of the box; other terminals need a font with
+Unicode 16 support, so keep half-blocks available as a fallback.
 
 ## The pointer
 
@@ -81,8 +103,9 @@ build on top, and `set` is enough to build them.
 whose `x` and `y` are pixels from the canvas's top-left corner. Return `Some`
 with a message to handle the event, or `None` to let it pass.
 
-Terminals report pointer events by cell rather than by pixel, so `y` is always
-the upper of the cell's two pixels.
+Terminals report pointer events by cell rather than by pixel, so `x` and `y`
+are the cell's top-left pixel: with half-blocks, `y` is always the upper of the
+cell's two pixels, and with octants `x` is a multiple of two and `y` of four.
 
 Answering a press (`MouseKind::Down`) captures the pointer until release, so a
 drag that leaves the canvas keeps reporting with coordinates past its edges. A
@@ -124,14 +147,23 @@ pixels.line(0, 0, 20, 10, Color::Red);
 frame.render_widget(CanvasWidget::new(&pixels), area);
 ```
 
+For octants, construct the grid with
+`Pixels::for_area_with(area, CanvasMarker::Octant)` and
+`CanvasWidget::new(&pixels)` will use that marker automatically. Grids built
+with `Pixels::new(width, height)` default to half-blocks, and `.marker(...)` on
+`CanvasWidget` overrides how the grid is packed without resizing it.
+
 ## Limits
 
-- Each pixel dimension must fit in `u16` (at most 32,767 cell rows in
-  half-blocks), and total pixels cannot exceed `Pixels::MAX_PIXELS` (16,777,216).
-  Larger sizes panic before allocation rather than silently dropping pixels.
+- Each pixel dimension must fit in `u16` (up to 32,767 cell rows in
+  half-blocks, or 32,767 cell columns and 16,383 cell rows in octants), and
+  total pixels cannot exceed `Pixels::MAX_PIXELS` (16,777,216). Call
+  `marker.pixel_size(area)` to check an area without allocating; it returns
+  `None` for sizes that would panic at construction.
 - Smooth gradients and shaders need a terminal with true color.
-- A half-block pixel is one cell wide and half a cell tall, so in most fonts it
-  is close to square, though not exact.
+- A half-block pixel is one cell wide and half a cell tall, and an octant pixel
+  is half a cell wide and a quarter as tall, so in most fonts both are close to
+  square, though not exact.
 
 ## Full API
 
@@ -139,5 +171,6 @@ See
 [`Canvas`](https://docs.rs/ratcn/latest/ratcn/struct.Canvas.html),
 [`Pixels`](https://docs.rs/ratcn/latest/ratcn/struct.Pixels.html),
 [`CanvasMouse`](https://docs.rs/ratcn/latest/ratcn/struct.CanvasMouse.html),
+[`CanvasMarker`](https://docs.rs/ratcn/latest/ratcn/enum.CanvasMarker.html),
 and [`CanvasWidget`](https://docs.rs/ratcn/latest/ratcn/struct.CanvasWidget.html)
 on docs.rs for the full API.

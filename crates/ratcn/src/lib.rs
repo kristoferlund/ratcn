@@ -168,7 +168,7 @@ pub mod toast;
 pub use components::{
     barchart::{BarChartGroup, BarChartStyle, BarChartWidget},
     button::{Button, ButtonSize, ButtonStyle, ButtonVariant, ButtonWidget},
-    canvas::{Canvas, CanvasMouse, CanvasWidget, Pixels},
+    canvas::{Canvas, CanvasMarker, CanvasMouse, CanvasWidget, Pixels},
     checkbox::{Checkbox, CheckboxStyle, CheckboxWidget},
     cycle::{Cycle, CycleStyle, CycleWidget},
     dialog::{Dialog, DialogStyle},
