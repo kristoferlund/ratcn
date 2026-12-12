@@ -2657,6 +2657,21 @@ impl<State, Msg> Ratcn<State, Msg> {
         self.surface.modal_roots().next().is_some()
     }
 
+    /// The focus the last successful render resolved and painted.
+    ///
+    /// This reflects what was *painted*, which is not always what the app
+    /// believes: default or empty focus resolves to the first focusable leaf,
+    /// and an open modal moves focus inside it. Read this to highlight the
+    /// focused pane or pick a keymap for it without duplicating those rules.
+    ///
+    /// Before the first successful render, this is [`FocusState::default()`].
+    /// A rejected pass leaves the previous value, because the frame on screen
+    /// is still the previous one.
+    #[must_use]
+    pub fn resolved_focus(&self) -> &FocusState {
+        &self.resolved_focus
+    }
+
     fn modal_stack_matches(&self, state: &State) -> bool {
         self.modal_binding.as_ref().is_none_or(|binding| {
             let retained = self

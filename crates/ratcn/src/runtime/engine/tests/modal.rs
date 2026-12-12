@@ -36,8 +36,12 @@ fn a_modal_opened_over_no_focus_takes_focus_and_restores_none_on_close() {
 
     state.modals.open("dialog", &mut state.focus).expect("open");
     assert_eq!(state.focus, FocusState::default());
+    assert_eq!(driver.ratcn.resolved_focus(), &FocusState::default());
     render(&mut driver, &state);
-    assert_eq!(driver.ratcn.resolved_focus, FocusState::intent(["dialog"]));
+    assert_eq!(
+        driver.ratcn.resolved_focus(),
+        &FocusState::intent(["dialog"])
+    );
     assert_eq!(
         driver.event(Event::Key(KeyEvent::new(KeyCode::Enter)), &state),
         EventResult::Emit(ModalTestMsg::Routed("dialog"))
@@ -46,7 +50,7 @@ fn a_modal_opened_over_no_focus_takes_focus_and_restores_none_on_close() {
     state.focus = FocusState::none();
     render(&mut driver, &state);
     assert!(
-        driver.ratcn.resolved_focus.is_none(),
+        driver.ratcn.resolved_focus().is_none(),
         "explicit none wins over modal takeover"
     );
     let EventResult::Emit(ModalTestMsg::Focus(focus)) =
@@ -63,7 +67,7 @@ fn a_modal_opened_over_no_focus_takes_focus_and_restores_none_on_close() {
     );
     assert_eq!(state.focus, FocusState::none());
     render(&mut driver, &state);
-    assert!(driver.ratcn.resolved_focus.is_none());
+    assert!(driver.ratcn.resolved_focus().is_none());
     assert_eq!(
         driver.event(Event::Key(KeyEvent::new(KeyCode::Enter)), &state),
         EventResult::Ignored,

@@ -218,6 +218,37 @@ fn startup_focus_renders_and_routes_to_the_first_focusable_leaf() {
     );
 }
 
+/// The runtime resolves startup focus itself; the app reads the painted leaf
+/// through the accessor instead of duplicating those rules.
+#[test]
+fn resolved_focus_reports_the_startup_leaf_without_touching_stored_focus() {
+    let state = FocusTestState::default();
+    let mut driver = focus_driver(20, 1);
+
+    assert_eq!(driver.ratcn.resolved_focus(), &FocusState::default());
+    assert_eq!(driver.ratcn.focus_path(&[]), None);
+
+    driver.render(&state, |ctx| {
+        for (id, x) in [("first", 0), ("second", 10)] {
+            ctx.component(id, FocusLeaf::enabled(), Rect::new(x, 0, 8, 1));
+        }
+    });
+
+    assert_eq!(
+        driver.ratcn.resolved_focus(),
+        &FocusState::intent([ChildId::Static("first")])
+    );
+    assert!(
+        state.focus.path().is_empty(),
+        "the app's default focus is unchanged; the runtime resolved it"
+    );
+    assert_eq!(
+        driver.ratcn.focus_path(&[]),
+        None,
+        "an empty path names no node for focus_path to validate"
+    );
+}
+
 #[test]
 fn startup_focus_skips_collapsed_candidates_and_routing_agrees() {
     let state = FocusTestState::default();

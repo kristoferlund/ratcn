@@ -119,6 +119,12 @@ instead validates against the last rendered frame and returns `None` for
 missing, disabled, or covered targets; if the path ends at a scope, it descends
 to the scope's first focusable leaf.
 
+**Resolved focus.** `ratcn.resolved_focus()` returns the focus the last
+committed frame resolved and painted, not the `FocusState` your app stores.
+Read it to highlight the focused pane or pick a keymap at startup, when the
+stored focus is still default, and while a modal has taken focus. Before the
+first successful render it is `FocusState::default()`.
+
 ## What can be focused
 
 Usually you declare nothing: focusable components make themselves known, and

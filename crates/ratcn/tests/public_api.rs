@@ -2,6 +2,7 @@
 
 #[cfg(any(feature = "crossterm", feature = "ratzilla"))]
 use ratcn::runtime::Event;
+use ratcn::runtime::{FocusState, Ratcn};
 use ratcn::{Button, ScrollArea, Theme, Toast, ToasterState};
 
 #[test]
@@ -13,6 +14,12 @@ fn documented_root_imports_are_available_to_external_crates() {
     let _ = ScrollArea::<(), ()>::new(10)
         .scroll(|()| 0, |_: u16| ())
         .hover_focus();
+}
+
+#[test]
+fn resolved_focus_accessor_is_available_to_external_crates() {
+    let ratcn = Ratcn::<(), ()>::new();
+    let _: &FocusState = ratcn.resolved_focus();
 }
 
 #[cfg(any(feature = "crossterm", feature = "ratzilla"))]

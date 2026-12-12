@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Ratcn::resolved_focus`: the focus path the last committed frame resolved
+  and painted. Read it to follow startup and modal focus without duplicating
+  the runtime's resolution rules; it is `FocusState::default()` before the
+  first successful render.
+
 ## [0.2.0] - 2026-12-12
 
 Pixel drawing and key releases, for games, visualizations, and anything held
