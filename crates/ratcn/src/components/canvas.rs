@@ -12,14 +12,14 @@
 //! coordinates. Sprites, collision, and timing belong to whatever is built on
 //! top.
 //!
-//! A pixel left unset is transparent: what was painted beneath shows through,
-//! and anything declared after the canvas paints over it, so ordinary
-//! components layer on a canvas the way they layer on anything else.
+//! A fully transparent cell leaves the underlying glyph and colors alone.
+//! Drawing any pixel replaces the glyph; unset pixels in that cell show
+//! its previous background. For pixel-by-pixel layering, use one grid.
 //!
 //! Half-blocks are plain characters, so a canvas looks the same in any
 //! terminal with true color, over SSH, and in the browser.
 
-use std::{fmt, rc::Rc};
+use std::fmt;
 
 use ratatui::{
     buffer::Buffer,
@@ -46,21 +46,39 @@ pub struct Pixels {
 }
 
 impl Pixels {
+    /// Maximum pixels in one grid, including transparent pixels.
+    pub const MAX_PIXELS: usize = 4096 * 4096;
+
     /// A transparent grid of `width` × `height` pixels.
+    ///
+    /// # Panics
+    ///
+    /// Panics above [`Self::MAX_PIXELS`], before allocating the grid.
     #[must_use]
     pub fn new(width: u16, height: u16) -> Self {
+        let len = usize::from(width) * usize::from(height);
+        assert!(len <= Self::MAX_PIXELS, "canvas exceeds the pixel limit");
         Self {
             width,
             height,
-            colors: vec![None; usize::from(width) * usize::from(height)],
+            colors: vec![None; len],
         }
     }
 
     /// A transparent grid that exactly covers `area`: one pixel per column,
     /// two per row.
+    ///
+    /// # Panics
+    ///
+    /// Panics above 32,767 cell rows or [`Self::MAX_PIXELS`] pixels.
     #[must_use]
     pub fn for_area(area: Rect) -> Self {
-        Self::new(area.width, area.height.saturating_mul(2))
+        Self::new(
+            area.width,
+            area.height
+                .checked_mul(2)
+                .expect("canvas height exceeds u16"),
+        )
     }
 
     /// Pixels across.
@@ -347,9 +365,9 @@ pub struct CanvasMouse {
     pub modifiers: Modifiers,
 }
 
-type DrawFn<S> = Rc<dyn Fn(&S, &mut Pixels)>;
-type OnMouseFn<M> = Rc<dyn Fn(CanvasMouse) -> Option<M>>;
-type OnKeyFn<M> = Rc<dyn Fn(KeyEvent) -> Option<M>>;
+type DrawFn<S> = Box<dyn Fn(&S, &mut Pixels)>;
+type OnMouseFn<M> = Box<dyn Fn(CanvasMouse) -> Option<M>>;
+type OnKeyFn<M> = Box<dyn Fn(KeyEvent) -> Option<M>>;
 
 /// A drawing surface: pixels you draw from app state each frame, with the
 /// pointer reported in pixel coordinates.
@@ -357,7 +375,7 @@ type OnKeyFn<M> = Rc<dyn Fn(KeyEvent) -> Option<M>>;
 /// `draw` receives a transparent [`Pixels`] grid exactly covering the canvas
 /// — one pixel per column, two per row — and app state to draw from. It runs
 /// once per frame, so an animation is app state that changes over time and a
-/// host that keeps rendering.
+/// host that keeps rendering. The area must fit [`Pixels::for_area`].
 ///
 /// [`on_mouse`](Self::on_mouse) hears every pointer event on the canvas and
 /// [`on_key`](Self::on_key) every key while it is focused; each answers with a
@@ -386,7 +404,7 @@ impl<S, M> Canvas<S, M> {
     #[must_use]
     pub fn new(draw: impl Fn(&S, &mut Pixels) + 'static) -> Self {
         Self {
-            draw: Rc::new(draw),
+            draw: Box::new(draw),
             on_mouse: None,
             on_key: None,
         }
@@ -408,15 +426,16 @@ impl<S, M> Canvas<S, M> {
     /// [`MouseKind::DragEnd`].
     #[must_use]
     pub fn on_mouse(mut self, on_mouse: impl Fn(CanvasMouse) -> Option<M> + 'static) -> Self {
-        self.on_mouse = Some(Rc::new(on_mouse));
+        self.on_mouse = Some(Box::new(on_mouse));
         self
     }
 
     /// Hear keys while the canvas is focused, which this makes it able to be.
     /// Return `None` to let a key pass, so Tab still moves focus on.
+    /// To consume a key without changing state, return a no-op message.
     #[must_use]
     pub fn on_key(mut self, on_key: impl Fn(KeyEvent) -> Option<M> + 'static) -> Self {
-        self.on_key = Some(Rc::new(on_key));
+        self.on_key = Some(Box::new(on_key));
         self
     }
 }
@@ -430,7 +449,9 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
         let area = ctx.area();
         let mut pixels = Pixels::for_area(area);
         (self.draw)(ctx.state(), &mut pixels);
-        ctx.widget(CanvasWidget::new(&pixels), area);
+        // A clipped layer provides only the visible buffer. Keep the same
+        // origin as the pointer, even when the top or left edge is hidden.
+        ctx.with_buffer(area, |_, buf| CanvasWidget::new(&pixels).render(area, buf));
     }
 
     fn handle_event(
@@ -498,6 +519,39 @@ mod tests {
     fn a_grid_covering_an_area_has_two_pixels_per_row() {
         let pixels = Pixels::for_area(Rect::new(3, 4, 10, 5));
         assert_eq!((pixels.width(), pixels.height()), (10, 10));
+    }
+
+    #[test]
+    #[should_panic(expected = "canvas height exceeds u16")]
+    fn an_unrepresentable_grid_is_rejected_instead_of_losing_rows() {
+        let _ = Pixels::for_area(Rect::new(0, 0, 1, 32_768));
+    }
+
+    #[test]
+    #[should_panic(expected = "canvas exceeds the pixel limit")]
+    fn an_oversized_grid_is_rejected_before_allocation() {
+        let _ = Pixels::new(4096, 4097);
+    }
+
+    #[test]
+    fn a_clipped_layer_draws_the_pixel_reported_by_the_pointer() {
+        let area = Rect::new(0, 0, 6, 3);
+        let frame = Rect::new(2, 1, 4, 2);
+        let mut buf = Buffer::empty(frame);
+        let mut ui = Ratcn::new();
+        ui.render_into(&mut buf, frame, &(), &crate::Theme::default_dark(), |ctx| {
+            let canvas = Canvas::new(|_: &(), pixels| {
+                pixels.set(0, 0, RED);
+                pixels.set(2, 2, BLUE);
+            })
+            .on_mouse(|m| Some((m.x, m.y)));
+            ctx.modal("canvas", canvas, area);
+        });
+        assert_eq!(buf[(2, 1)].fg, BLUE);
+        assert_eq!(
+            ui.handle_event(mouse(MouseKind::Moved, 2, 1), &()),
+            EventResult::Emit((2, 2))
+        );
     }
 
     #[test]
