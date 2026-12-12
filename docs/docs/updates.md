@@ -5,7 +5,7 @@ description: "What is new in ratcn, release by release: the highlights of each v
 # Updates
 
 The highlights of each ratcn release, newest first. For every API change and
-fix, see the [changelog](/docs/changelog).
+fix, see the [changelog](https://github.com/kristoferlund/ratcn/blob/main/CHANGELOG.md).
 
 ## 0.2.0 — December 12, 2026
 

@@ -181,8 +181,7 @@ export default defineConfig({
             { text: 'Introduction', link: '/docs/introduction' },
             { text: 'Getting started', link: '/docs/getting-started' },
             { text: 'Demos', link: '/docs/demos' },
-            { text: 'Updates', link: '/docs/updates' },
-            { text: 'Changelog', link: '/docs/changelog' }
+            { text: 'Updates', link: '/docs/updates' }
           ]
         },
         {
