@@ -159,11 +159,10 @@ impl demo_shared::Demo for App {
     fn draw(&mut self, buffer: &mut Buffer, area: Rect, theme: &Theme) {
         // The canvas covers the whole area, so the world simulates at the
         // size it will be shown.
-        let (across, down) = MARKER.cell_size();
-        self.state.world.resize(
-            area.width.saturating_mul(across),
-            area.height.saturating_mul(down),
-        );
+        let Some((width, height)) = MARKER.pixel_size(area) else {
+            return;
+        };
+        self.state.world.resize(width, height);
         self.advance();
 
         let state = &self.state;

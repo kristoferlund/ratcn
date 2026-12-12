@@ -61,8 +61,12 @@ can hang over an edge.
 | `circle(cx, cy, r, color)`, `fill_circle(...)` | A circle, outlined or filled |
 | `fill(color)`, `clear()` | Every pixel |
 
-A pixel you leave unset is transparent: whatever was painted beneath the canvas
-shows through. Anything declared after the canvas paints over it, so buttons,
+A completely unset cell leaves the underlying glyph and colors intact. Drawing
+even one pixel replaces the glyph. Unset pixels in that cell show its previous
+background, not the pixels of a canvas below. Draw into one `Pixels` grid for
+pixel-by-pixel layering.
+
+Anything declared after the canvas paints over it, so buttons,
 dialogs, and toasts layer on a canvas the way they layer on anything else. A
 component that only sets a background over a canvas still shows its glyphs; use
 ratatui's `Clear` first, as the demo's toolbar does.
@@ -110,6 +114,7 @@ stroke you captured; otherwise act on the click or the drag's end.
 
 `.on_key(...)` hears keys while the canvas is focused, and makes it focusable.
 Return `None` for keys you don't use, so Tab still moves focus on.
+To consume a key without changing app state, return a no-op message.
 
 `.on_key_release(...)` hears keys let go, so a game can move while a key is
 held and stop when it is released. The terminal has to be asked for releases;
@@ -136,6 +141,9 @@ For octants, size the grid with `CanvasMarker::Octant` and paint with
 
 ## Limits
 
+- Each pixel dimension must fit in `u16` (at most 32,767 cell rows in half
+  blocks). The grid is limited to `Pixels::MAX_PIXELS` (16,777,216 pixels).
+  Larger sizes panic before allocation rather than silently dropping pixels.
 - Smooth gradients and shaders need a terminal with true color.
 - A half-block pixel is a cell wide and half a cell tall, an octant pixel half
   as wide and a quarter as tall: in most fonts both are close to square, but

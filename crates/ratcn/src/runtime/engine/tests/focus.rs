@@ -1180,6 +1180,114 @@ fn focus_path_validates_latest_surface_focusability_and_scope_descent() {
     );
 }
 
+/// `step_focus` exists so an app can bind its own keys to traversal, which
+/// only works if it answers exactly as Tab and Shift+Tab do.
+#[test]
+fn step_focus_names_the_target_tab_would_pick_without_moving_focus() {
+    let leaves = ["a", "b", "c"];
+    for wrapping in [false, true] {
+        for (step, key) in [
+            (Step::Forward, KeyCode::Tab),
+            (Step::Backward, KeyCode::BackTab),
+        ] {
+            let stored = [FocusState::none(), FocusState::default()]
+                .into_iter()
+                .chain(leaves.map(|id| FocusState::intent([id])))
+                .chain([FocusState::intent(["missing"])]);
+            for focus in stored {
+                let state = FocusTestState { focus };
+                let mut driver = if wrapping {
+                    wrapping_focus_driver(30, 1)
+                } else {
+                    focus_driver(30, 1)
+                };
+                assert_eq!(
+                    driver.ratcn.step_focus(&state.focus, step),
+                    None,
+                    "nothing has rendered yet"
+                );
+                driver.render(&state, |ctx| {
+                    for (id, x) in leaves.into_iter().zip([0, 10, 20]) {
+                        ctx.component(id, FocusLeaf::enabled(), Rect::new(x, 0, 8, 1));
+                    }
+                });
+
+                let stepped = driver.ratcn.step_focus(&state.focus, step);
+                let tabbed = match driver.event(Event::Key(KeyEvent::new(key)), &state) {
+                    EventResult::Emit(FocusTestMsg::Focus(next)) => Some(next),
+                    EventResult::Consumed | EventResult::Ignored => None,
+                    EventResult::Emit(other) => panic!("unexpected traversal message {other:?}"),
+                };
+                assert_eq!(
+                    stepped, tabbed,
+                    "wrapping={wrapping} {step:?} from {:?}",
+                    state.focus
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn step_focus_stays_inside_a_wrapping_scope_and_an_open_modal_like_tab() {
+    let state = FocusTestState {
+        focus: FocusState::intent(["row", "last"]),
+    };
+    let mut driver = focus_driver(30, 1);
+    driver.render(&state, |ctx| {
+        ctx.scope(
+            "row",
+            Rect::new(0, 0, 20, 1),
+            ScopeOptions::default().tab_wrap(TabWrap::Wrap),
+            |ctx| {
+                ctx.component("first", FocusLeaf::enabled(), Rect::new(0, 0, 8, 1));
+                ctx.component("last", FocusLeaf::enabled(), Rect::new(10, 0, 8, 1));
+            },
+        );
+        ctx.component("outside", FocusLeaf::enabled(), Rect::new(20, 0, 8, 1));
+    });
+    assert_eq!(
+        driver.ratcn.step_focus(&state.focus, Step::Forward),
+        Some(FocusState::intent(["row", "first"])),
+        "the scope's TabWrap decides, not the root's"
+    );
+
+    let single = FocusTestState {
+        focus: FocusState::intent(["row", "only"]),
+    };
+    driver.render(&single, |ctx| {
+        ctx.scope(
+            "row",
+            Rect::new(0, 0, 20, 1),
+            ScopeOptions::default().tab_wrap(TabWrap::Wrap),
+            |ctx| ctx.component("only", FocusLeaf::enabled(), Rect::new(0, 0, 8, 1)),
+        );
+        ctx.component("outside", FocusLeaf::enabled(), Rect::new(20, 0, 8, 1));
+    });
+    assert_eq!(
+        driver.ratcn.step_focus(&single.focus, Step::Forward),
+        None,
+        "a step that wraps back onto the focused leaf does not move focus"
+    );
+
+    let covered = FocusTestState {
+        focus: FocusState::intent(["base"]),
+    };
+    let area = driver.area();
+    driver.render(&covered, |ctx| {
+        ctx.component("base", FocusLeaf::enabled(), area);
+        ctx.component("other", FocusLeaf::enabled(), area);
+        ctx.modal("modal", FocusLeaf::enabled(), area);
+    });
+    for step in [Step::Forward, Step::Backward] {
+        assert_eq!(
+            driver.ratcn.step_focus(&covered.focus, step),
+            None,
+            "a modal holds focus: no step reaches the components it covers"
+        );
+    }
+}
+
 #[test]
 fn collapsed_components_are_excluded_and_recover_when_geometry_reappears() {
     let mut state = FocusTestState {

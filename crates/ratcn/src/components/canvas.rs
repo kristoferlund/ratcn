@@ -13,14 +13,14 @@
 //! reports the pointer in pixel coordinates. Sprites, collision, and timing
 //! belong to whatever is built on top.
 //!
-//! A pixel left unset is transparent: what was painted beneath shows through,
-//! and anything declared after the canvas paints over it, so ordinary
-//! components layer on a canvas the way they layer on anything else.
+//! A fully transparent cell leaves the underlying glyph and colors alone.
+//! Drawing any pixel replaces the glyph; unset pixels in that cell show
+//! its previous background. For pixel-by-pixel layering, use one grid.
 //!
 //! Half-blocks are plain characters, so a canvas looks the same in any
 //! terminal with true color, over SSH, and in the browser.
 
-use std::{fmt, rc::Rc};
+use std::fmt;
 
 use ratatui::{
     buffer::Buffer,
@@ -44,8 +44,9 @@ pub enum CanvasMarker {
     #[default]
     HalfBlock,
     /// Octants (`𜴀`…): 2 × 4 pixels a cell, four times as many, but only two
-    /// colors a cell. Where a cell's pixels hold more, they are split into
-    /// the two groups of most similar colors, each shown in its average.
+    /// colors a cell. Opaque cells with more colors are approximated.
+    /// In a partly transparent cell, the most common opaque color is
+    /// drawn over the unchanged cell background.
     /// Pictures with few colors — pixel art, charts, line drawings — lose
     /// little; photographs and gradients lose more.
     ///
@@ -64,6 +65,16 @@ impl CanvasMarker {
             Self::Octant => (2, 4),
         }
     }
+
+    /// The grid dimensions for `area`, without allocating. Returns `None`
+    /// if either dimension exceeds `u16` or the grid exceeds [`Pixels::MAX_PIXELS`].
+    #[must_use]
+    pub fn pixel_size(self, area: Rect) -> Option<(u16, u16)> {
+        let (across, down) = self.cell_size();
+        let width = area.width.checked_mul(across)?;
+        let height = area.height.checked_mul(down)?;
+        (usize::from(width) * usize::from(height) <= Pixels::MAX_PIXELS).then_some((width, height))
+    }
 }
 
 /// A pixel grid: `width` × `height` pixels, each a color or transparent.
@@ -73,32 +84,46 @@ impl CanvasMarker {
 /// shape may hang over an edge without the caller checking first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pixels {
+    marker: CanvasMarker,
     width: u16,
     height: u16,
     colors: Vec<Option<Color>>,
 }
 
 impl Pixels {
+    /// Maximum pixels in one grid, including transparent pixels.
+    pub const MAX_PIXELS: usize = 4096 * 4096;
+
     /// A transparent grid of `width` × `height` pixels.
+    ///
+    /// # Panics
+    ///
+    /// Panics above [`Self::MAX_PIXELS`], before allocating the grid.
     #[must_use]
     pub fn new(width: u16, height: u16) -> Self {
+        let len = usize::from(width) * usize::from(height);
+        assert!(len <= Self::MAX_PIXELS, "canvas exceeds the pixel limit");
         Self {
+            marker: CanvasMarker::HalfBlock,
             width,
             height,
-            colors: vec![None; usize::from(width) * usize::from(height)],
+            colors: vec![None; len],
         }
     }
 
-    /// A transparent grid that exactly covers `area` drawn with `marker`: one
-    /// pixel per column and two per row in half blocks, two and four in
-    /// octants.
+    /// A transparent grid that exactly covers `area`. [`CanvasWidget::new`]
+    /// uses the same marker automatically.
+    ///
+    /// # Panics
+    ///
+    /// Panics if [`CanvasMarker::pixel_size`] returns `None`.
     #[must_use]
     pub fn for_area(area: Rect, marker: CanvasMarker) -> Self {
-        let (across, down) = marker.cell_size();
-        Self::new(
-            area.width.saturating_mul(across),
-            area.height.saturating_mul(down),
-        )
+        let (width, height) = marker.pixel_size(area).expect("canvas exceeds grid limits");
+        Self {
+            marker,
+            ..Self::new(width, height)
+        }
     }
 
     /// Pixels across.
@@ -318,17 +343,16 @@ pub struct CanvasWidget<'a> {
 }
 
 impl<'a> CanvasWidget<'a> {
-    /// Paint `pixels` in half blocks.
+    /// Use the grid's marker, half blocks for [`Pixels::new`].
     #[must_use]
     pub const fn new(pixels: &'a Pixels) -> Self {
         Self {
             pixels,
-            marker: CanvasMarker::HalfBlock,
+            marker: pixels.marker,
         }
     }
 
-    /// How pixels are packed into cells. Size the grid to match, with
-    /// [`Pixels::for_area`].
+    /// Override the grid's marker without resizing or resampling the pixels.
     #[must_use]
     pub const fn marker(mut self, marker: CanvasMarker) -> Self {
         self.marker = marker;
@@ -529,9 +553,9 @@ pub struct CanvasMouse {
     pub modifiers: Modifiers,
 }
 
-type DrawFn<S> = Rc<dyn Fn(&S, &mut Pixels)>;
-type OnMouseFn<M> = Rc<dyn Fn(CanvasMouse) -> Option<M>>;
-type OnKeyFn<M> = Rc<dyn Fn(KeyEvent) -> Option<M>>;
+type DrawFn<S> = Box<dyn Fn(&S, &mut Pixels)>;
+type OnMouseFn<M> = Box<dyn Fn(CanvasMouse) -> Option<M>>;
+type OnKeyFn<M> = Box<dyn Fn(KeyEvent) -> Option<M>>;
 
 /// A drawing surface: pixels you draw from app state each frame, with the
 /// pointer reported in pixel coordinates.
@@ -541,6 +565,7 @@ type OnKeyFn<M> = Rc<dyn Fn(KeyEvent) -> Option<M>>;
 /// [`Octant`](CanvasMarker::Octant) [`marker`](Self::marker) — and app state
 /// to draw from. It runs once per frame, so an animation is app state that
 /// changes over time and a host that keeps rendering.
+/// The area must fit [`Pixels::for_area`].
 ///
 /// [`on_mouse`](Self::on_mouse) hears every pointer event on the canvas and
 /// [`on_key`](Self::on_key) every key while it is focused, and
@@ -574,7 +599,7 @@ impl<S, M> Canvas<S, M> {
     #[must_use]
     pub fn new(draw: impl Fn(&S, &mut Pixels) + 'static) -> Self {
         Self {
-            draw: Rc::new(draw),
+            draw: Box::new(draw),
             marker: CanvasMarker::HalfBlock,
             on_mouse: None,
             on_key: None,
@@ -607,15 +632,16 @@ impl<S, M> Canvas<S, M> {
     /// [`MouseKind::DragEnd`].
     #[must_use]
     pub fn on_mouse(mut self, on_mouse: impl Fn(CanvasMouse) -> Option<M> + 'static) -> Self {
-        self.on_mouse = Some(Rc::new(on_mouse));
+        self.on_mouse = Some(Box::new(on_mouse));
         self
     }
 
     /// Hear keys while the canvas is focused, which this makes it able to be.
     /// Return `None` to let a key pass, so Tab still moves focus on.
+    /// To consume a key without changing state, return a no-op message.
     #[must_use]
     pub fn on_key(mut self, on_key: impl Fn(KeyEvent) -> Option<M> + 'static) -> Self {
-        self.on_key = Some(Rc::new(on_key));
+        self.on_key = Some(Box::new(on_key));
         self
     }
 
@@ -630,7 +656,7 @@ impl<S, M> Canvas<S, M> {
         mut self,
         on_key_release: impl Fn(KeyEvent) -> Option<M> + 'static,
     ) -> Self {
-        self.on_key_release = Some(Rc::new(on_key_release));
+        self.on_key_release = Some(Box::new(on_key_release));
         self
     }
 }
@@ -644,7 +670,9 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
         let area = ctx.area();
         let mut pixels = Pixels::for_area(area, self.marker);
         (self.draw)(ctx.state(), &mut pixels);
-        ctx.widget(CanvasWidget::new(&pixels).marker(self.marker), area);
+        // A clipped layer provides only the visible buffer. Keep the same
+        // origin as the pointer, even when the top or left edge is hidden.
+        ctx.with_buffer(area, |_, buf| CanvasWidget::new(&pixels).render(area, buf));
     }
 
     fn handle_event(
@@ -720,6 +748,39 @@ mod tests {
         let octant = Pixels::for_area(area, CanvasMarker::Octant);
         assert_eq!((half.width(), half.height()), (10, 10));
         assert_eq!((octant.width(), octant.height()), (20, 20));
+    }
+
+    #[test]
+    #[should_panic(expected = "canvas exceeds grid limits")]
+    fn an_unrepresentable_grid_is_rejected_instead_of_losing_rows() {
+        let _ = Pixels::for_area(Rect::new(0, 0, 1, 32_768), CanvasMarker::HalfBlock);
+    }
+
+    #[test]
+    #[should_panic(expected = "canvas exceeds the pixel limit")]
+    fn an_oversized_grid_is_rejected_before_allocation() {
+        let _ = Pixels::new(4096, 4097);
+    }
+
+    #[test]
+    fn a_clipped_layer_draws_the_pixel_reported_by_the_pointer() {
+        let area = Rect::new(0, 0, 6, 3);
+        let frame = Rect::new(2, 1, 4, 2);
+        let mut buf = Buffer::empty(frame);
+        let mut ui = Ratcn::new();
+        ui.render_into(&mut buf, frame, &(), &crate::Theme::default_dark(), |ctx| {
+            let canvas = Canvas::new(|_: &(), pixels| {
+                pixels.set(0, 0, RED);
+                pixels.set(2, 2, BLUE);
+            })
+            .on_mouse(|m| Some((m.x, m.y)));
+            ctx.modal("canvas", canvas, area);
+        });
+        assert_eq!(buf[(2, 1)].fg, BLUE);
+        assert_eq!(
+            ui.handle_event(mouse(MouseKind::Moved, 2, 1), &()),
+            EventResult::Emit((2, 2))
+        );
     }
 
     #[test]
