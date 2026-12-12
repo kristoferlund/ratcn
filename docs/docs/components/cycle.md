@@ -5,10 +5,9 @@ description: "A one-of-many control for Ratatui apps that cycles in place: it sh
 # Cycle
 
 A one-of-many control that cycles through its options in place. It shows the
-current option between `<` and `>`, and each press advances to the next,
-wrapping at the end.
-It suits settings rows, where a column of values should read as values rather
-than as a wall of chrome.
+current option between `<` and `>`, stepping forward or back and wrapping at
+the ends. It suits settings rows, where a column of values should read as values
+rather than as a wall of chrome.
 
 <div class="ratcn-preview-window" style="--ratcn-preview-height: 300px">
   <div class="ratcn-preview-chrome" aria-hidden="true">
@@ -40,11 +39,12 @@ and answers no events.
 
 ## The markers
 
-A Cycle shows `<` and `>` either side of its value, `< Medium >`, so it reads
-as something that cycles rather than a button that does one thing. A click on
-the `<` steps back; a click anywhere else steps on. Choose other markers, or
-none at all. If the markers would leave fewer than two columns for the
-value, both disappear and the entire field steps forward.
+A Cycle shows `<` and `>` on either side of its value, `< Medium >`, so it
+reads as something that cycles rather than a button that performs one action. A
+click on the `<` steps back, and a click anywhere else steps forward. Pass
+custom strings to `.markers(previous, next)`, or pass empty strings to hide
+them. If the markers would leave fewer than two columns for the value, both
+disappear and the entire field steps forward.
 
 ```rust
 let custom = Cycle::new(["Small", "Medium", "Large"]).markers("‹", "›");
