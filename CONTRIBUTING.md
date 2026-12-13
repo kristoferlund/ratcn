@@ -58,9 +58,15 @@ bypass this process may be closed without review.
 ## Component review checklist
 
 Use this when adding a built-in or reviewing one. Start with the
-[custom component contract](docs/docs/concepts/custom-components.md) and
-compare the diff with the closest built-in **and its tests**. Name that
-reference in the PR and explain any deliberate departures.
+[custom component contract](docs/docs/concepts/custom-components.md).
+
+The existing repository is the standard. For each part you add (component,
+widget, style, tests, docs page, demo, changelog entry), open its closest
+existing counterpart and compare the two side by side: event and message
+handling, state bindings, style derivation and colours, borders and spacing,
+naming, structure and size. Name the references in the PR, list the
+differences, and keep only those you can justify. A part reviewed on its own
+can look fine and still not fit; the comparison is what shows it.
 
 - [ ] **Public API and copying.** Check builder names, defaults, binding
   signatures, `#[must_use]`, derives and rustdoc examples against the reference.
