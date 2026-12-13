@@ -55,9 +55,11 @@ your handler decides which other choices to clear.
 
 When columns no longer fit, the deepest ones stay visible. Click a submenu's
 title to go back even when its parent is off screen. Empty submenus and
-branches with no enabled action are skipped. Each column covers only its own
-rows: the app shows through beneath a shorter column, and a press there closes
-the menu like any outside press. Allow room for the button and
+branches with no enabled action are skipped. A submenu opens level with the
+row that opened it, over its parent's border. It shifts up to stay on screen
+and opens to the left when the right has no room. Each column covers only its
+own rows: the app shows through around it, and a press there closes the menu
+like any outside press. Allow room for the button and
 at least three rows above or below it.
 
 ## Styling
