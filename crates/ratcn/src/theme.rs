@@ -1023,7 +1023,7 @@ mod tests {
     use super::*;
     use crate::{
         ButtonStyle, ButtonVariant, CommandPaletteStyle, DialogStyle, InputStyle, ListStyle,
-        MenuStyle, SelectStyle, SliderStyle, TableStyle, TabsStyle, ToasterStyle, TreeStyle,
+        SelectStyle, SliderStyle, TableStyle, TabsStyle, ToasterStyle, TreeStyle,
     };
 
     /// A backdrop the crate cannot measure scores a ratio no floor accepts, so
@@ -2046,12 +2046,12 @@ mod tests {
         }
     }
 
-    // The tree, menu and palette can sit alongside a list in the same form.
+    // The tree and palette can sit alongside a list in the same form. (Menu
+    // follows Select's ladder; menu.rs tests that.)
     // They inherit its contrast guarantees only while their rungs match.
     fn check_action_controls(theme: &Theme) {
         let list = ListStyle::from_theme(theme);
         let tree = TreeStyle::from_theme(theme);
-        let menu = MenuStyle::from_theme(theme);
         let palette = CommandPaletteStyle::from_theme(theme);
         for (name, colors) in [
             (
@@ -2063,17 +2063,6 @@ mod tests {
                     tree.focused_row_background,
                     tree.disabled_background,
                     tree.disabled_foreground,
-                ],
-            ),
-            (
-                "menu",
-                [
-                    menu.background,
-                    menu.focused_background,
-                    menu.hovered_background,
-                    menu.focused_row_background,
-                    menu.disabled_background,
-                    menu.disabled_foreground,
                 ],
             ),
             (
