@@ -24,7 +24,7 @@ use ratatui::{
     layout::{Position, Rect, Size},
     style::{Color, Style},
     text::{Line, Span},
-    widgets::{Block, Clear, Widget},
+    widgets::{Block, BorderType, Clear, Widget},
 };
 
 /// A leaf invokes an action. A branch opens another column instead.
@@ -166,7 +166,7 @@ impl MenuStyle {
             option_foreground: Color::Reset,
             focused_option_foreground: Color::Black,
             focused_option_background: Color::Cyan,
-            open_option_background: Color::DarkGray,
+            open_option_background: Color::Gray,
             selected_marker: Color::LightGreen,
             unselected_marker: Color::DarkGray,
             muted_foreground: Color::Gray,
@@ -332,13 +332,11 @@ impl<'a, T> Column<'a, T> {
         let muted = panel.fg(style.muted_foreground);
         Clear.render(self.area, buf);
         let mut block = Block::bordered()
+            .border_type(BorderType::Rounded)
             .style(panel)
             .border_style(panel.fg(style.border));
         if let Some(parent) = self.level.parent {
-            block = block.title(Span::styled(
-                format!(" < {} ", parent.label),
-                panel.fg(style.focused_option_foreground),
-            ));
+            block = block.title(Span::styled(format!(" < {} ", parent.label), panel));
         }
         let inner = block.inner(self.area);
         block.render(self.area, buf);
@@ -474,8 +472,9 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
         ))
     }
     // Each column is only as tall as its own items, so the panel's rect can
-    // hold uncovered cells beneath a shorter column.
-    fn columns(&self, area: Rect) -> impl Iterator<Item = Column<'_, T>> {
+    // hold uncovered cells beneath a shorter column. A panel `above` its
+    // trigger aligns columns to its bottom edge, so the root stays adjacent.
+    fn columns(&self, area: Rect, above: bool) -> impl Iterator<Item = Column<'_, T>> {
         let (first, _) = self.fit(area.width);
         let mut x = area.x;
         self.levels
@@ -484,7 +483,13 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
             .skip(first)
             .map(move |(depth, level)| {
                 let width = level.width().min(area.width);
-                let rect = Rect::new(x, area.y, width, area.height.min(level.height()));
+                let height = area.height.min(level.height());
+                let y = if above {
+                    area.bottom() - height
+                } else {
+                    area.y
+                };
+                let rect = Rect::new(x, y, width, height);
                 x = x.saturating_add(width);
                 Column {
                     area: rect,
@@ -504,7 +509,7 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
 
 impl<T: PartialEq> Widget for MenuWidget<'_, T> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        for col in self.columns(area) {
+        for col in self.columns(area, false) {
             col.render(self.style, buf);
         }
     }
@@ -673,7 +678,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             return;
         };
         let style = resolve_style(self.style.as_deref(), ctx.theme, MenuStyle::from_theme);
-        let columns = widget.columns(panel).map(|col| {
+        let columns = widget.columns(panel, panel.y < trigger.y).map(|col| {
             (
                 col.area,
                 PanelColumn {
@@ -876,7 +881,9 @@ impl<T: Clone + PartialEq + 'static, S, M> PanelColumn<T, S, M> {
         {
             return None;
         }
-        let mut col = widget.columns(self.panel).find(|c| c.depth == self.depth)?;
+        let mut col = widget
+            .columns(self.panel, self.panel.y < self.anchor.y)
+            .find(|c| c.depth == self.depth)?;
         col.offset = self.offset;
         Some(col)
     }
@@ -893,11 +900,16 @@ impl<T: Clone + PartialEq + 'static, S, M> PanelColumn<T, S, M> {
             .and_then(|items| items.iter().find(|c| c.enabled()))
             .and_then(|child| child.value.as_ref())
         {
+            // Open only if this column keeps its exact rect in the new panel.
             let next = MenuWidget::new(&self.items, key);
+            let area = |w: &MenuWidget<'_, T>, rect: Rect| {
+                w.columns(rect, rect.y < self.anchor.y)
+                    .find(|c| c.depth == self.depth)
+                    .map(|c| c.area)
+            };
             if let Some(rect) = next.placement(self.anchor, self.bounds)
-                && rect.x == self.panel.x
-                && rect.y == self.panel.y
-                && next.fit(rect.width).0 == panel.fit(self.panel.width).0
+                && area(&next, rect).is_some()
+                && area(&next, rect) == area(panel, self.panel)
             {
                 return EventResult::Emit((self.change)(Some(key.clone())));
             }
@@ -1142,7 +1154,7 @@ mod tests {
         };
         let mut d = Driver::new(48, 9);
         d.render(&Some(4), draw);
-        assert!(d.row(4).contains("Share    > │└"));
+        assert!(d.row(4).contains("Share    > │╰"));
         assert_eq!(d.cell(35, 5).symbol(), " ");
         assert_eq!(
             d.event(mouse(MouseKind::Moved, 35, 5), &Some(4)),
@@ -1336,7 +1348,7 @@ mod tests {
                 let mut buf = Buffer::empty(bounds);
                 MenuWidget::new(&entries, &4).render(panel, &mut buf);
                 let pos = Position::new(panel.right() - 2, panel.y + 1);
-                let hit = |pos| widget.columns(panel).find_map(|c| c.hit(pos));
+                let hit = |pos| widget.columns(panel, false).find_map(|c| c.hit(pos));
                 assert_eq!(hit(pos).and_then(|(i, _)| i.value), Some(4));
                 assert!(hit(Position::new(panel.right() - 1, panel.y + 1)).is_none());
             }
@@ -1361,8 +1373,8 @@ mod tests {
         let top = MenuWidget::new(&items, &1);
         let nested = MenuWidget::new(&items, &2);
         assert_eq!(
-            top.columns(bounds).next().unwrap().area,
-            nested.columns(bounds).next().unwrap().area
+            top.columns(bounds, false).next().unwrap().area,
+            nested.columns(bounds, false).next().unwrap().area
         );
         let mut buf = Buffer::empty(bounds);
         nested.render(bounds, &mut buf);
@@ -1385,5 +1397,58 @@ mod tests {
         widget.render(area, &mut buf);
         assert_eq!(buf[(area.x + 2, area.y + 1)].symbol(), "F");
         assert_eq!(buf[(area.x + 30, area.y + 1)].symbol(), "E");
+    }
+
+    #[test]
+    fn fallback_title_and_open_row_stay_readable() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 60, 6));
+        let items = entries();
+        MenuWidget::new(&items, &4).render(buf.area, &mut buf);
+        let unreadable = |c: &ratatui::buffer::Cell| {
+            c.fg == Color::Black && matches!(c.bg, Color::Reset | Color::Black | Color::DarkGray)
+        };
+        // Row 2 of the root column is the open "File" parent; row 0 of the
+        // second column carries the " < File " back link.
+        let open = &buf[(2, 1)];
+        assert_eq!(open.symbol(), "F");
+        assert!(!unreadable(open), "open row: {open:?}");
+        let title = (14..60)
+            .map(|x| &buf[(x, 0)])
+            .find(|c| c.symbol() == "<")
+            .expect("back link");
+        assert!(!unreadable(title), "title: {title:?}");
+    }
+
+    #[test]
+    fn upward_panel_keeps_the_root_on_the_trigger_and_hover_opens_a_taller_submenu() {
+        let items = [
+            MenuItem::new(1, "Edit"),
+            MenuItem::new(2, "More")
+                .submenu((10..16).map(|id| MenuItem::new(id, format!("Item {id}")))),
+        ];
+        let trigger = Rect::new(2, 11, 10, 1);
+        let draw = |c: &mut DeclareCtx<'_, Option<u8>, Msg>| {
+            c.component(
+                "menu",
+                Menu::new("More", items.clone())
+                    .item_focus(|s: &Option<u8>| *s, Msg::Focus)
+                    .on_select(Msg::Run),
+                trigger,
+            );
+        };
+        let mut d = Driver::new(48, 12);
+        // Open the submenu: the root column's bottom border sits on row 10.
+        d.render(&Some(10), draw);
+        assert!(d.row(10).starts_with("  ╰"), "{:?}", d.row(10));
+        assert!(d.row(9).contains("More"));
+        assert!(d.row(8).contains("Edit"));
+        // With only the root open, hovering More opens the taller submenu
+        // because the root column does not move.
+        d.render(&Some(1), draw);
+        assert!(d.row(9).contains("More"));
+        assert_eq!(
+            d.event(mouse(MouseKind::Moved, 5, 9), &Some(1)),
+            EventResult::Emit(Msg::Focus(Some(10)))
+        );
     }
 }

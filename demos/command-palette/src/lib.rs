@@ -246,7 +246,7 @@ impl demo_shared::Demo for App {
         } else if s.sort == Some(Command::Owner) {
             " / Commands   R resets the queue"
         } else {
-            " / Commands   Type 'owner' to sort by owner"
+            " / Commands   O sorts by owner"
         })
         .fg(t.muted_foreground)
         .render(help, buf);
