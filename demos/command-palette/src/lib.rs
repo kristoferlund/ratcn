@@ -10,13 +10,14 @@ use ratcn::{
     runtime::{Event, EventResult, FocusState, KeyCode, ModalState, PointerShape, Ratcn},
 };
 
-const TASKS: [(&str, &str, u8, bool); 6] = [
-    ("Prepare change log", "You", 2, false),
-    ("Review billing migration", "Lin", 1, true),
-    ("Sign off translations", "Mika", 3, false),
-    ("Check export totals", "You", 1, true),
-    ("Update help center", "Lin", 3, false),
-    ("Deploy preview", "Mika", 2, false),
+// (task, owner, blocked)
+const TASKS: [(&str, &str, bool); 6] = [
+    ("Prepare change log", "You", false),
+    ("Review billing migration", "Lin", true),
+    ("Sign off translations", "Mika", false),
+    ("Check export totals", "You", true),
+    ("Update help center", "Lin", false),
+    ("Deploy preview", "Mika", false),
 ];
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -29,8 +30,7 @@ enum Filter {
 #[derive(Clone, Copy, PartialEq)]
 enum Command {
     Show(Filter),
-    Priority,
-    Owner,
+    SortByOwner,
     Reset,
 }
 #[derive(Default)]
@@ -40,7 +40,7 @@ struct State {
     query: InputState,
     cursor: Option<Command>,
     filter: Filter,
-    sort: Option<Command>,
+    by_owner: bool,
 }
 #[derive(Clone)]
 enum Msg {
@@ -79,14 +79,14 @@ impl App {
                 s.modals.close(&mut s.focus);
             }
             Msg::Query(next) => s.query = next,
-            Msg::Cursor(key) => s.cursor = Some(key),
+            Msg::Cursor(cmd) => s.cursor = Some(cmd),
             Msg::Run(cmd) => {
                 match cmd {
                     Command::Show(filter) => s.filter = filter,
-                    Command::Priority | Command::Owner => s.sort = Some(cmd),
+                    Command::SortByOwner => s.by_owner = true,
                     Command::Reset => {
-                        s.sort = None;
                         s.filter = Filter::All;
+                        s.by_owner = false;
                     }
                 }
                 s.modals.close(&mut s.focus);
@@ -95,40 +95,28 @@ impl App {
     }
 }
 
-// The letter that runs each command while the palette is closed.
-const SHORTCUTS: [(char, Command); 6] = [
-    ('m', Command::Show(Filter::Mine)),
-    ('b', Command::Show(Filter::Blocked)),
-    ('a', Command::Show(Filter::All)),
-    ('p', Command::Priority),
-    ('o', Command::Owner),
-    ('r', Command::Reset),
-];
-
 fn palette(s: &State) -> CommandPalette<Command, State, Msg> {
     use Command::*;
-    // The active filter and sort stay runnable: running one again is harmless,
-    // and a greyed-out current choice reads as broken. Only a reset with
-    // nothing to reset is disabled.
-    let item = |cmd: Command, label: &str| {
-        let (key, _) = SHORTCUTS
-            .iter()
-            .find(|(_, c)| *c == cmd)
-            .expect("a shortcut");
-        CommandPaletteItem::new(cmd, label).hint(key.to_ascii_uppercase().to_string())
+    // The active filter stays runnable and is marked with a hint. Only a
+    // reset with nothing to reset is disabled.
+    let show = |filter, label| {
+        let item = CommandPaletteItem::new(Show(filter), label);
+        if s.filter == filter {
+            item.hint("Active")
+        } else {
+            item
+        }
     };
     CommandPalette::new([
         CommandPaletteItem::heading("Filter"),
-        item(Show(Filter::Mine), "Show my tasks"),
-        item(Show(Filter::Blocked), "Show blocked tasks").keywords(["stuck"]),
-        item(Show(Filter::All), "Show all tasks"),
-        CommandPaletteItem::heading("Sort"),
-        item(Priority, "Sort by priority"),
-        item(Owner, "Sort by owner"),
+        show(Filter::Mine, "Show my tasks"),
+        show(Filter::Blocked, "Show blocked tasks").keywords(["stuck"]),
+        show(Filter::All, "Show all tasks"),
         CommandPaletteItem::heading("View"),
-        item(Reset, "Reset view")
+        CommandPaletteItem::new(SortByOwner, "Sort by owner"),
+        CommandPaletteItem::new(Reset, "Reset view")
             .keywords(["clear"])
-            .disabled(s.sort.is_none() && s.filter == Filter::All),
+            .disabled(s.filter == Filter::All && !s.by_owner),
     ])
     .query(|s: &State| &s.query, Msg::Query)
     .item_focus(|s| s.cursor, Msg::Cursor)
@@ -139,20 +127,13 @@ fn palette(s: &State) -> CommandPalette<Command, State, Msg> {
 impl demo_shared::Demo for App {
     const CLIPBOARD: bool = true;
     fn handle_event(&mut self, event: Event) -> bool {
+        // `/` opens the palette, unless it is open and `/` is part of a query.
         if let Event::Key(k) = &event
-            && let KeyCode::Char(ch) = k.code
-            && !k.modifiers.ctrl
-            && !k.modifiers.alt
+            && k.code == KeyCode::Char('/')
             && !self.state.modals.is_open("palette")
         {
-            if ch == '/' {
-                self.update(Msg::Open);
-                return true;
-            }
-            if let Some(&(_, cmd)) = SHORTCUTS.iter().find(|(key, _)| *key == ch) {
-                self.update(Msg::Run(cmd));
-                return true;
-            }
+            self.update(Msg::Open);
+            return true;
         }
         match self.ratcn.handle_event(event, &self.state) {
             EventResult::Emit(msg) => {
@@ -172,80 +153,48 @@ impl demo_shared::Demo for App {
     fn draw(&mut self, buf: &mut Buffer, area: Rect, t: &Theme) {
         let s = &self.state;
         buf.set_style(area, Style::default().bg(t.background).fg(t.foreground));
-        let card = area.centered(Length(58), Length(16));
         let [header, table, help] =
-            Layout::vertical([Length(ButtonSize::Small.height()), Min(1), Length(1)]).areas(card);
-        let [title, trigger] = Layout::horizontal([Min(1), Length(16)]).areas(header);
-        let [line] = Layout::vertical([Length(1)])
-            .flex(ratatui::layout::Flex::Center)
-            .areas(title);
-        Line::from(" Release queue".bold()).render(line, buf);
-        let mut tasks = TASKS;
-        let order = match s.sort {
-            Some(Command::Owner) => {
-                tasks.sort_by_key(|row| row.1);
-                " by owner"
-            }
-            Some(Command::Priority) => {
-                tasks.sort_by_key(|row| row.2);
-                " by priority"
-            }
-            _ => "",
-        };
-        let filter = match s.filter {
-            Filter::All => "All tasks",
-            Filter::Mine => "My tasks",
-            Filter::Blocked => "Blocked",
-        };
-        let block = Block::bordered()
-            .border_style(Style::default().fg(t.border))
-            .title(format!(" {filter}{order} "));
-        let inner = block.inner(table);
-        block.render(table, buf);
-        let filtered = tasks.into_iter().filter(|row| match s.filter {
-            Filter::All => true,
-            Filter::Mine => row.1 == "You",
-            Filter::Blocked => row.3,
-        });
-        for (row, (task, owner, priority, blocked)) in inner.rows().zip(filtered) {
-            Line::from(vec![
-                format!(" P{priority}  ").fg(if priority == 1 {
-                    t.warning
-                } else {
-                    t.muted_foreground
-                }),
-                format!("{task:<28}").into(),
-                format!("{owner:<8}").fg(t.primary),
-                if blocked {
-                    "Blocked".fg(t.warning)
-                } else {
-                    "Ready".fg(t.accent)
-                },
-            ])
-            .render(row, buf);
+            Layout::vertical([Length(ButtonSize::Small.height()), Min(1), Length(1)])
+                .areas(area.centered(Length(48), Length(14)));
+        let [title, trigger] = Layout::horizontal([Min(1), Length(14)]).areas(header);
+        Line::from("Release queue")
+            .bold()
+            .render(title.centered_vertically(Length(1)), buf);
+
+        let mut tasks: Vec<_> = TASKS
+            .into_iter()
+            .filter(|&(_, owner, blocked)| match s.filter {
+                Filter::All => true,
+                Filter::Mine => owner == "You",
+                Filter::Blocked => blocked,
+            })
+            .collect();
+        if s.by_owner {
+            tasks.sort_by_key(|&(_, owner, _)| owner);
         }
-        let open = s.modals.is_open("palette");
-        Line::from(if open {
-            " Type to filter   Up/Down choose   Enter run   Esc close"
-        } else if s.sort == Some(Command::Owner) {
-            " / Commands   R resets the queue"
-        } else {
-            " / Commands   O sorts by owner"
-        })
-        .fg(t.muted_foreground)
-        .render(help, buf);
+        let block = Block::bordered().border_style(Style::default().fg(t.border));
+        let rows = block.inner(table);
+        block.render(table, buf);
+        for (row, (task, owner, blocked)) in rows.rows().zip(tasks) {
+            let status = if blocked { "Blocked" } else { "" };
+            Line::from(format!(" {task:<26}{owner:<6}{status}")).render(row, buf);
+        }
+
+        Line::from("/ open   Type to filter   Enter run   Esc close")
+            .fg(t.muted_foreground)
+            .render(help, buf);
         self.ratcn.render_into(buf, area, s, t, |ctx| {
             ctx.component(
                 "open",
-                Button::new("Commands /").on_press(|| Msg::Open),
+                Button::new("Commands").on_press(|| Msg::Open),
                 trigger,
             );
-            if open {
+            if s.modals.is_open("palette") {
                 ctx.modal(
                     "palette",
                     palette(s)
                         .outer_width(38)
-                        .outer_height(13)
+                        .outer_height(12)
                         .dismiss_on_backdrop(),
                     area,
                 );
@@ -261,9 +210,9 @@ mod tests {
     use ratcn::runtime::KeyEvent;
 
     #[test]
-    fn filter_and_sort_compose_across_modal_sessions() {
+    fn filter_and_sort_compose_across_palette_sessions() {
         let mut app = App::new();
-        let area = Rect::new(4, 3, 58, 16);
+        let area = Rect::new(0, 0, 60, 20);
         let mut buf = Buffer::empty(area);
         for query in ["blocked", "owner"] {
             app.draw(&mut buf, area, &App::THEME);
@@ -277,20 +226,6 @@ mod tests {
             assert!(app.state.query.value().is_empty());
         }
         assert!(app.state.filter == Filter::Blocked);
-        assert!(app.state.sort == Some(Command::Owner));
-    }
-
-    #[test]
-    fn hinted_shortcuts_run_commands_only_while_the_palette_is_closed() {
-        let mut app = App::new();
-        let area = Rect::new(0, 0, 70, 24);
-        let mut buf = Buffer::empty(area);
-        app.draw(&mut buf, area, &App::THEME);
-        app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('o'))));
-        assert_eq!(app.state.query.value(), "o");
-        assert!(app.state.sort.is_none());
-        app.handle_event(Event::Key(KeyEvent::new(KeyCode::Esc)));
-        app.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('o'))));
-        assert!(app.state.sort == Some(Command::Owner));
+        assert!(app.state.by_owner);
     }
 }

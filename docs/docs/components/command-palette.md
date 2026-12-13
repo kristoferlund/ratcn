@@ -6,8 +6,7 @@ description: "Search and run commands in a project workspace in a Ratatui applic
 
 Find an action by typing part of its name. Try `blocked`, press Enter, then
 press `/` to open the palette again and type `owner`. The demo filters the
-release queue and then sorts the remaining tasks. With the palette closed,
-the letters shown as hints run their commands directly.
+release queue and then sorts the remaining tasks.
 
 <div class="ratcn-preview-window" style="--ratcn-preview-height: 370px">
   <div class="ratcn-preview-chrome" aria-hidden="true">
