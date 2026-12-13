@@ -1,0 +1,59 @@
+---
+description: "Adjust seat counts and discounts in a live quote in a Ratatui application."
+---
+
+# Slider
+
+Adjust a number within a range. Drag either thumb in the quote below,
+or Tab between the controls and use the arrows for precise changes.
+
+<div class="ratcn-preview-window" style="--ratcn-preview-height: 370px">
+  <div class="ratcn-preview-chrome" aria-hidden="true">
+    <span class="ratcn-dot"></span>
+    <span class="ratcn-dot"></span>
+    <span class="ratcn-dot"></span>
+    <span class="ratcn-preview-url">cargo run -p slider</span>
+  </div>
+  <div class="ratcn-preview-body">
+    <iframe class="ratcn-component-preview-frame" src="../../../demos/slider-demo/index.html" title="Slider demo: calculate a subscription quote"></iframe>
+  </div>
+</div>
+
+```rust
+use ratcn::Slider;
+
+ctx.component("discount", Slider::new(0..=50)
+    .step(5)
+    .value(|s: &State| s.discount, Msg::Discount), track);
+```
+
+In `update`, store the new value. The demo computes the total from seats
+and discount each frame. Keep units and labels in the app so both keyboard
+and pointer users can see the exact number.
+
+## Choosing the scale
+
+Values are signed integers. Use cents or basis points for fixed precision.
+The step starts at the lower bound. For `0..=12` with `.step(5)`, the
+stops are `0`, `5`, `10`, `12`; Left from `12` returns to `10`.
+The default step is one. An unbound, disabled or constant slider skips Tab
+traversal. An out-of-range value paints at the nearest end.
+
+The track is one row high and fills its width. Click to jump to a stop,
+or drag past either endpoint to reach the limit. On a short track, several
+values can share a cell. Use Left/Right for one step, Page Up/Down for ten,
+and Home/End for the limits.
+
+## Paint only
+
+```rust
+use ratcn::{SliderStyle, SliderWidget};
+
+frame.render_widget(SliderWidget::new(0..=50, state.discount)
+    .style(SliderStyle::from_theme(&theme))
+    .focused(has_focus), track);
+```
+
+## API
+
+[Slider](https://docs.rs/ratcn/latest/ratcn/struct.Slider.html) · [SliderWidget](https://docs.rs/ratcn/latest/ratcn/struct.SliderWidget.html) · [Demo source](https://github.com/kristoferlund/ratcn/tree/main/demos/slider)

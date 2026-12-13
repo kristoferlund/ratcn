@@ -15,7 +15,7 @@
 //! [`Button`], [`Input`], [`TextArea`], [`List`], [`Select`], [`Table`],
 //! [`Tabs`], [`Dialog`], [`Toaster`](ToasterWidget), [`BarChartWidget`],
 //! [`Tooltip`], [`ScrollArea`], [`Checkbox`], [`Cycle`], [`Canvas`],
-//! [`Tree`], [`Menu`], and [`ProgressWidget`].
+//! [`Tree`], [`Menu`], [`Slider`], and [`ProgressWidget`].
 //! `cargo ratcn add` copies any of them into your project when you want to own
 //! its source.
 //!
@@ -178,6 +178,7 @@ pub use components::{
     progress::{ProgressStyle, ProgressWidget},
     scroll_area::{ScrollArea, ScrollAreaStyle},
     select::{Select, SelectStyle, SelectWidget},
+    slider::{Slider, SliderStyle, SliderWidget},
     table::{SortDirection, Table, TableCursor, TableSort, TableStyle, TableWidget},
     tabs::{Tab, Tabs, TabsActivation, TabsSize, TabsStyle, TabsWidget},
     textarea::{TextArea, TextAreaStyle, TextAreaWidget},

@@ -215,6 +215,7 @@ export default defineConfig({
             { text: 'Progress', link: '/docs/components/progress' },
             { text: 'ScrollArea', link: '/docs/components/scroll-area' },
             { text: 'Select', link: '/docs/components/select' },
+            { text: 'Slider', link: '/docs/components/slider' },
             { text: 'Table', link: '/docs/components/table' },
             { text: 'Tabs', link: '/docs/components/tabs' },
             { text: 'TextArea', link: '/docs/components/textarea' },

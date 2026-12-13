@@ -80,7 +80,7 @@ Each component comes in up to two parts, and each part works on its own:
 
 The components: `Button`, `Input`, `TextArea`, `List`, `ScrollArea`, `Select`,
 `Table`, `Tabs`, `Dialog`, `ToasterWidget`, `BarChartWidget`, `Tooltip`, `Canvas`,
-`Tree`, `Menu`, `Checkbox`, `Cycle`, and `ProgressWidget`. If there is a component or pattern you would like to see, please
+`Tree`, `Menu`, `Slider`, `Checkbox`, `Cycle`, and `ProgressWidget`. If there is a component or pattern you would like to see, please
 [open an issue](https://github.com/kristoferlund/ratcn/issues).
 
 ## Getting started

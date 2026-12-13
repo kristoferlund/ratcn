@@ -115,7 +115,7 @@ A layer can be declared from anywhere in your UI. See
 [Toast](./components/toast), [BarChart](./components/barchart),
 [Tooltip](./components/tooltip), [Canvas](./components/canvas),
 [Checkbox](./components/checkbox), [Cycle](./components/cycle),
-[Tree](./components/tree), [Menu](./components/menu), and [Progress](./components/progress). Each page
+[Tree](./components/tree), [Menu](./components/menu), [Slider](./components/slider), and [Progress](./components/progress). Each page
 has a live preview. If there is a component or pattern you would like to see,
 please [open an issue](https://github.com/kristoferlund/ratcn/issues).
 

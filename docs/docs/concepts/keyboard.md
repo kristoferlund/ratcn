@@ -52,6 +52,10 @@ Horizontal controls are [Tabs](../components/tabs):
 [Cycle](../components/cycle) uses the same horizontal step keys to change its
 value, but wraps at both ends. It has no Home/End or paging behavior.
 
+[Slider](../components/slider) uses horizontal steps and clamps at the ends.
+Home and End reach the minimum and maximum. Page Up adds ten steps; Page Down
+subtracts ten.
+
 List, Select, Table, and Tabs skip disabled items and clamp at the ends. They
 consume navigation keys even at a boundary: pressing `j` at the last List item
 does not move to the next component. If a List or Table has no item cursor yet,

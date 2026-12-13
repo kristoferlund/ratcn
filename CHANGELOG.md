@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Slider` and `SliderWidget` provide a horizontal integer track with
+  configurable steps, keyboard adjustment and captured drags.
 - `Menu` opens nested action panels with shortcut hints and a compact
   layout for narrow terminals. `MenuWidget` paints the panel on its own.
 - `Tree` and `TreeWidget` show hierarchical data with keyed expansion,
