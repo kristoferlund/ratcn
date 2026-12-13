@@ -5,7 +5,7 @@ use std::{fmt, sync::Arc};
 use crate::{
     InputState, ListItem, Theme,
     linear_nav::{self, Axis, NavOutcome},
-    list_core::{self, PressedItem, RowViewport, WheelHold},
+    list_core::{PressedItem, RowViewport, WheelHold},
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, KeyEvent, MouseButton,
         MouseKind, PaintCtx, PointerShape, ScopeOptions,
@@ -262,6 +262,7 @@ pub struct CommandPalette<T, S, M> {
     // Mapping for the last declared result list. Fast keyboard edits instead
     // resolve matches from the live query, even before a second declaration.
     visible: Vec<ListItem<usize>>,
+    declared_query: Option<u64>,
     viewport: RowViewport,
 }
 impl<T: fmt::Debug, S, M> fmt::Debug for CommandPalette<T, S, M> {
@@ -289,6 +290,7 @@ impl<T, S, M> CommandPalette<T, S, M> {
             style: None,
             disabled: false,
             visible: Vec::new(),
+            declared_query: None,
             viewport: RowViewport::new(1),
         }
     }
@@ -414,13 +416,14 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
     }
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
         #[cfg(debug_assertions)]
-        list_core::assert_unique_values(self.items.iter().map(ListItem::value), "CommandPalette");
+        crate::list_core::assert_unique_values(
+            self.items.iter().map(ListItem::value),
+            "CommandPalette",
+        );
         let state = ctx.state();
-        let query = self
-            .query
-            .as_ref()
-            .map_or("", |(read, _)| read(state).value());
-        let hits = matches(&self.items, query);
+        let query = self.query.as_ref().map(|(read, _)| read(state));
+        self.declared_query = query.map(InputState::version);
+        let hits = matches(&self.items, query.map_or("", InputState::value));
         let value = self.focus.as_ref().and_then(|(read, _)| read(state));
         let current = cursor(&self.items, hits.iter().copied(), value.as_ref());
         self.visible = hits.into_iter().map(|i| ListItem::new(i, "")).collect();
@@ -478,6 +481,10 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
         let focus = focused(state);
         let rows = parts(ctx.area()).1;
         match event {
+            // A query edit invalidates row geometry until the next declaration.
+            Event::Mouse(_) if self.declared_query != Some(query.version()) => {
+                EventResult::Consumed
+            }
             Event::Mouse(mouse) => {
                 if let MouseKind::Scroll(dir) = mouse.kind {
                     return self.scroll_view(dir, focus.as_ref(), rows, ctx);
@@ -715,6 +722,38 @@ mod tests {
         };
         assert_eq!(query.value(), "台北 offic");
         assert_eq!(d.cell(11, 1).symbol(), "│");
+    }
+
+    #[test]
+    fn a_query_edit_invalidates_pointer_targets_before_redraw() {
+        let mut d = Driver::new(25, 9);
+        let mut s = State::default();
+        d.render(&s, draw);
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 4, 3), &s);
+        s.query = InputState::new("jobs");
+        assert!(!matches!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 4, 3), &s),
+            EventResult::Emit(Msg::Run(_))
+        ));
+        assert!(!matches!(
+            d.event(mouse(MouseKind::Moved, 4, 3), &s),
+            EventResult::Emit(Msg::Focus(_))
+        ));
+        assert!(matches!(
+            d.event(key(KeyCode::Enter), &s),
+            EventResult::Emit(Msg::Run(5))
+        ));
+    }
+
+    #[test]
+    fn a_prompt_without_space_for_results_cannot_run_a_command() {
+        let mut d = Driver::new(22, 4);
+        let s = State::default();
+        d.render(&s, draw);
+        assert!(!matches!(
+            d.event(key(KeyCode::Enter), &s),
+            EventResult::Emit(Msg::Run(_))
+        ));
     }
 
     #[test]
