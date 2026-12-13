@@ -746,6 +746,44 @@ mod tests {
         ));
     }
     #[test]
+    fn clicking_the_open_trigger_dismisses_without_reopening_on_release() {
+        let mut d = Driver::new(42, 8);
+        d.render(&Some(3), draw);
+        assert_eq!(
+            d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 1), &Some(3)),
+            EventResult::Emit(Msg::Focus(None))
+        );
+        d.render(&None, draw);
+        assert!(!matches!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 1), &None),
+            EventResult::Emit(_)
+        ));
+    }
+
+    #[test]
+    fn overflow_and_offsets_keep_every_painted_action_on_its_own_hit_target() {
+        let entries = entries();
+        let widget = MenuWidget::new(&entries, &4);
+        for width in 3..=48 {
+            for height in 4..=9 {
+                let bounds = Rect::new(4, 2, width, height);
+                let trigger = Rect::new(bounds.right() - 2, bounds.bottom() - 1, 2, 1);
+                let panel = widget.placement(trigger, bounds).expect("space above");
+                assert_eq!(bounds.intersection(panel), panel);
+                let mut buf = Buffer::empty(bounds);
+                MenuWidget::new(&entries, &4).render(panel, &mut buf);
+                let pos = Position::new(panel.right() - 2, panel.y + 1);
+                assert_eq!(widget.hit(panel, pos).map(|(i, _)| i.value), Some(4));
+                assert!(
+                    widget
+                        .hit(panel, Position::new(panel.right() - 1, panel.y + 1))
+                        .is_none()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn no_invisible_activation_after_resize() {
         let mut d = Driver::new(16, 3);
         d.render(&Some(6), draw);
