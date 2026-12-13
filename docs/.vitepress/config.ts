@@ -211,6 +211,7 @@ export default defineConfig({
             { text: 'Dialog', link: '/docs/components/dialog' },
             { text: 'Input', link: '/docs/components/input' },
             { text: 'List', link: '/docs/components/list' },
+            { text: 'Menu', link: '/docs/components/menu' },
             { text: 'Progress', link: '/docs/components/progress' },
             { text: 'ScrollArea', link: '/docs/components/scroll-area' },
             { text: 'Select', link: '/docs/components/select' },

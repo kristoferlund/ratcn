@@ -166,6 +166,10 @@ pub static ENTRIES: &[Entry] = &[
         open: || Box::new(list_people::App::new()),
     },
     Entry {
+        name: "menu",
+        open: || Box::new(menu::App::new()),
+    },
+    Entry {
         name: "panels",
         open: || Box::new(panels::App::new()),
     },
