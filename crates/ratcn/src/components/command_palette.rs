@@ -318,6 +318,24 @@ fn paint_hint<T>(item: &CommandPaletteItem<T>, row: Rect, style: Style, buf: &mu
     }
 }
 
+// The offset that also shows the heading directly above the cursor, so the
+// first command of a group is not shown with its heading scrolled off. Rows
+// that hold only the cursor keep `offset`.
+fn heading_offset<T>(
+    items: &[CommandPaletteItem<T>],
+    hits: &[usize],
+    cursor: Option<usize>,
+    offset: usize,
+    height: usize,
+) -> usize {
+    match cursor {
+        Some(c) if c > 0 && c == offset && height > 1 && items[hits[c - 1]].value.is_none() => {
+            c - 1
+        }
+        _ => offset,
+    }
+}
+
 fn parts(area: Rect) -> (Rect, Rect) {
     let inner = Block::bordered().inner(area);
     let field = Rect::new(
@@ -488,7 +506,9 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
         }
         let current = cursor(self.items, &hits, self.focused_item);
         let start = self.offset.unwrap_or_else(|| {
-            linear_nav::cursor_visible_offset(hits.len(), usize::from(rows.height), 0, current)
+            let height = usize::from(rows.height);
+            let offset = linear_nav::cursor_visible_offset(hits.len(), height, 0, current);
+            heading_offset(self.items, &hits, current, offset, height)
         });
         let query = self.query.value().trim().to_lowercase();
         let mut ascii = String::new();
@@ -838,6 +858,18 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
         self.visible = self.hits.iter().map(|&i| ListItem::new(i, "")).collect();
         let rows = parts(self.panel(ctx.area())).1;
         WheelHold::settle_in(ctx, &self.visible, current, None, &mut self.viewport, rows);
+        let painted = self.viewport.painted_offset();
+        let offset = heading_offset(
+            &self.items,
+            &self.hits,
+            current,
+            painted,
+            rows.height.into(),
+        );
+        if offset != painted {
+            ctx.transient::<WheelHold<usize>>()
+                .reveal(offset, &mut self.viewport);
+        }
     }
     fn paint(&mut self, ctx: &mut PaintCtx<'_, S>) {
         let state = ctx.state();
@@ -1453,6 +1485,54 @@ mod tests {
                 .collect::<String>()
                 .contains("New invoice")
         );
+    }
+
+    #[test]
+    fn moving_back_to_a_group_s_first_command_shows_its_heading() {
+        // Three result rows for a heading and four commands.
+        let mut d = Driver::new(30, 7);
+        let mut s = State::default();
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+            let items = [
+                CommandPaletteItem::heading("Invoices"),
+                CommandPaletteItem::new(1, "New invoice"),
+                CommandPaletteItem::new(2, "Export invoices"),
+                CommandPaletteItem::new(3, "Void invoice"),
+                CommandPaletteItem::new(4, "Invoice report"),
+            ];
+            let palette = CommandPalette::new(items)
+                .query(|s: &State| &s.query, Msg::Query)
+                .item_focus(|s| s.focus, Msg::Focus)
+                .on_select(Msg::Run);
+            c.component("p", palette, c.area());
+        };
+        d.render(&s, draw);
+        for code in [KeyCode::Down, KeyCode::Down, KeyCode::Down] {
+            let EventResult::Emit(Msg::Focus(id)) = d.event(key(code), &s) else {
+                panic!("focus");
+            };
+            s.focus = Some(id);
+            d.render(&s, draw);
+        }
+        assert!(d.row(5).contains("> Invoice report"));
+        assert!(!d.row(3).contains("Invoices"));
+        for _ in 0..3 {
+            let EventResult::Emit(Msg::Focus(id)) = d.event(key(KeyCode::Up), &s) else {
+                panic!("focus");
+            };
+            s.focus = Some(id);
+            d.render(&s, draw);
+        }
+        assert!(d.row(3).contains("Invoices"));
+        assert!(d.row(4).contains("> New invoice"));
+        // Moving down again does not scroll the heading away early.
+        let EventResult::Emit(Msg::Focus(id)) = d.event(key(KeyCode::Down), &s) else {
+            panic!("focus");
+        };
+        s.focus = Some(id);
+        d.render(&s, draw);
+        assert!(d.row(3).contains("Invoices"));
+        assert!(d.row(5).contains("> Export invoices"));
     }
 
     #[test]
