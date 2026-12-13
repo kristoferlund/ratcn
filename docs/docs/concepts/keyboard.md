@@ -70,8 +70,8 @@ Ctrl+P/N). While open, the first Tab or Shift+Tab closes its panel without movin
 component focus; the next traversal key moves focus normally.
 
 [Menu](../components/menu) opens and traverses the same way. Right or `l`
-enters a submenu. Left, `h` or Esc returns one level, closing at the root.
-Enter/Space enters a branch or invokes a leaf. Tab closes the entire path.
+enters a submenu. Left or `h` returns one level, closing at the root.
+Enter/Space enters a branch or invokes a leaf. Esc or Tab closes the entire path.
 
 ### Scrolling content
 

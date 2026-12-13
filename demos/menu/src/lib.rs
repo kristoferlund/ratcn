@@ -81,15 +81,20 @@ fn actions(state: &State) -> Menu<Action, State, Msg> {
         "Actions",
         [
             MenuItem::new(Assign, "Assign").submenu([
-                MenuItem::new(Engineering, "Engineering")
-                    .submenu([MenuItem::new(Noor, "Noor"), MenuItem::new(Sam, "Sam")]),
+                MenuItem::new(Engineering, "Engineering").submenu([
+                    MenuItem::new(Noor, "Noor").checked(state.owner == "Noor"),
+                    MenuItem::new(Sam, "Sam").checked(state.owner == "Sam"),
+                ]),
                 MenuItem::new(Support, "Support").submenu([
-                    MenuItem::new(Alex, "Alex"),
+                    MenuItem::new(Alex, "Alex").checked(state.owner == "Alex"),
                     MenuItem::new(Pau, "Pau").hint("Away").disabled(true),
                 ]),
             ]),
-            MenuItem::new(Priority, "Priority")
-                .submenu([MenuItem::new(High, "High"), MenuItem::new(Normal, "Normal")]),
+            MenuItem::new(Priority, "Priority").submenu([
+                MenuItem::new(High, "High").checked(state.high),
+                MenuItem::new(Normal, "Normal").checked(!state.high),
+            ]),
+            MenuItem::separator(),
             MenuItem::new(Resolve, if state.resolved { "Reopen" } else { "Resolve" }),
         ],
     )
@@ -134,10 +139,9 @@ impl demo_shared::Demo for App {
         Line::from(" Duplicate charge on annual renewal")
             .bold()
             .render(subject, buf);
-        let [trigger, status] = Layout::horizontal([Length(13), Min(0)]).areas(bar);
         let priority = if s.high { "▲ High" } else { "Normal" };
         let state = if s.resolved { "Resolved" } else { "Open" };
-        Line::from(vec![
+        let summary = Line::from(vec![
             format!(" {state}  ").fg(t.primary),
             priority.fg(if s.high {
                 t.warning
@@ -145,8 +149,7 @@ impl demo_shared::Demo for App {
                 t.muted_foreground
             }),
             format!("  ·  {}", s.owner).into(),
-        ])
-        .render(status, buf);
+        ]);
         let block = Block::bordered().border_style(Style::default().fg(t.border));
         Paragraph::new(vec![
             Line::from(" Mara Silva    ·    09:24").fg(t.accent),
@@ -162,7 +165,10 @@ impl demo_shared::Demo for App {
             .fg(t.muted_foreground)
             .render(help, buf);
         self.ratcn.render_into(buf, area, s, t, |ctx| {
-            ctx.component("actions", actions(s), trigger)
+            let menu = actions(s);
+            let [trigger, status] = Layout::horizontal([Length(menu.width()), Min(0)]).areas(bar);
+            ctx.paint_widget(summary.clone(), status);
+            ctx.component("actions", menu, trigger);
         });
     }
 }
