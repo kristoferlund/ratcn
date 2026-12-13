@@ -142,7 +142,7 @@ impl demo_shared::Demo for App {
             .centered()
             .render(inner, buf);
         }
-        Line::from(" ↑↓ browse   ←→ fold/open   Enter inspect")
+        Line::from(" Up/Down browse   Left/Right fold   Enter inspect")
             .fg(t.muted_foreground)
             .render(help, buf);
         self.ratcn.render_into(buf, area, &self.state, t, |ctx| {
