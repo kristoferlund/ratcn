@@ -210,7 +210,8 @@ impl Widget for SliderWidget {
 type Binding<S, M> = (Box<dyn Fn(&S) -> i32>, Box<dyn Fn(i32) -> M>);
 type StyleFn = Box<dyn Fn(&Theme) -> SliderStyle>;
 
-/// A controlled integer slider. Use the smallest useful unit (e.g. cents).
+/// A controlled whole-number slider; there are no fractional values. For a
+/// decimal setting, use a scaled range such as cents or `0..=100`.
 /// Left/Right step, Page Up/Down add/subtract ten steps by default, Home/End reach
 /// the endpoints. Click to set or drag to scrub, even beyond the track.
 ///

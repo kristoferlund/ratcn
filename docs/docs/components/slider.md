@@ -33,7 +33,11 @@ and pointer users can see the exact number.
 
 ## Choosing the scale
 
-Values are signed integers. Use cents or basis points for fixed precision.
+Values are whole numbers (`i32`) only; there are no fractional values. For a
+decimal setting, slide over a scaled range and convert in your app: cents for
+money, basis points for rates, or `0..=100` for a ratio read as
+`f64::from(value) / 100.0`.
+
 The step starts at the lower bound. For `0..=12` with `.step(5)`, the
 stops are `0`, `5`, `10`, `12`; Left from `12` returns to `10`.
 The default step is one. An unbound, disabled or constant slider skips Tab
@@ -73,10 +77,12 @@ frame.render_widget(SliderWidget::new(0..=50, state.discount)
 
 ## Limits
 
-One horizontal thumb, with fixed glyphs. Up/Down and wheel events bubble to
-the parent. A one-cell track still accepts keys. Keep labels and value
-formatting in the app. Changes are live; use an explicit Apply action for
-expensive work. There is no separate commit message.
+Slider covers the basic set: one horizontal thumb, whole-number values and an
+even step, with fixed glyphs. It does not do fractional values, ranges with
+two thumbs, vertical tracks, tick marks or labelled stops. Up/Down and wheel
+events bubble to the parent. A one-cell track still accepts keys. Keep labels
+and value formatting in the app. Changes are live; use an explicit Apply
+action for expensive work. There is no separate commit message.
 
 ## Full API
 
