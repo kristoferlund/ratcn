@@ -67,14 +67,15 @@ with Table's `sort_key` sorts the cursor's column from the rows too.
 
 In a Tree, Right or `l` opens a branch or enters it; Left or `h` folds it
 or goes to the parent. Enter/Space toggles a branch or selects a leaf.
+With `select_branches(true)`, Enter selects a branch and Space toggles it.
 
 A closed Select opens on Enter/Space or a vertical step key (Up/Down, `k`/`j`,
 Ctrl+P/N). While open, the first Tab or Shift+Tab closes its panel without moving
 component focus; the next traversal key moves focus normally.
 
 [Menu](../components/menu) opens and traverses the same way. Right or `l`
-enters a submenu. Left, `h` or Esc returns one level, closing at the root.
-Enter/Space enters a branch or invokes a leaf. Tab closes the entire path.
+enters a submenu. Left or `h` returns one level, closing at the root.
+Enter/Space enters a branch or invokes a leaf. Esc or Tab closes the entire path.
 
 ### Scrolling content
 

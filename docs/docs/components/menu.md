@@ -48,25 +48,50 @@ Msg::Run(action) => {
 }
 ```
 
-The button holds keyboard focus. Enter or Down opens the [popup](../concepts/layers-and-modals).
-Up/Down, Home/End and paging move within a column. Click or Enter opens a
-branch or invokes an action. Right enters a branch; Left and Esc go back one
-level. Tab or an outside press dismisses the entire menu.
+Branch and leaf keys share one type so a single binding can express any
+path. Only leaves reach `on_select`. `MenuItem::heading("Export")` and
+`MenuItem::separator()` need no key. `.checked(is_current)` shows a choice;
+your handler decides which other choices to clear.
 
 When columns no longer fit, the deepest ones stay visible. Click a submenu's
 title to go back even when its parent is off screen. Empty submenus and
 branches with no enabled action are skipped. Allow room for the button and
 at least three rows above or below it.
 
-## Paint only
+## Styling
+
+Size the one-line trigger with `menu.width()`. Its focus and hover fills
+match [Select](./select). Use `.destructive(true)` for destructive actions
+and `.style(|theme| MenuStyle::from_theme(theme))` to customize the palette.
+
+## Paint-only widget
 
 `MenuWidget` paints the open columns in the rectangle you give it:
 
 ```rust
 frame.render_widget(MenuWidget::new(&items, &Action::Noor)
-    .style(MenuStyle::from_theme(&theme)), panel);
+    .themed(&theme), panel);
 ```
 
-## API
+## Keyboard and mouse
+
+| Input | Does |
+|---|---|
+| Enter, Space, click | Open the [popup](../concepts/layers-and-modals), enter a branch or run a leaf |
+| Up/Down, `k`/`j`, Ctrl+P/N | Open or move within a column |
+| Home/End, Page Up/Down, Ctrl+U/D | Jump to an end, page or half-page |
+| Right or `l` / Left or `h` | Enter a branch / go back |
+| Hover | Move the cursor; open a branch when the parent can stay in place |
+| Wheel | Scroll the column under the pointer without changing the cursor |
+| Esc, Tab, Shift+Tab, outside press | Close the entire menu |
+
+## Limits
+
+Keyboard focus stays on the button. The first Tab closes the popup; the next
+moves focus. The trigger anchors the popup, not the mouse position. There is
+no typeahead. Labels and hints occupy one line. The standalone widget uses
+`MenuStyle::fallback()` unless you pass a theme or exact colors.
+
+## Full API
 
 [Menu](https://docs.rs/ratcn/latest/ratcn/struct.Menu.html) · [MenuWidget](https://docs.rs/ratcn/latest/ratcn/struct.MenuWidget.html) · [Demo source](https://github.com/kristoferlund/ratcn/tree/main/demos/menu)
