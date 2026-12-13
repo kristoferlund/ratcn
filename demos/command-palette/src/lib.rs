@@ -158,11 +158,17 @@ impl demo_shared::Demo for App {
         ])
         .render(line, buf);
         let mut tasks = TASKS;
-        match s.sort {
-            Some(Command::Owner) => tasks.sort_by_key(|row| row.1),
-            Some(Command::Priority) => tasks.sort_by_key(|row| row.2),
-            _ => {}
-        }
+        let order = match s.sort {
+            Some(Command::Owner) => {
+                tasks.sort_by_key(|row| row.1);
+                " by owner"
+            }
+            Some(Command::Priority) => {
+                tasks.sort_by_key(|row| row.2);
+                " by priority"
+            }
+            _ => "",
+        };
         let filter = match s.filter {
             Filter::All => "All tasks",
             Filter::Mine => "My tasks",
@@ -170,7 +176,7 @@ impl demo_shared::Demo for App {
         };
         let block = Block::bordered()
             .border_style(Style::default().fg(t.border))
-            .title(format!(" {filter} "));
+            .title(format!(" {filter}{order} "));
         let inner = block.inner(table);
         block.render(table, buf);
         let filtered = tasks.into_iter().filter(|row| match s.filter {
@@ -198,8 +204,10 @@ impl demo_shared::Demo for App {
         let open = s.modals.is_open("palette");
         Line::from(if open {
             " Type to filter   Up/Down choose   Enter run   Esc close"
+        } else if s.sort == Some(Command::Owner) {
+            " / Commands   Type 'reset' to restore the queue"
         } else {
-            " / Commands   Try typing 'sbo' to sort by owner"
+            " / Commands   Type 'owner' to sort by owner"
         })
         .fg(t.muted_foreground)
         .render(help, buf);
