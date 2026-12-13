@@ -3,30 +3,28 @@ use ratatui::{
     layout::{Constraint::*, Layout, Rect},
     style::{Style, Stylize},
     text::Line,
-    widgets::{Block, Paragraph, Widget},
+    widgets::Widget,
 };
 use ratcn::{
     Menu, MenuItem, Theme,
     runtime::{Event, EventResult, FocusState, PointerShape, Ratcn},
 };
 
+// Every row needs a key, because the cursor can rest on any of them. Rows
+// that open a submenu are never selected, so `update` ignores them.
 #[derive(Clone, Copy, PartialEq)]
-enum Action {
+enum Key {
     Assign,
     Engineering,
-    Noor,
-    Sam,
     Support,
-    Alex,
-    Pau,
     Priority,
-    High,
-    Normal,
+    Owner(&'static str),
+    High(bool),
     Resolve,
 }
 struct State {
     focus: FocusState,
-    menu: Option<Action>,
+    cursor: Option<Key>,
     owner: &'static str,
     high: bool,
     resolved: bool,
@@ -34,8 +32,8 @@ struct State {
 #[derive(Clone)]
 enum Msg {
     Focus(FocusState),
-    Menu(Option<Action>),
-    Run(Action),
+    Cursor(Option<Key>),
+    Run(Key),
 }
 pub struct App {
     state: State,
@@ -46,9 +44,10 @@ impl App {
         Self {
             state: State {
                 focus: FocusState::default(),
-                menu: Some(Action::Noor),
-                owner: "Unassigned",
-                high: true,
+                // Start with the menu open, three levels deep.
+                cursor: Some(Key::Owner("Noor")),
+                owner: "Nobody",
+                high: false,
                 resolved: false,
             },
             ratcn: Ratcn::new().focus(|s: &State| &s.focus, Msg::Focus),
@@ -58,47 +57,40 @@ impl App {
         let s = &mut self.state;
         match msg {
             Msg::Focus(f) => s.focus = f,
-            Msg::Menu(v) => s.menu = v,
-            Msg::Run(action) => {
-                s.menu = None;
-                match action {
-                    Action::Noor => s.owner = "Noor",
-                    Action::Sam => s.owner = "Sam",
-                    Action::Alex => s.owner = "Alex",
-                    Action::High => s.high = true,
-                    Action::Normal => s.high = false,
-                    Action::Resolve => s.resolved = !s.resolved,
-                    _ => unreachable!("only enabled leaves emit actions"),
+            Msg::Cursor(key) => s.cursor = key,
+            Msg::Run(key) => {
+                s.cursor = None;
+                match key {
+                    Key::Owner(name) => s.owner = name,
+                    Key::High(high) => s.high = high,
+                    Key::Resolve => s.resolved = !s.resolved,
+                    Key::Assign | Key::Engineering | Key::Support | Key::Priority => {}
                 }
             }
         }
     }
 }
 
-fn actions(state: &State) -> Menu<Action, State, Msg> {
-    use Action::*;
+fn actions(s: &State) -> Menu<Key, State, Msg> {
+    let owner = |name| MenuItem::new(Key::Owner(name), name).checked(s.owner == name);
     Menu::new(
         "Actions",
         [
-            MenuItem::new(Assign, "Assign").submenu([
-                MenuItem::new(Engineering, "Engineering").submenu([
-                    MenuItem::new(Noor, "Noor").checked(state.owner == "Noor"),
-                    MenuItem::new(Sam, "Sam").checked(state.owner == "Sam"),
-                ]),
-                MenuItem::new(Support, "Support").submenu([
-                    MenuItem::new(Alex, "Alex").checked(state.owner == "Alex"),
-                    MenuItem::new(Pau, "Pau").hint("Away").disabled(true),
-                ]),
+            MenuItem::new(Key::Assign, "Assign").submenu([
+                MenuItem::new(Key::Engineering, "Engineering")
+                    .submenu([owner("Noor"), owner("Sam")]),
+                MenuItem::new(Key::Support, "Support")
+                    .submenu([owner("Alex"), owner("Pau").hint("Away").disabled(true)]),
             ]),
-            MenuItem::new(Priority, "Priority").submenu([
-                MenuItem::new(High, "High").checked(state.high),
-                MenuItem::new(Normal, "Normal").checked(!state.high),
+            MenuItem::new(Key::Priority, "Priority").submenu([
+                MenuItem::new(Key::High(true), "High").checked(s.high),
+                MenuItem::new(Key::High(false), "Normal").checked(!s.high),
             ]),
             MenuItem::separator(),
-            MenuItem::new(Resolve, if state.resolved { "Reopen" } else { "Resolve" }),
+            MenuItem::new(Key::Resolve, if s.resolved { "Reopen" } else { "Resolve" }),
         ],
     )
-    .item_focus(|s: &State| s.menu, Msg::Menu)
+    .item_focus(|s: &State| s.cursor, Msg::Cursor)
     .on_select(Msg::Run)
 }
 
@@ -119,54 +111,27 @@ impl demo_shared::Demo for App {
     fn draw(&mut self, buf: &mut Buffer, area: Rect, t: &Theme) {
         let s = &self.state;
         buf.set_style(area, Style::default().bg(t.background).fg(t.foreground));
-        let card = area.centered(Length(54), Length(15));
-        let [title, _, subject, _, bar, body, help] = Layout::vertical([
-            Length(1),
-            Length(1),
-            Length(1),
-            Length(1),
-            Length(1),
-            Min(1),
-            Length(1),
-        ])
-        .areas(card);
-        Line::from(vec![
-            " INBOX  ".bold().fg(t.primary),
-            "Support  /  #482".into(),
-        ])
-        .render(title, buf);
-        Line::from(" Duplicate charge on annual renewal")
+        // The menu opens below its trigger, so leave room for it above the summary.
+        let [title, trigger, _, summary, help] =
+            Layout::vertical([Length(1), Length(1), Fill(1), Length(1), Length(1)])
+                .spacing(1)
+                .areas(area.centered(Length(56), Length(15)));
+        Line::from("Ticket #482: Duplicate charge")
             .bold()
-            .render(subject, buf);
-        let priority = if s.high { "▲ High" } else { "Normal" };
-        let state = if s.resolved { "Resolved" } else { "Open" };
-        let summary = Line::from(vec![
-            format!(" {state}  ").fg(t.primary),
-            priority.fg(if s.high {
-                t.warning
-            } else {
-                t.muted_foreground
-            }),
-            format!("  ·  {}", s.owner).into(),
-        ]);
-        let block = Block::bordered().border_style(Style::default().fg(t.border));
-        Paragraph::new(vec![
-            Line::from(" Mara Silva    ·    09:24").fg(t.accent),
-            Line::from(" My statement shows two identical charges."),
-            Line::from(" Could you check the renewal for me?"),
-            Line::default(),
-            Line::from(" Activity").fg(t.muted_foreground),
-            Line::from(format!(" {state}  /  {priority}  /  {}", s.owner)).fg(t.primary),
-        ])
-        .block(block)
-        .render(body, buf);
-        Line::from(" Up/Down choose   Left back   Enter apply")
+            .render(title, buf);
+        let priority = if s.high { "High" } else { "Normal" };
+        let status = if s.resolved { "Resolved" } else { "Open" };
+        Line::from(format!(
+            "Owner: {}   Priority: {priority}   Status: {status}",
+            s.owner
+        ))
+        .render(summary, buf);
+        Line::from("Up/Down choose   Right open   Left back   Enter apply")
             .fg(t.muted_foreground)
             .render(help, buf);
         self.ratcn.render_into(buf, area, s, t, |ctx| {
             let menu = actions(s);
-            let [trigger, status] = Layout::horizontal([Length(menu.width()), Min(0)]).areas(bar);
-            ctx.paint_widget(summary.clone(), status);
+            let [trigger] = Layout::horizontal([Length(menu.width())]).areas(trigger);
             ctx.component("actions", menu, trigger);
         });
     }

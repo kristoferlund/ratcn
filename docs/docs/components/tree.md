@@ -1,11 +1,11 @@
 ---
-description: "Browse a chart of accounts and inspect balances in a Ratatui application."
+description: "Browse nested folders and files in a Ratatui application."
 ---
 
 # Tree
 
-Browse nested records without losing the item you opened. In this chart of
-accounts, fold **Assets** and the balance of the selected account stays put.
+Browse nested items without losing the one you opened. Open a file in this
+project, then fold **src**: the opened file stays selected.
 
 <div class="ratcn-preview-window" style="--ratcn-preview-height: 370px">
   <div class="ratcn-preview-chrome" aria-hidden="true">
@@ -15,7 +15,7 @@ accounts, fold **Assets** and the balance of the selected account stays put.
     <span class="ratcn-preview-url">cargo run -p tree</span>
   </div>
   <div class="ratcn-preview-body">
-    <iframe class="ratcn-component-preview-frame" src="../../../demos/tree-demo/index.html" title="Tree demo: browse a chart of accounts"></iframe>
+    <iframe class="ratcn-component-preview-frame" src="../../../demos/tree-demo/index.html" title="Tree demo: browse a project's files"></iframe>
   </div>
 </div>
 
