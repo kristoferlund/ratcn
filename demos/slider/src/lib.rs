@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Constraint::*, Layout, Rect},
     style::{Style, Stylize},
     text::Line,
-    widgets::{Block, Widget},
+    widgets::Widget,
 };
 use ratcn::{
     Slider, Theme,
@@ -62,68 +62,22 @@ impl demo_shared::Demo for App {
     fn draw(&mut self, buf: &mut Buffer, area: Rect, t: &Theme) {
         let s = &self.state;
         buf.set_style(area, Style::default().bg(t.background).fg(t.foreground));
-        let card = area.centered(Length(46), Length(15));
-        let [
-            title,
-            _,
-            seat_label,
-            seats,
-            _,
-            discount_label,
-            discount,
-            _,
-            summary,
-            _,
-            help,
-        ] = Layout::vertical([
-            Length(1),
-            Length(1),
-            Length(1),
-            Length(1),
-            Length(1),
-            Length(1),
-            Length(1),
-            Length(1),
-            Min(1),
-            Length(1),
-            Length(1),
-        ])
-        .areas(card);
-        Line::from(vec![
-            " QUOTE  ".bold().fg(t.primary),
-            "Studio plan  /  $20 per seat".into(),
-        ])
-        .render(title, buf);
-        let pair = |buf: &mut Buffer, area: Rect, label: &str, value: String| {
-            let [left, right] = Layout::horizontal([Min(1), Length(12)]).areas(area);
-            Line::from(label).render(left, buf);
-            Line::from(value)
-                .right_aligned()
-                .bold()
-                .fg(t.primary)
-                .render(right, buf);
-        };
-        pair(buf, seat_label, " Team size", format!("{} seats ", s.seats));
-        pair(
-            buf,
-            discount_label,
-            " Discount",
-            format!("{}% ", s.discount),
-        );
-        let block = Block::bordered()
-            .border_style(Style::default().fg(t.border))
-            .bg(t.surface);
-        let [month, year, saved] = Layout::vertical([Length(1); 3]).areas(block.inner(summary));
-        block.render(summary, buf);
-        let list = s.seats * 20;
-        let saving = list * s.discount / 100;
-        let due = list - saving;
-        pair(buf, month, " Monthly total", format!("$ {due} "));
-        pair(buf, year, " Annual total", format!("$ {} ", due * 12));
-        Line::from(format!(" Saving $ {} per year", saving * 12))
-            .fg(t.accent)
-            .render(saved, buf);
-        Line::from(" Tab switch   Left/Right adjust   Drag to set")
+        let [seats_row, discount_row, total, help] = Layout::vertical([Length(1); 4])
+            .spacing(1)
+            .areas(area.centered(Length(44), Length(7)));
+        // Each slider gets a fixed-width label on its left.
+        let [seats_label, seats] = Layout::horizontal([Length(16), Fill(1)]).areas(seats_row);
+        let [discount_label, discount] =
+            Layout::horizontal([Length(16), Fill(1)]).areas(discount_row);
+        let price = s.seats * 20;
+        let due = price - price * s.discount / 100;
+        Line::from(format!("Seats: {}", s.seats)).render(seats_label, buf);
+        Line::from(format!("Discount: {}%", s.discount)).render(discount_label, buf);
+        Line::from(format!("Total: ${due} per month at $20 per seat"))
+            .bold()
+            .fg(t.primary)
+            .render(total, buf);
+        Line::from("Tab switch   Left/Right adjust   Drag to set")
             .fg(t.muted_foreground)
             .render(help, buf);
         self.ratcn.render_into(buf, area, s, t, |ctx| {
