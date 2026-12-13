@@ -17,7 +17,7 @@ use crate::{
         dim,
     },
     linear_nav::{self, Axis, NavOutcome},
-    list_core::{self, PressedItem, RowViewport, WheelHold},
+    list_core::{PressedItem, RowViewport, WheelHold},
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, MouseButton, MouseKind,
         PaintCtx, PointerShape, ScopeOptions,
@@ -490,7 +490,7 @@ fn assert_unique<T: PartialEq>(items: &[TreeItem<T>]) {
     }
     let mut keys = Vec::new();
     collect(items, &mut keys);
-    list_core::assert_unique_values(keys, "Tree");
+    crate::list_core::assert_unique_values(keys, "Tree");
 }
 
 impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
