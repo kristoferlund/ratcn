@@ -345,18 +345,28 @@ impl<T: Clone + PartialEq + 'static, S, M> Tree<T, S, M> {
     }
 }
 
+#[cfg(debug_assertions)]
+fn assert_unique<T: PartialEq>(items: &[TreeItem<T>]) {
+    // Disabled branches hide their children even when expanded, so the
+    // visible-row projection cannot validate identity across the whole tree.
+    fn collect<'a, T>(items: &'a [TreeItem<T>], keys: &mut Vec<&'a T>) {
+        for node in items {
+            keys.push(node.item.value());
+            collect(&node.children, keys);
+        }
+    }
+    let mut keys = Vec::new();
+    collect(items, &mut keys);
+    list_core::assert_unique_values(keys, "Tree");
+}
+
 impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
     fn scope_options(&self, _: &S) -> ScopeOptions {
         ScopeOptions::default().focusable(self.active() && self.cursor.is_some())
     }
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
         #[cfg(debug_assertions)]
-        list_core::assert_unique_values(
-            rows(&self.items, &|_| true)
-                .iter()
-                .map(|r| r.node.item.value()),
-            "Tree",
-        );
+        assert_unique(&self.items);
         let state = ctx.state();
         self.visible = rows(&self.items, &|v| self.open(state, v))
             .into_iter()
@@ -399,7 +409,11 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
                 .and_then(|p| self.viewport.row_at(area, self.visible.len(), p.x, p.y))
                 .is_some_and(|i| {
                     !self.visible[i].is_disabled()
-                        && if widget.rows[i].node.children.is_empty() {
+                        && if widget
+                            .rows
+                            .get(i)
+                            .is_some_and(|row| row.node.children.is_empty())
+                        {
                             self.selection.is_some()
                         } else {
                             self.expansion.is_some()
@@ -574,7 +588,8 @@ mod tests {
         let render =
             |c: &mut DeclareCtx<'_, State, Msg>| c.component("t", tree(), Rect::new(2, 1, 11, 4));
         d.render(&(1, true), render);
-        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 2), &(1, true));
+        // Press the enabled Cash leaf, not the disabled row above it.
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 3), &(1, true));
         d.render(&(1, false), render);
         assert!(!matches!(
             d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 2), &(1, false)),
@@ -586,6 +601,45 @@ mod tests {
             EventResult::Emit(Msg::Pick(4))
         );
     }
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "Tree item values must be unique")]
+    fn disabled_branches_cannot_hide_a_duplicate_key() {
+        let mut d: Driver<(), ()> = Driver::new(12, 3);
+        d.render(&(), |c| {
+            c.component(
+                "t",
+                Tree::new([
+                    TreeItem::new(1, "Archive")
+                        .disabled(true)
+                        .children([TreeItem::new(2, "Old")]),
+                    TreeItem::new(2, "Live"),
+                ]),
+                c.area(),
+            );
+        });
+    }
+
+    #[test]
+    fn scrolled_click_uses_the_visible_key_and_hidden_cursor_cannot_commit() {
+        let mut d = Driver::new(16, 2);
+        d.render(&(4, true), |c| c.component("t", tree(), c.area()));
+        assert!(d.row(0).contains("Cash"));
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 0), &(4, true));
+        assert_eq!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 0), &(4, true)),
+            EventResult::Emit(Msg::Pick(3))
+        );
+        assert_eq!(
+            d.event(key(KeyCode::Enter), &(3, false)),
+            EventResult::Ignored
+        );
+        assert_eq!(
+            d.event(key(KeyCode::Down), &(3, false)),
+            EventResult::Emit(Msg::Focus(1))
+        );
+    }
+
     #[test]
     fn disabled_tree_leaves_keys_to_the_host() {
         let mut d = Driver::new(10, 2);
