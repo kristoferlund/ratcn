@@ -53,8 +53,8 @@ Horizontal controls are [Tabs](../components/tabs):
 value, but wraps at both ends. It has no Home/End or paging behavior.
 
 [Slider](../components/slider) uses horizontal steps and clamps at the ends.
-Home and End reach the minimum and maximum. Page Up adds ten steps; Page Down
-subtracts ten.
+Home and End reach the minimum and maximum. Page Up adds a page; Page Down
+subtracts one. `page_step` sets the number of steps per page (default ten).
 
 List, Select, Table, and Tabs skip disabled items and clamp at the ends. They
 consume navigation keys even at a boundary: pressing `j` at the last List item
