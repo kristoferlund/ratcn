@@ -272,7 +272,7 @@ impl<T: PartialEq> Widget for MenuWidget<'_, T> {
                 .style(style.panel)
                 .border_style(style.border);
             if let Some(parent) = col.parent {
-                block = block.title(Span::styled(format!(" ‹ {} ", parent.label), style.panel));
+                block = block.title(Span::styled(format!(" < {} ", parent.label), style.panel));
             }
             let inner = block.inner(col.area);
             block.render(col.area, buf);
@@ -295,7 +295,7 @@ impl<T: PartialEq> Widget for MenuWidget<'_, T> {
                 let hint = if item.children.is_none() {
                     item.hint.as_str()
                 } else {
-                    "›"
+                    ">"
                 };
                 let reserve = display_width_u16(hint).saturating_add(2);
                 let show = reserve < row.width
@@ -450,6 +450,17 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
         #[cfg(debug_assertions)]
         assert_unique(&self.items);
+        let trigger = fixed_height(ctx.area(), 1);
+        let bounds = ctx.frame_area();
+        let room = trigger
+            .y
+            .saturating_sub(bounds.y)
+            .max(bounds.bottom().saturating_sub(trigger.bottom()));
+        // Never allow an invisible action if the terminal shrinks mid-menu.
+        if trigger.is_empty() || room < 3 || bounds.width < 3 {
+            self.page_size = 0;
+            return;
+        }
         if !self.active() {
             return;
         }
@@ -460,7 +471,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             return;
         };
         let widget = MenuWidget::new(&self.items, &key);
-        let Some(area) = widget.placement(fixed_height(ctx.area(), 1), ctx.frame_area()) else {
+        let Some(area) = widget.placement(trigger, bounds) else {
             return;
         };
         self.page_size = usize::from(area.height - 2);
@@ -508,6 +519,15 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
         let (Some((read, change)), Some(select)) = (&self.binding, &self.select) else {
             return EventResult::Ignored;
         };
+        if self.page_size == 0 {
+            return if matches!(event, Event::Key(key) if key.code == KeyCode::Esc && !key.modifiers.any())
+                && read(state).is_some()
+            {
+                EventResult::Emit(change(None))
+            } else {
+                EventResult::Ignored
+            };
+        }
         let levels = read(state).map_or_else(Vec::new, |v| path(&self.items, &v));
         let open = || {
             self.items
@@ -725,6 +745,17 @@ mod tests {
             EventResult::Emit(_)
         ));
     }
+    #[test]
+    fn no_invisible_activation_after_resize() {
+        let mut d = Driver::new(16, 3);
+        d.render(&Some(6), draw);
+        assert_eq!(d.event(key(KeyCode::Enter), &Some(6)), EventResult::Ignored);
+        assert_eq!(
+            d.event(key(KeyCode::Esc), &Some(6)),
+            EventResult::Emit(Msg::Focus(None))
+        );
+    }
+
     #[test]
     fn standalone_panel_keeps_ancestors_and_fits_above_trigger() {
         let items = entries();

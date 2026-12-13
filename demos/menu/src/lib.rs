@@ -46,7 +46,7 @@ impl App {
         Self {
             state: State {
                 focus: FocusState::default(),
-                menu: Some(Action::Engineering),
+                menu: Some(Action::Noor),
                 owner: "Unassigned",
                 high: true,
                 resolved: false,
@@ -158,7 +158,7 @@ impl demo_shared::Demo for App {
         ])
         .block(block)
         .render(body, buf);
-        Line::from(" ↑↓ choose   → enter   ← back   Enter apply")
+        Line::from(" Up/Down choose   Left back   Enter apply")
             .fg(t.muted_foreground)
             .render(help, buf);
         self.ratcn.render_into(buf, area, s, t, |ctx| {
