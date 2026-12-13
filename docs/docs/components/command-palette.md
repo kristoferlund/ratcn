@@ -53,34 +53,66 @@ Msg::Cursor(key) => state.cursor = Some(key),
 ## Search and activation
 
 Matches ignore case. Prefixes come first, then substrings, then letters
-in order: `ninv` finds **New invoice**. Ties keep declaration order.
+in order: `ninv` finds **New invoice**. Matching letters are underlined.
+Ties keep declaration order.
 Disabled results stay visible but can't run. If a highlighted command
 disappears or becomes unavailable, Enter does nothing until you move the
 highlight or clear the cursor.
 
-Up/Down, Ctrl+P/N and Page Up/Down move the highlight. Printable letters
-and Space edit the query; Home/End move the caret. Enter or a click runs
-an enabled result. Escape requests dismissal if bound. Leave at least
-five rows and five columns for the prompt and a result.
-
 ## In a modal
 
 The demo opens the palette through [ModalState](../concepts/layers-and-modals).
-Declare it with `ctx.modal("palette", palette, area)` while open. Close the
-modal in both `Msg::Run` and `Msg::Close` to restore the previous focus.
-Your app decides the shortcut and whether to keep the last query.
-
-## Paint only
+Give it the full area so clicks on the backdrop can dismiss it:
 
 ```rust
-use ratcn::{CommandPaletteWidget, CommandPaletteStyle};
+ctx.modal("palette", palette
+    .outer_width(38)
+    .outer_height(10)
+    .dismiss_on_backdrop(), area);
+```
+
+By default the palette fills its allocation and ignores backdrop clicks.
+Close the modal in both `Msg::Run` and `Msg::Close` to restore the previous focus.
+Your app decides the shortcut and whether to keep the last query.
+
+## Styling
+
+Use `.placeholder("Find a task")` and `.empty_message("No tasks")` to change
+the prompt and no-results text. The caret and selection follow [Input](./input);
+the rows use [List](./list) colors. Override colors with `.style(|theme| …)`.
+
+## Paint-only widget
+
+```rust
+use ratcn::CommandPaletteWidget;
 
 frame.render_widget(CommandPaletteWidget::new(&items, &state.query)
     .focused_item(state.cursor.as_ref())
     .focused(true)
-    .style(CommandPaletteStyle::from_theme(&theme)), area);
+    .themed(&theme), area);
 ```
 
-## API
+## Keyboard and mouse
+
+| Input | Does |
+|---|---|
+| Printable keys and Space | Edit the query, including `j` and `k` |
+| Left/Right, Home/End | Move the caret |
+| Click or drag in the prompt | Place the caret or select text |
+| Ctrl+C/X, paste | Copy or cut a selection, paste as one line |
+| Up/Down, Ctrl+P/N, Page Up/Down | Move the highlight |
+| Hover a result / wheel | Move the highlight / scroll the view |
+| Enter or result click | Invoke an enabled command |
+| Esc | Request dismissal if bound |
+
+## Limits
+
+Leave at least five rows and five columns for the prompt and a result.
+Escape still dismisses a smaller modal. Search uses the displayed label,
+with one line per command. There are no groups, shortcut columns, aliases
+or custom ranking hooks. The widget defaults to `CommandPaletteStyle::fallback()`
+for ANSI terminals.
+
+## Full API
 
 [CommandPalette](https://docs.rs/ratcn/latest/ratcn/struct.CommandPalette.html) · [CommandPaletteWidget](https://docs.rs/ratcn/latest/ratcn/struct.CommandPaletteWidget.html) · [Demo source](https://github.com/kristoferlund/ratcn/tree/main/demos/command-palette)

@@ -1,53 +1,123 @@
 //! Search a set of named actions without committing the highlighted result.
 
-use std::{fmt, sync::Arc};
+use std::{borrow::Cow, fmt, sync::Arc};
 
 use crate::{
     InputState, ListItem, Theme,
+    color::{
+        DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable,
+        dim,
+    },
     linear_nav::{self, Axis, NavOutcome},
     list_core::{PressedItem, RowViewport, WheelHold},
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, KeyEvent, MouseButton,
-        MouseKind, PaintCtx, PointerShape, ScopeOptions,
+        MouseEvent, MouseKind, PaintCtx, PointerShape, ScopeOptions,
     },
-    text_edit::{self, WrapMode},
+    text_edit::{self, CursorMove, Editor, WrapMode},
     theme::resolve_style,
 };
 use ratatui::{
     buffer::Buffer,
-    layout::{Position, Rect},
-    style::{Modifier, Style},
+    layout::{Constraint::Length, Position, Rect},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Clear, Widget},
 };
 
-/// Styles for the prompt and result rows.
-#[derive(Clone, Copy, Debug)]
+const PLACEHOLDER: &str = "Search commands";
+const EMPTY: &str = "No matching commands";
+
+/// Colors for the prompt and result rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommandPaletteStyle {
-    /// Normal text and panel fill.
-    pub panel: Style,
+    /// Prompt text and highlighted command label.
+    pub foreground: Color,
+    /// Secondary text and placeholder.
+    pub muted_foreground: Color,
+    /// Resting well.
+    pub background: Color,
+    /// Focused well.
+    pub focused_background: Color,
+    /// Hovered well.
+    pub hovered_background: Color,
+    /// Highlighted result fill.
+    pub focused_row_background: Color,
     /// Search prompt and border.
-    pub accent: Style,
-    /// Highlighted result.
-    pub cursor: Style,
-    /// Unavailable commands and empty states.
-    pub muted: Style,
+    pub accent: Color,
+    /// Text under the prompt caret.
+    pub cursor_foreground: Color,
+    /// Prompt caret fill.
+    pub cursor_background: Color,
+    /// Text inside a selection.
+    pub selection_foreground: Color,
+    /// Selection fill.
+    pub selection_background: Color,
+    /// Unavailable commands.
+    pub disabled_foreground: Color,
+    /// Unavailable command fill.
+    pub disabled_background: Color,
 }
 impl CommandPaletteStyle {
+    /// Plain ANSI colors for a widget without a theme.
+    #[must_use]
+    pub const fn fallback() -> Self {
+        Self {
+            foreground: Color::Reset,
+            muted_foreground: Color::Gray,
+            background: Color::Reset,
+            focused_background: Color::Reset,
+            hovered_background: Color::DarkGray,
+            focused_row_background: Color::Blue,
+            accent: Color::Cyan,
+            cursor_foreground: Color::Black,
+            cursor_background: Color::Gray,
+            selection_foreground: Color::Black,
+            selection_background: Color::Cyan,
+            disabled_foreground: Color::DarkGray,
+            disabled_background: Color::Reset,
+        }
+    }
     /// Resolve panel and highlight from the host theme.
     #[must_use]
     pub fn from_theme(t: &Theme) -> Self {
-        let panel = Style::default().fg(t.foreground).bg(t.surface);
+        let away = away_from(t.background);
+        let backdrop = blendable(t.background, t.surface);
+        let focused_background = dim(t.field, away, FIELD_FOCUS_SHIFT);
         Self {
-            panel,
-            accent: panel.fg(t.primary),
-            cursor: panel.fg(t.primary_foreground).bg(t.primary),
-            muted: panel.fg(t.muted_foreground),
+            foreground: t.foreground,
+            muted_foreground: t.muted_foreground,
+            background: t.field,
+            focused_background,
+            hovered_background: dim(t.field, away, FIELD_HOVER_SHIFT),
+            focused_row_background: dim(focused_background, away, ROW_FOCUS_SHIFT),
+            accent: t.primary,
+            cursor_foreground: t.background,
+            cursor_background: t.cursor,
+            selection_foreground: t.primary_foreground,
+            selection_background: t.primary,
+            disabled_foreground: dim(t.muted_foreground, backdrop, DISABLED_DIM),
+            disabled_background: dim(t.field, backdrop, DISABLED_DIM),
         }
+    }
+    fn resolve_panel(self, focused: bool, hovered: bool, disabled: bool) -> Style {
+        if disabled {
+            return Style::default()
+                .fg(self.disabled_foreground)
+                .bg(self.disabled_background);
+        }
+        let bg = if hovered {
+            self.hovered_background
+        } else if focused {
+            self.focused_background
+        } else {
+            self.background
+        };
+        Style::default().fg(self.foreground).bg(bg)
     }
 }
 
-// Keep indices into the declaration; ranking never copies command labels.
+// Keep indices into the declaration. Reuse one lowercase buffer for ASCII.
 // Prefer prefixes, then contiguous matches, then compact subsequences.
 fn matches<T>(items: &[ListItem<T>], query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
@@ -55,10 +125,18 @@ fn matches<T>(items: &[ListItem<T>], query: &str) -> Vec<usize> {
         return (0..items.len()).collect();
     }
     let mut hits = Vec::new();
+    let mut ascii = String::new();
     for (index, item) in items.iter().enumerate() {
-        let label = item.label().to_lowercase();
+        let label = if item.label().is_ascii() {
+            ascii.clear();
+            ascii.push_str(item.label());
+            ascii.make_ascii_lowercase();
+            Cow::Borrowed(ascii.as_str())
+        } else {
+            Cow::Owned(item.label().to_lowercase())
+        };
         let score = if let Some(start) = label.find(&query) {
-            (u8::from(start != 0), start)
+            (u8::from(start != 0), label[..start].chars().count())
         } else {
             let mut chars = label.chars().enumerate();
             let mut first = None;
@@ -80,6 +158,50 @@ fn matches<T>(items: &[ListItem<T>], query: &str) -> Vec<usize> {
     }
     hits.sort_unstable();
     hits.into_iter().map(|(_, i)| i).collect()
+}
+
+// Only visible rows need spans. Keep original graphemes intact even when
+// lowercasing expands a character, and prefer the same substring as ranking.
+fn result_line<'a>(marker: &'static str, label: &'a str, query: &str) -> Line<'a> {
+    let mut spans = vec![Span::raw(marker)];
+    if query.is_empty() {
+        spans.push(Span::raw(label));
+        return Line::from(spans);
+    }
+    let lower = label.to_lowercase();
+    let start = lower.find(query).unwrap_or(0);
+    let mut needles = query.chars().peekable();
+    let mut folded = lower.char_indices();
+    let text = Span::raw(label);
+    let mut offset = 0;
+    for grapheme in text.styled_graphemes(Style::default()) {
+        // Ratatui omits newlines. Account for skipped bytes before slicing.
+        let Some(skip) = label[offset..].find(grapheme.symbol) else {
+            break;
+        };
+        for _ in label[offset..offset + skip].chars() {
+            folded.next();
+        }
+        offset += skip;
+        let end = offset + grapheme.symbol.len();
+        let mut matched = false;
+        for (bytes, ch) in folded
+            .by_ref()
+            .take(grapheme.symbol.chars().flat_map(char::to_lowercase).count())
+        {
+            if bytes >= start && needles.next_if_eq(&ch).is_some() {
+                matched = true;
+            }
+        }
+        let style = if matched {
+            Style::default().add_modifier(Modifier::UNDERLINED)
+        } else {
+            Style::default()
+        };
+        spans.push(Span::styled(&label[offset..end], style));
+        offset = end;
+    }
+    Line::from(spans)
 }
 
 fn cursor<T: PartialEq>(
@@ -116,9 +238,12 @@ fn parts(area: Rect) -> (Rect, Rect) {
 pub struct CommandPaletteWidget<'a, T> {
     items: &'a [ListItem<T>],
     query: &'a InputState,
-    hits: Vec<usize>,
+    hits: Arc<[usize]>,
     focused_item: Option<&'a T>,
     focused: bool,
+    hovered: bool,
+    placeholder: &'a str,
+    empty_message: &'a str,
     disabled: bool,
     offset: Option<usize>,
     style: CommandPaletteStyle,
@@ -126,18 +251,21 @@ pub struct CommandPaletteWidget<'a, T> {
 impl<'a, T> CommandPaletteWidget<'a, T> {
     /// Search command labels in declaration order, breaking ties by that order.
     pub fn new(items: &'a [ListItem<T>], query: &'a InputState) -> Self {
-        Self::with_hits(items, query, matches(items, query.value()))
+        Self::with_hits(items, query, matches(items, query.value()).into())
     }
-    fn with_hits(items: &'a [ListItem<T>], query: &'a InputState, hits: Vec<usize>) -> Self {
+    fn with_hits(items: &'a [ListItem<T>], query: &'a InputState, hits: Arc<[usize]>) -> Self {
         Self {
             items,
             query,
             hits,
             focused_item: None,
             focused: false,
+            hovered: false,
+            placeholder: PLACEHOLDER,
+            empty_message: EMPTY,
             disabled: false,
             offset: None,
-            style: CommandPaletteStyle::from_theme(&Theme::default_dark()),
+            style: CommandPaletteStyle::fallback(),
         }
     }
     /// Choose a result by key, not rank.
@@ -155,7 +283,26 @@ impl<'a, T> CommandPaletteWidget<'a, T> {
         self.disabled = disabled;
         self
     }
-    /// Override the default dark style.
+    /// Show hover on the panel.
+    pub const fn hovered(mut self, hovered: bool) -> Self {
+        self.hovered = hovered;
+        self
+    }
+    /// Text shown when the query is empty.
+    pub const fn placeholder(mut self, text: &'a str) -> Self {
+        self.placeholder = text;
+        self
+    }
+    /// Text shown when no commands match.
+    pub const fn empty_message(mut self, text: &'a str) -> Self {
+        self.empty_message = text;
+        self
+    }
+    /// Take colors from a theme.
+    pub fn themed(self, theme: &Theme) -> Self {
+        self.style(CommandPaletteStyle::from_theme(theme))
+    }
+    /// Supply exact colors.
     pub const fn style(mut self, style: CommandPaletteStyle) -> Self {
         self.style = style;
         self
@@ -164,73 +311,86 @@ impl<'a, T> CommandPaletteWidget<'a, T> {
 
 impl<T: PartialEq> Widget for CommandPaletteWidget<'_, T> {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        self.paint(area, buf);
+    }
+}
+impl<T: PartialEq> CommandPaletteWidget<'_, T> {
+    fn paint(self, area: Rect, buf: &mut Buffer) -> Option<Editor<'static>> {
         let (field, rows) = parts(area);
         let style = self.style;
         Clear.render(area, buf);
-        let accent = if self.disabled {
-            style.muted
+        let panel = style.resolve_panel(self.focused, self.hovered, self.disabled);
+        let muted = if self.disabled {
+            panel
         } else {
-            style.accent
+            panel.fg(style.muted_foreground)
         };
+        let accent = if self.disabled {
+            panel
+        } else {
+            panel.fg(style.accent)
+        };
+        let caret = Style::default()
+            .fg(style.cursor_foreground)
+            .bg(style.cursor_background);
+        let selection = Style::default()
+            .fg(style.selection_foreground)
+            .bg(style.selection_background);
         Block::bordered()
-            .style(style.panel)
+            .style(panel)
             .border_style(accent)
             .render(area, buf);
         if field.is_empty() {
-            return;
+            return None;
         }
         buf.set_string(field.x - 2, field.y, "> ", accent);
         let mut editor = self.query.editor().clone();
         editor.set_wrap_mode(WrapMode::None);
         editor.clear_mask_char();
-        editor.set_style(if self.disabled {
-            style.muted
-        } else {
-            style.panel
-        });
+        editor.set_style(panel);
         editor.set_cursor_line_style(Style::default());
-        editor.set_selection_style(style.cursor);
+        editor.set_selection_style(if self.disabled { panel } else { selection });
         let editing = self.focused && !self.disabled;
-        editor.set_cursor_style(if editing {
-            style.cursor
-        } else {
-            Style::default()
-        });
+        editor.set_cursor_style(if editing { caret } else { Style::default() });
         (&editor).render(field, buf);
-        if self.query.value().is_empty() {
-            Span::styled("Search commands", style.muted).render(field, buf);
+        if self.query.value().is_empty() && !self.placeholder.is_empty() {
+            Span::styled(self.placeholder, muted).render(field, buf);
             if editing {
-                buf.set_style(Rect::new(field.x, field.y, 1, 1), style.cursor);
+                buf.set_style(Rect::new(field.x, field.y, 1, 1), caret);
             }
         }
         if rows.is_empty() {
-            return;
+            return Some(editor);
         }
         for x in rows.x..rows.right() {
-            buf.set_string(x, rows.y - 1, "─", style.muted);
+            buf.set_string(x, rows.y - 1, "─", muted);
         }
         if self.hits.is_empty() {
-            Line::styled(" No matching commands", style.muted).render(rows, buf);
-            return;
+            Line::styled(format!(" {}", self.empty_message), muted).render(rows, buf);
+            return Some(editor);
         }
         let current = cursor(self.items, self.hits.iter().copied(), self.focused_item);
         let start = self.offset.unwrap_or_else(|| {
             linear_nav::cursor_visible_offset(self.hits.len(), usize::from(rows.height), 0, current)
         });
+        let query = self.query.value().trim().to_lowercase();
         for (row, (i, index)) in rows.rows().zip(self.hits.iter().enumerate().skip(start)) {
             let item = &self.items[*index];
-            let selected = current == Some(i) && !self.disabled;
+            let selected = current == Some(i) && !self.disabled && (self.focused || self.hovered);
             let color = if self.disabled || item.is_disabled() {
-                style.muted
+                style.resolve_panel(false, false, true)
             } else if selected {
-                style.cursor.add_modifier(Modifier::BOLD)
+                panel
+                    .bg(style.focused_row_background)
+                    .add_modifier(Modifier::BOLD)
             } else {
-                style.panel
+                muted
             };
             buf.set_style(row, color);
             let marker = if selected { "> " } else { "  " };
-            Line::from(vec![Span::raw(marker), Span::raw(item.label())]).render(row, buf);
+            result_line(marker, item.label(), &query).render(row, buf);
         }
+        Some(editor)
     }
 }
 
@@ -257,12 +417,20 @@ pub struct CommandPalette<T, S, M> {
     focus: Option<FocusBinding<T, S, M>>,
     select: Option<Box<dyn Fn(T) -> M>>,
     dismiss: Option<Box<dyn Fn() -> M>>,
+    dismiss_on_backdrop: bool,
+    outer_width: u16,
+    outer_height: u16,
+    placeholder: Cow<'static, str>,
+    empty_message: Cow<'static, str>,
     style: Option<StyleFn>,
     disabled: bool,
     // Mapping for the last declared result list. Fast keyboard edits instead
     // resolve matches from the live query, even before a second declaration.
     visible: Vec<ListItem<usize>>,
-    declared_query: Option<u64>,
+    declared_query: String,
+    hits: Arc<[usize]>,
+    // As in Input, a rendered editor knows its horizontal scroll offset.
+    painted: Option<(u64, Editor<'static>)>,
     viewport: RowViewport,
 }
 impl<T: fmt::Debug, S, M> fmt::Debug for CommandPalette<T, S, M> {
@@ -287,10 +455,17 @@ impl<T, S, M> CommandPalette<T, S, M> {
             focus: None,
             select: None,
             dismiss: None,
+            dismiss_on_backdrop: false,
+            outer_width: u16::MAX,
+            outer_height: u16::MAX,
+            placeholder: Cow::Borrowed(PLACEHOLDER),
+            empty_message: Cow::Borrowed(EMPTY),
             style: None,
             disabled: false,
             visible: Vec::new(),
-            declared_query: None,
+            declared_query: String::new(),
+            hits: Arc::default(),
+            painted: None,
             viewport: RowViewport::new(1),
         }
     }
@@ -326,6 +501,43 @@ impl<T, S, M> CommandPalette<T, S, M> {
         self.dismiss = Some(Box::new(dismiss));
         self
     }
+    /// Also dismiss when a primary click begins and ends outside the panel
+    /// within the allocated area. Use with `outer_width` and `outer_height`.
+    #[must_use]
+    pub const fn dismiss_on_backdrop(mut self) -> Self {
+        self.dismiss_on_backdrop = true;
+        self
+    }
+    /// Center the panel within its allocation and limit its width.
+    #[must_use]
+    pub const fn outer_width(mut self, width: u16) -> Self {
+        self.outer_width = width;
+        self
+    }
+    /// Center the panel within its allocation and limit its height.
+    #[must_use]
+    pub const fn outer_height(mut self, height: u16) -> Self {
+        self.outer_height = height;
+        self
+    }
+    /// Replace the empty prompt text.
+    #[must_use]
+    pub fn placeholder(mut self, text: impl Into<String>) -> Self {
+        self.placeholder = Cow::Owned(text.into());
+        self
+    }
+    /// Replace the no-results message.
+    #[must_use]
+    pub fn empty_message(mut self, text: impl Into<String>) -> Self {
+        self.empty_message = Cow::Owned(text.into());
+        self
+    }
+    fn panel(&self, area: Rect) -> Rect {
+        area.centered(
+            Length(self.outer_width.min(area.width)),
+            Length(self.outer_height.min(area.height)),
+        )
+    }
     /// Dim the palette and skip it in focus traversal.
     #[must_use]
     pub const fn disabled(mut self, disabled: bool) -> Self {
@@ -360,8 +572,7 @@ fn edit<M>(key: KeyEvent, query: &InputState, change: &dyn Fn(InputState) -> M) 
             | KeyCode::PageDown
             | KeyCode::F(_)
             | KeyCode::Char('\n' | '\r')
-    ) || (key.modifiers.ctrl
-        && matches!(key.code, KeyCode::Char('j' | 'J' | 'm' | 'M' | 'v' | 'V')))
+    ) || vertical_chord(key)
     {
         return EventResult::Ignored;
     }
@@ -374,6 +585,68 @@ fn edit<M>(key: KeyEvent, query: &InputState, change: &dyn Fn(InputState) -> M) 
         EventResult::Emit(change(InputState::from_editor(editor)))
     } else {
         EventResult::Consumed
+    }
+}
+
+// As in Input, a one-line editor must not swallow vertical editor commands.
+fn vertical_chord(key: KeyEvent) -> bool {
+    let KeyCode::Char(ch) = key.code else {
+        return false;
+    };
+    match (key.modifiers.ctrl, key.modifiers.alt) {
+        (true, false) => matches!(ch.to_ascii_lowercase(), 'j' | 'm' | 'n' | 'p' | 'v'),
+        (false, true) => matches!(
+            ch.to_ascii_lowercase(),
+            'n' | 'p' | 'v' | '<' | '>' | '[' | ']'
+        ),
+        (true, true) => matches!(ch.to_ascii_lowercase(), 'n' | 'p'),
+        _ => false,
+    }
+}
+
+#[derive(Default)]
+struct PromptPress(Option<CursorMove>);
+#[derive(Default)]
+struct BackdropPress(bool);
+
+fn prompt_event<M>(
+    mouse: &MouseEvent,
+    ctx: &mut EventCtx<'_>,
+    field: Rect,
+    editor: &Editor<'static>,
+    change: &dyn Fn(InputState) -> M,
+) -> EventResult<M> {
+    let pointer = Position::new(mouse.column, mouse.row);
+    let next = match mouse.kind {
+        MouseKind::Down(MouseButton::Left) => {
+            ctx.capture_pointer(MouseButton::Left);
+            ctx.transient::<PromptPress>().0 = Some(text_edit::cursor_at(editor, field, pointer));
+            return EventResult::Ignored;
+        }
+        MouseKind::Click(MouseButton::Left) if ctx.pointer_captured() => {
+            let mut next = editor.clone();
+            next.cancel_selection();
+            next.move_cursor(text_edit::cursor_at(editor, field, pointer));
+            next
+        }
+        MouseKind::Drag(MouseButton::Left) if ctx.pointer_captured() => {
+            let mut next = editor.clone();
+            let Some(anchor) = ctx.transient::<PromptPress>().0 else {
+                return EventResult::Consumed;
+            };
+            text_edit::select_dragged(
+                &mut next,
+                anchor,
+                text_edit::cursor_at(editor, field, pointer),
+            );
+            next
+        }
+        _ => return EventResult::Ignored,
+    };
+    if (editor.cursor(), editor.selection_range()) == (next.cursor(), next.selection_range()) {
+        EventResult::Consumed
+    } else {
+        EventResult::Emit(change(InputState::from_editor(next)))
     }
 }
 
@@ -402,16 +675,79 @@ impl<T: PartialEq, S, M> CommandPalette<T, S, M> {
     }
 }
 
+impl<T: Clone + PartialEq + 'static, S, M> CommandPalette<T, S, M> {
+    fn result_key(
+        &self,
+        key: KeyEvent,
+        query: &InputState,
+        focus: Option<&T>,
+        rows: Rect,
+        move_to: &dyn Fn(T) -> M,
+        run: &dyn Fn(T) -> M,
+    ) -> EventResult<M> {
+        if rows.is_empty() {
+            return EventResult::Consumed;
+        }
+        let fresh;
+        let hits = if query.value() == self.declared_query {
+            self.hits.as_ref()
+        } else {
+            fresh = matches(&self.items, query.value());
+            &fresh
+        };
+        let current = cursor(&self.items, hits.iter().copied(), focus);
+        if key.code == KeyCode::Enter {
+            return current.map_or(EventResult::Consumed, |i| {
+                EventResult::Emit(run(self.items[hits[i]].value().clone()))
+            });
+        }
+        match linear_nav::nav_key_target(
+            key,
+            Axis::Vertical,
+            hits.len(),
+            current,
+            usize::from(rows.height),
+            |i| self.items[hits[i]].is_disabled(),
+        ) {
+            Some(NavOutcome::Move(i)) => {
+                EventResult::Emit(move_to(self.items[hits[i]].value().clone()))
+            }
+            _ => EventResult::Consumed,
+        }
+    }
+
+    fn backdrop(
+        &self,
+        mouse: &MouseEvent,
+        ctx: &mut EventCtx<'_>,
+        area: Rect,
+    ) -> Option<EventResult<M>> {
+        let close = self.dismiss.as_ref().filter(|_| self.dismiss_on_backdrop)?;
+        let outside = !area.contains(Position::new(mouse.column, mouse.row));
+        match mouse.kind {
+            MouseKind::Down(MouseButton::Left) => ctx.transient::<BackdropPress>().0 = outside,
+            MouseKind::Click(MouseButton::Left)
+                if std::mem::take(&mut ctx.transient::<BackdropPress>().0) && outside =>
+            {
+                return Some(EventResult::Emit(close()));
+            }
+            _ => {}
+        }
+        (outside && !ctx.pointer_captured()).then_some(EventResult::Consumed)
+    }
+}
+
 impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T, S, M> {
     fn scope_options(&self, _: &S) -> ScopeOptions {
         ScopeOptions::default().focusable(self.active())
     }
     fn interaction_area(&self, area: Rect, _: &S) -> Rect {
-        let (field, rows) = parts(area);
-        if rows.is_empty() || field.is_empty() {
-            Rect::ZERO
-        } else {
+        // A modal must still receive Escape after a resize. Guard invisible
+        // edits and actions separately rather than dropping the focus target.
+        if self.dismiss_on_backdrop && self.dismiss.is_some() {
             area
+        } else {
+            self.panel(area)
         }
     }
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
@@ -422,19 +758,13 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
         );
         let state = ctx.state();
         let query = self.query.as_ref().map(|(read, _)| read(state));
-        self.declared_query = query.map(InputState::version);
-        let hits = matches(&self.items, query.map_or("", InputState::value));
+        self.declared_query = query.map_or("", InputState::value).to_owned();
+        self.hits = matches(&self.items, &self.declared_query).into();
         let value = self.focus.as_ref().and_then(|(read, _)| read(state));
-        let current = cursor(&self.items, hits.iter().copied(), value.as_ref());
-        self.visible = hits.into_iter().map(|i| ListItem::new(i, "")).collect();
-        WheelHold::settle_in(
-            ctx,
-            &self.visible,
-            current,
-            None,
-            &mut self.viewport,
-            parts(ctx.area()).1,
-        );
+        let current = cursor(&self.items, self.hits.iter().copied(), value.as_ref());
+        self.visible = self.hits.iter().map(|&i| ListItem::new(i, "")).collect();
+        let rows = parts(self.panel(ctx.area())).1;
+        WheelHold::settle_in(ctx, &self.visible, current, None, &mut self.viewport, rows);
     }
     fn paint(&mut self, ctx: &mut PaintCtx<'_, S>) {
         let state = ctx.state();
@@ -446,27 +776,38 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
             &empty
         };
         let value = self.focus.as_ref().and_then(|(read, _)| read(state));
-        let hits = self.visible.iter().map(|row| *row.value()).collect();
-        let mut widget = CommandPaletteWidget::with_hits(&self.items, query, hits)
-            .focused_item(value.as_ref())
-            .focused(ctx.focused())
-            .disabled(!self.active())
-            .style(resolve_style(
-                self.style.as_deref(),
-                ctx.theme,
-                CommandPaletteStyle::from_theme,
-            ));
+        let area = self.panel(ctx.area());
+        let (field, rows) = parts(area);
+        let hover = ctx.hover_position().filter(|p| area.contains(*p));
+        let mut widget =
+            CommandPaletteWidget::with_hits(&self.items, query, Arc::clone(&self.hits))
+                .focused_item(value.as_ref())
+                .focused(ctx.focused())
+                .hovered(self.active() && hover.is_some())
+                .placeholder(&self.placeholder)
+                .empty_message(&self.empty_message)
+                .disabled(self.disabled)
+                .style(resolve_style(
+                    self.style.as_deref(),
+                    ctx.theme,
+                    CommandPaletteStyle::from_theme,
+                ));
         widget.offset = Some(self.viewport.painted_offset());
-        let area = ctx.area();
-        if self.active()
-            && ctx
-                .hover_position()
-                .and_then(|p| self.item_at(parts(area).1, p))
-                .is_some_and(|item| !item.is_disabled())
-        {
-            ctx.set_pointer_shape(PointerShape::Pointer);
+        if self.disabled {
+            ctx.set_pointer_shape(PointerShape::NotAllowed);
+        } else if self.active() && !field.is_empty() {
+            if ctx.pointer_captured() || hover.is_some_and(|p| field.contains(p)) {
+                ctx.set_pointer_shape(PointerShape::Text);
+            } else if hover
+                .and_then(|p| self.item_at(rows, p))
+                .is_some_and(|i| !i.is_disabled())
+            {
+                ctx.set_pointer_shape(PointerShape::Pointer);
+            }
         }
-        ctx.widget(widget, area);
+        self.painted = ctx
+            .with_buffer(area, |area, buf| widget.paint(area, buf))
+            .map(|editor| (query.version(), editor));
     }
     fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
         let (Some((read, change)), Some((focused, move_to)), Some(run)) =
@@ -479,13 +820,39 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
         }
         let query = read(state);
         let focus = focused(state);
-        let rows = parts(ctx.area()).1;
+        let area = self.panel(ctx.area());
+        let (field, rows) = parts(area);
         match event {
-            // A query edit invalidates row geometry until the next declaration.
-            Event::Mouse(_) if self.declared_query != Some(query.version()) => {
-                EventResult::Consumed
-            }
+            Event::Key(key) if key.code == KeyCode::Esc && !key.modifiers.any() => self
+                .dismiss
+                .as_ref()
+                .map_or(EventResult::Ignored, |close| EventResult::Emit(close())),
             Event::Mouse(mouse) => {
+                // The backdrop, prompt and results share a single runtime
+                // target. A press outside a live row must not become a row
+                // click on release, even if a redraw moves the panel.
+                if mouse.kind == MouseKind::Down(MouseButton::Left) {
+                    PressedItem::<T>::press(ctx, None);
+                }
+                if let Some(result) = self.backdrop(mouse, ctx, area) {
+                    return result;
+                }
+                if field.is_empty() {
+                    return EventResult::Consumed;
+                }
+                if ctx.pointer_captured() || field.contains(Position::new(mouse.column, mouse.row))
+                {
+                    let editor = self
+                        .painted
+                        .as_ref()
+                        .filter(|(version, _)| *version == query.version())
+                        .map_or_else(|| query.editor(), |(_, editor)| editor);
+                    return prompt_event(mouse, ctx, field, editor, &**change);
+                }
+                // Caret and selection changes do not invalidate result geometry.
+                if self.declared_query != query.value() || rows.is_empty() {
+                    return EventResult::Consumed;
+                }
                 if let MouseKind::Scroll(dir) = mouse.kind {
                     return self.scroll_view(dir, focus.as_ref(), rows, ctx);
                 }
@@ -512,31 +879,9 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
                     _ => EventResult::Ignored,
                 }
             }
-            Event::Key(key) if key.code == KeyCode::Esc && !key.modifiers.any() => self
-                .dismiss
-                .as_ref()
-                .map_or(EventResult::Ignored, |close| EventResult::Emit(close())),
+            _ if field.is_empty() => EventResult::Ignored,
             Event::Key(key) if is_result_key(*key) => {
-                let hits = matches(&self.items, query.value());
-                let current = cursor(&self.items, hits.iter().copied(), focus.as_ref());
-                if key.code == KeyCode::Enter {
-                    return current.map_or(EventResult::Consumed, |i| {
-                        EventResult::Emit(run(self.items[hits[i]].value().clone()))
-                    });
-                }
-                match linear_nav::nav_key_target(
-                    *key,
-                    Axis::Vertical,
-                    hits.len(),
-                    current,
-                    usize::from(rows.height),
-                    |i| self.items[hits[i]].is_disabled(),
-                ) {
-                    Some(NavOutcome::Move(i)) => {
-                        EventResult::Emit(move_to(self.items[hits[i]].value().clone()))
-                    }
-                    _ => EventResult::Consumed,
-                }
+                self.result_key(*key, query, focus.as_ref(), rows, &**move_to, &**run)
             }
             Event::Key(key)
                 if key.modifiers.ctrl
@@ -725,6 +1070,152 @@ mod tests {
     }
 
     #[test]
+    fn modal_can_always_dismiss_even_when_it_cannot_show_a_result() {
+        let s = State::default();
+        for (width, height) in [(1, 1), (4, 9), (20, 4)] {
+            let mut d = Driver::new(width, height);
+            d.render(&s, |c| c.modal("p", palette(), c.area()));
+            for code in [KeyCode::Down, KeyCode::Enter] {
+                assert!(!matches!(d.event(key(code), &s), EventResult::Emit(_)));
+            }
+            assert!(matches!(
+                d.event(key(KeyCode::Esc), &s),
+                EventResult::Emit(Msg::Close)
+            ));
+        }
+    }
+
+    #[test]
+    fn dismiss_only_on_a_complete_backdrop_click() {
+        let mut d = Driver::new(36, 12);
+        let s = State::default();
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+            c.modal(
+                "p",
+                palette()
+                    .outer_width(20)
+                    .outer_height(8)
+                    .dismiss_on_backdrop(),
+                c.area(),
+            );
+        };
+        d.render(&s, draw);
+        let left = MouseButton::Left;
+        d.event(mouse(MouseKind::Down(left), 1, 1), &s);
+        assert!(!matches!(
+            d.event(mouse(MouseKind::Up(left), 10, 5), &s),
+            EventResult::Emit(_)
+        ));
+        d.event(mouse(MouseKind::Down(left), 10, 5), &s);
+        assert!(!matches!(
+            d.event(mouse(MouseKind::Up(left), 1, 1), &s),
+            EventResult::Emit(_)
+        ));
+        d.event(mouse(MouseKind::Down(left), 1, 1), &s);
+        d.render(&s, draw);
+        assert!(matches!(
+            d.event(mouse(MouseKind::Up(left), 1, 1), &s),
+            EventResult::Emit(Msg::Close)
+        ));
+    }
+
+    #[test]
+    fn prompt_click_and_drag_use_terminal_cells_and_preserve_the_anchor() {
+        let mut d = Driver::new(26, 9);
+        let mut s = State {
+            query: InputState::new("台北 jobs"),
+            focus: None,
+        };
+        d.render(&s, draw);
+        let left = MouseButton::Left;
+        d.event(mouse(MouseKind::Moved, 8, 1), &s);
+        d.render(&s, draw);
+        assert_eq!(d.ratcn.pointer_shape(), PointerShape::Text);
+        d.event(mouse(MouseKind::Down(left), 8, 1), &s);
+        let EventResult::Emit(Msg::Query(query)) = d.event(mouse(MouseKind::Up(left), 8, 1), &s)
+        else {
+            panic!("click");
+        };
+        assert_eq!(query.cursor(), 3);
+        s.query = query;
+        d.event(mouse(MouseKind::Down(left), 8, 1), &s);
+        d.render(&s, draw);
+        let EventResult::Emit(Msg::Query(query)) = d.event(mouse(MouseKind::Drag(left), 12, 1), &s)
+        else {
+            panic!("drag");
+        };
+        s.query = query;
+        d.event(mouse(MouseKind::Up(left), 12, 1), &s);
+        d.event(Event::Copy, &s);
+        assert_eq!(d.ratcn.take_clipboard().as_deref(), Some("jobs"));
+    }
+
+    #[test]
+    fn an_unbound_palette_has_neither_an_active_result_nor_disabled_colors() {
+        let mut d: Driver<(), ()> = Driver::new(25, 8);
+        let style = CommandPaletteStyle::from_theme(&Theme::nord());
+        d.render(&(), |c| {
+            c.component(
+                "p",
+                CommandPalette::new([ListItem::new(1, "Run")]).style(move |_| style),
+                c.area(),
+            );
+        });
+        assert_eq!(d.cell(1, 3).symbol(), " ");
+        assert_eq!(d.cell(3, 3).bg, style.background);
+        assert_eq!(d.event(key(KeyCode::Enter), &()), EventResult::Ignored);
+    }
+
+    #[test]
+    fn caret_only_edits_do_not_invalidate_clicks() {
+        let mut d = Driver::new(25, 8);
+        let mut s = State {
+            query: InputState::new("jobs"),
+            focus: None,
+        };
+        d.render(&s, draw);
+        let EventResult::Emit(Msg::Query(query)) = d.event(key(KeyCode::Left), &s) else {
+            panic!("caret");
+        };
+        s.query = query;
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 4, 3), &s);
+        assert!(matches!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 4, 3), &s),
+            EventResult::Emit(Msg::Run(5))
+        ));
+    }
+
+    #[test]
+    fn custom_copy_and_highlighting_preserve_wide_labels() {
+        let mut d = Driver::new(25, 8);
+        let mut s = State::default();
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+            c.component(
+                "p",
+                palette().placeholder("Find").empty_message("Nothing here"),
+                c.area(),
+            );
+        };
+        d.render(&s, draw);
+        assert!(d.row(1).contains("Find"));
+        s.query = InputState::new("zz");
+        d.render(&s, draw);
+        assert!(d.row(3).contains("Nothing here"));
+        let items = [ListItem::new(0, "abfile"), ListItem::new(1, "台file")];
+        assert_eq!(matches(&items, "file"), [1, 0]);
+        let area = Rect::new(0, 0, 20, 6);
+        let mut buf = Buffer::empty(area);
+        let query = InputState::new("fl");
+        CommandPaletteWidget::new(&items, &query)
+            .focused_item(Some(&1))
+            .render(area, &mut buf);
+        assert_eq!(buf[(3, 4)].symbol(), "台");
+        assert!(buf[(5, 4)].modifier.contains(Modifier::UNDERLINED));
+        assert!(!buf[(6, 4)].modifier.contains(Modifier::UNDERLINED));
+        assert!(buf[(7, 4)].modifier.contains(Modifier::UNDERLINED));
+    }
+
+    #[test]
     fn a_query_edit_invalidates_pointer_targets_before_redraw() {
         let mut d = Driver::new(25, 9);
         let mut s = State::default();
@@ -808,7 +1299,9 @@ mod tests {
         let query = InputState::new("x");
         let items = [ListItem::new(1, "Export")];
         for size in 0..=7 {
-            CommandPaletteWidget::new(&items, &query).render(Rect::new(3, 1, size, size), &mut buf);
+            CommandPaletteWidget::new(&items, &query)
+                .focused(true)
+                .render(Rect::new(3, 1, size, size), &mut buf);
         }
         assert_eq!(buf[(3, 4)].symbol(), "│");
         assert_eq!(buf[(4, 4)].symbol(), ">");

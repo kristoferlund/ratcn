@@ -218,7 +218,14 @@ impl demo_shared::Demo for App {
                 trigger,
             );
             if open {
-                ctx.modal("palette", palette(s), area.centered(Length(38), Length(10)));
+                ctx.modal(
+                    "palette",
+                    palette(s)
+                        .outer_width(38)
+                        .outer_height(10)
+                        .dismiss_on_backdrop(),
+                    area,
+                );
             }
         });
     }
