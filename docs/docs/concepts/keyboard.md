@@ -87,6 +87,10 @@ to the app. Tab traversal reveals a focused descendant that was offscreen.
 
 ### Text fields
 
+[CommandPalette](../components/command-palette) keeps printable characters
+for search. Up/Down, Ctrl+P/N and Page Up/Down move between results. Enter
+runs an enabled command. Escape requests dismissal when bound.
+
 [Input](../components/input) and [TextArea](../components/textarea) route keys
 by binding, not by effect. A key their editor binds belongs to the field even
 where it changes nothing (`←` at the start of the text, `Ctrl+K` at its end),

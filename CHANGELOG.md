@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `CommandPalette` and `CommandPaletteWidget` rank commands as you type
+  and work inline or in an app-owned modal.
 - `Slider` and `SliderWidget` provide a horizontal integer track with
   configurable steps, keyboard adjustment and captured drags.
 - `Menu` opens nested action panels with shortcut hints and a compact
