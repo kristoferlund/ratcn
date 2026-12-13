@@ -14,7 +14,8 @@ use crate::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, KeyEvent, MouseButton,
         MouseEvent, MouseKind, PaintCtx, PointerShape, ScopeOptions,
     },
-    text_edit::{self, CursorMove, Editor, WrapMode},
+    text_edit::{self, Editor, WrapMode},
+    text_width::display_width_u16,
     theme::resolve_style,
 };
 use ratatui::{
@@ -27,6 +28,63 @@ use ratatui::{
 
 const PLACEHOLDER: &str = "Search commands";
 const EMPTY: &str = "No matching commands";
+
+/// A command, or a heading over the commands after it.
+#[derive(Debug, Clone)]
+pub struct CommandPaletteItem<T> {
+    value: Option<T>,
+    label: String,
+    hint: String,
+    keywords: Vec<String>,
+    disabled: bool,
+}
+
+impl<T> CommandPaletteItem<T> {
+    /// Use a unique value for each command.
+    pub fn new(value: T, label: impl Into<String>) -> Self {
+        Self {
+            value: Some(value),
+            label: label.into(),
+            hint: String::new(),
+            keywords: Vec::new(),
+            disabled: false,
+        }
+    }
+    /// A noninteractive group label over the commands after it, up to the
+    /// next heading. It shows only while one of those commands does.
+    #[must_use]
+    pub fn heading(label: impl Into<String>) -> Self {
+        Self {
+            value: None,
+            label: label.into(),
+            hint: String::new(),
+            keywords: Vec::new(),
+            disabled: true,
+        }
+    }
+    /// Right-aligned shortcut text. The application handles the shortcut.
+    #[must_use]
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = hint.into();
+        self
+    }
+    /// Words the search also matches but the row does not show, ranked after
+    /// label matches: `"dark"` can find **Toggle theme**.
+    #[must_use]
+    pub fn keywords(mut self, words: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.keywords = words.into_iter().map(Into::into).collect();
+        self
+    }
+    /// Show the command but never highlight or run it.
+    #[must_use]
+    pub const fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    fn runnable(&self) -> Option<&T> {
+        self.value.as_ref().filter(|_| !self.disabled)
+    }
+}
 
 /// Colors for the prompt and result rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,47 +175,70 @@ impl CommandPaletteStyle {
     }
 }
 
-// Keep indices into the declaration. Reuse one lowercase buffer for ASCII.
 // Prefer prefixes, then contiguous matches, then compact subsequences.
-fn matches<T>(items: &[ListItem<T>], query: &str) -> Vec<usize> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return (0..items.len()).collect();
+// Reuse one lowercase buffer for ASCII. `query` is already lowercase.
+fn score(text: &str, query: &str, ascii: &mut String) -> Option<(u8, usize)> {
+    let text = if text.is_ascii() {
+        ascii.clear();
+        ascii.push_str(text);
+        ascii.make_ascii_lowercase();
+        Cow::Borrowed(ascii.as_str())
+    } else {
+        Cow::Owned(text.to_lowercase())
+    };
+    if let Some(start) = text.find(query) {
+        return Some((u8::from(start != 0), text[..start].chars().count()));
     }
-    let mut hits = Vec::new();
+    let mut chars = text.chars().enumerate();
+    let mut first = None;
+    let mut last = 0;
+    for needle in query.chars() {
+        let (i, _) = chars.find(|(_, ch)| *ch == needle)?;
+        first.get_or_insert(i);
+        last = i;
+    }
+    Some((2, last - first.unwrap_or(0)))
+}
+
+// Rows to show, as indices into the declaration: matching commands ranked by
+// label, then keywords, ties in declaration order. Each group follows its
+// heading, and groups come in the order of their best match. Without
+// filtering every command shows in declaration order.
+fn matches<T>(items: &[CommandPaletteItem<T>], query: &str, filter: bool) -> Vec<usize> {
+    let query = query.trim().to_lowercase();
     let mut ascii = String::new();
+    let mut hits = Vec::new();
+    let mut heading = None;
     for (index, item) in items.iter().enumerate() {
-        let label = if item.label().is_ascii() {
-            ascii.clear();
-            ascii.push_str(item.label());
-            ascii.make_ascii_lowercase();
-            Cow::Borrowed(ascii.as_str())
+        if item.value.is_none() {
+            heading = Some(index);
+            continue;
+        }
+        let rank = if !filter || query.is_empty() {
+            Some((0, 0))
         } else {
-            Cow::Owned(item.label().to_lowercase())
+            score(&item.label, &query, &mut ascii).or_else(|| {
+                let words = item.keywords.iter();
+                let best = words.filter_map(|w| score(w, &query, &mut ascii)).min();
+                best.map(|(tier, at)| (tier + 3, at))
+            })
         };
-        let score = if let Some(start) = label.find(&query) {
-            (u8::from(start != 0), label[..start].chars().count())
-        } else {
-            let mut chars = label.chars().enumerate();
-            let mut first = None;
-            let mut last = 0;
-            let found = query.chars().all(|needle| {
-                let Some((i, _)) = chars.find(|(_, ch)| *ch == needle) else {
-                    return false;
-                };
-                first.get_or_insert(i);
-                last = i;
-                true
-            });
-            if !found {
-                continue;
-            }
-            (2, last - first.unwrap_or(0))
-        };
-        hits.push((score, index));
+        if let Some(rank) = rank {
+            hits.push((rank, index, heading));
+        }
     }
     hits.sort_unstable();
-    hits.into_iter().map(|(_, i)| i).collect()
+    let mut groups: Vec<(Option<usize>, Vec<usize>)> = Vec::new();
+    for (_, index, heading) in hits {
+        match groups.iter_mut().find(|(h, _)| *h == heading) {
+            Some((_, rows)) => rows.push(index),
+            None => groups.push((heading, vec![index])),
+        }
+    }
+    groups
+        .into_iter()
+        .flat_map(|(heading, rows)| heading.into_iter().chain(rows))
+        .collect()
 }
 
 // Only visible rows need spans. Keep original graphemes intact even when
@@ -204,14 +285,37 @@ fn result_line<'a>(marker: &'static str, label: &'a str, query: &str) -> Line<'a
     Line::from(spans)
 }
 
+// The bound command while it is an enabled match, otherwise the first
+// enabled match: Enter runs what the highlight shows.
 fn cursor<T: PartialEq>(
-    items: &[ListItem<T>],
-    mut hits: impl Iterator<Item = usize>,
+    items: &[CommandPaletteItem<T>],
+    hits: &[usize],
     focused: Option<&T>,
 ) -> Option<usize> {
-    // A vanished or newly disabled command is not permission to run a
-    // different one. Only an explicitly unset cursor defaults to the first.
-    hits.position(|i| !items[i].is_disabled() && focused.is_none_or(|key| items[i].value() == key))
+    focused
+        .and_then(|key| hits.iter().position(|&i| items[i].runnable() == Some(key)))
+        .or_else(|| hits.iter().position(|&i| items[i].runnable().is_some()))
+}
+
+// Paint the hint right-aligned and answer the cells left for the label. As in
+// Menu, the label keeps its room and a hint that no longer fits is hidden.
+fn paint_hint<T>(item: &CommandPaletteItem<T>, row: Rect, style: Style, buf: &mut Buffer) -> Rect {
+    let reserve = display_width_u16(&item.hint).saturating_add(2);
+    let label = display_width_u16(&item.label).saturating_add(2);
+    if item.hint.is_empty() || label.saturating_add(reserve) > row.width {
+        return row;
+    }
+    let right = Rect {
+        width: row.width - 1,
+        ..row
+    };
+    Line::styled(item.hint.as_str(), style)
+        .right_aligned()
+        .render(right, buf);
+    Rect {
+        width: row.width - reserve,
+        ..row
+    }
 }
 
 fn parts(area: Rect) -> (Rect, Rect) {
@@ -231,14 +335,20 @@ fn parts(area: Rect) -> (Rect, Rect) {
     (field, rows)
 }
 
-/// Paint a single-line prompt and its ranked results. With no current key
-/// the first enabled match is highlighted, just as Enter would choose it.
+/// Paint a single-line prompt and its ranked results. Unless the focused key
+/// is an enabled match, the first enabled match is highlighted, just as Enter
+/// would choose it.
 #[derive(Debug)]
 #[must_use]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent paint states and the filter switch; none combine into an enum"
+)]
 pub struct CommandPaletteWidget<'a, T> {
-    items: &'a [ListItem<T>],
+    items: &'a [CommandPaletteItem<T>],
     query: &'a InputState,
-    hits: Arc<[usize]>,
+    hits: Option<Arc<[usize]>>,
+    filter: bool,
     focused_item: Option<&'a T>,
     focused: bool,
     hovered: bool,
@@ -249,15 +359,13 @@ pub struct CommandPaletteWidget<'a, T> {
     style: CommandPaletteStyle,
 }
 impl<'a, T> CommandPaletteWidget<'a, T> {
-    /// Search command labels in declaration order, breaking ties by that order.
-    pub fn new(items: &'a [ListItem<T>], query: &'a InputState) -> Self {
-        Self::with_hits(items, query, matches(items, query.value()).into())
-    }
-    fn with_hits(items: &'a [ListItem<T>], query: &'a InputState, hits: Arc<[usize]>) -> Self {
+    /// Search command labels and keywords, breaking ties by declaration order.
+    pub const fn new(items: &'a [CommandPaletteItem<T>], query: &'a InputState) -> Self {
         Self {
             items,
             query,
-            hits,
+            hits: None,
+            filter: true,
             focused_item: None,
             focused: false,
             hovered: false,
@@ -267,6 +375,12 @@ impl<'a, T> CommandPaletteWidget<'a, T> {
             offset: None,
             style: CommandPaletteStyle::fallback(),
         }
+    }
+    /// Rank and hide commands by the query, as by default. Turn it off to
+    /// show `items` exactly as given, such as results your app searched.
+    pub const fn filter(mut self, filter: bool) -> Self {
+        self.filter = filter;
+        self
     }
     /// Choose a result by key, not rank.
     pub fn focused_item(mut self, value: Option<&'a T>) -> Self {
@@ -365,19 +479,28 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
         for x in rows.x..rows.right() {
             buf.set_string(x, rows.y - 1, "─", muted);
         }
-        if self.hits.is_empty() {
+        let hits = self
+            .hits
+            .unwrap_or_else(|| matches(self.items, self.query.value(), self.filter).into());
+        if hits.is_empty() {
             Line::styled(format!(" {}", self.empty_message), muted).render(rows, buf);
             return Some(editor);
         }
-        let current = cursor(self.items, self.hits.iter().copied(), self.focused_item);
+        let current = cursor(self.items, &hits, self.focused_item);
         let start = self.offset.unwrap_or_else(|| {
-            linear_nav::cursor_visible_offset(self.hits.len(), usize::from(rows.height), 0, current)
+            linear_nav::cursor_visible_offset(hits.len(), usize::from(rows.height), 0, current)
         });
         let query = self.query.value().trim().to_lowercase();
-        for (row, (i, index)) in rows.rows().zip(self.hits.iter().enumerate().skip(start)) {
+        let mut ascii = String::new();
+        for (row, (i, index)) in rows.rows().zip(hits.iter().enumerate().skip(start)) {
             let item = &self.items[*index];
+            if item.value.is_none() {
+                let heading = muted.add_modifier(Modifier::BOLD);
+                Line::styled(format!(" {}", item.label), heading).render(row, buf);
+                continue;
+            }
             let selected = current == Some(i) && !self.disabled && (self.focused || self.hovered);
-            let color = if self.disabled || item.is_disabled() {
+            let color = if self.disabled || item.disabled {
                 style.resolve_panel(false, false, true)
             } else if selected {
                 panel
@@ -387,8 +510,17 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
                 muted
             };
             buf.set_style(row, color);
+            let hint = if self.disabled || item.disabled {
+                color
+            } else {
+                Style::default().fg(style.muted_foreground)
+            };
+            let label = paint_hint(item, row, hint, buf);
+            // Underline only what the label shows: a keyword match or an
+            // app's own results may not match the label at all.
+            let shown = self.filter && score(&item.label, &query, &mut ascii).is_some();
             let marker = if selected { "> " } else { "  " };
-            result_line(marker, item.label(), &query).render(row, buf);
+            result_line(marker, &item.label, if shown { &query } else { "" }).render(label, buf);
         }
         Some(editor)
     }
@@ -399,20 +531,25 @@ type FocusBinding<T, S, M> = (Box<dyn Fn(&S) -> Option<T>>, Box<dyn Fn(T) -> M>)
 type StyleFn = Box<dyn Fn(&Theme) -> CommandPaletteStyle>;
 
 /// An inline or modal command search. Bind the query, item focus and action.
-/// Clear item focus when the query changes to start at the best enabled match.
-/// An empty result set remains editable. The host opens and closes the palette.
+/// While the focused command is not an enabled match, the first enabled match
+/// is highlighted and Enter runs it. An empty result set remains editable.
+/// The host opens and closes the palette.
 ///
 /// ```
-/// use ratcn::{CommandPalette, InputState, ListItem};
+/// use ratcn::{CommandPalette, CommandPaletteItem, InputState};
 /// # struct State { query: InputState, cursor: Option<u8> }
 /// # enum Msg { Query(InputState), Focus(u8), Run(u8) }
-/// let palette = CommandPalette::new([ListItem::new(1, "New invoice")])
+/// let palette = CommandPalette::new([
+///     CommandPaletteItem::heading("Invoices"),
+///     CommandPaletteItem::new(1, "New invoice").hint("Ctrl+N"),
+///     CommandPaletteItem::new(2, "Export invoices").keywords(["csv"]),
+/// ])
 ///     .query(|s: &State| &s.query, Msg::Query)
 ///     .item_focus(|s| s.cursor, Msg::Focus)
 ///     .on_select(Msg::Run);
 /// ```
 pub struct CommandPalette<T, S, M> {
-    items: Arc<[ListItem<T>]>,
+    items: Arc<[CommandPaletteItem<T>]>,
     query: Option<QueryBinding<S, M>>,
     focus: Option<FocusBinding<T, S, M>>,
     select: Option<Box<dyn Fn(T) -> M>>,
@@ -424,6 +561,7 @@ pub struct CommandPalette<T, S, M> {
     empty_message: Cow<'static, str>,
     style: Option<StyleFn>,
     disabled: bool,
+    filter: bool,
     // Mapping for the last declared result list. Fast keyboard edits instead
     // resolve matches from the live query, even before a second declaration.
     visible: Vec<ListItem<usize>>,
@@ -444,11 +582,11 @@ impl<T: fmt::Debug, S, M> fmt::Debug for CommandPalette<T, S, M> {
 
 impl<T, S, M> CommandPalette<T, S, M> {
     /// Keys must be unique; duplicates panic during debug declaration.
-    pub fn new(items: impl IntoIterator<Item = impl Into<ListItem<T>>>) -> Self {
-        Self::from_shared(items.into_iter().map(Into::into).collect())
+    pub fn new(items: impl IntoIterator<Item = CommandPaletteItem<T>>) -> Self {
+        Self::from_shared(items.into_iter().collect())
     }
     /// Reuse a command list across frames.
-    pub fn from_shared(items: Arc<[ListItem<T>]>) -> Self {
+    pub fn from_shared(items: Arc<[CommandPaletteItem<T>]>) -> Self {
         Self {
             items,
             query: None,
@@ -462,6 +600,7 @@ impl<T, S, M> CommandPalette<T, S, M> {
             empty_message: Cow::Borrowed(EMPTY),
             style: None,
             disabled: false,
+            filter: true,
             visible: Vec::new(),
             declared_query: String::new(),
             hits: Arc::default(),
@@ -538,6 +677,14 @@ impl<T, S, M> CommandPalette<T, S, M> {
             Length(self.outer_height.min(area.height)),
         )
     }
+    /// Rank and hide commands by the query, as by default. Turn it off to
+    /// show the items exactly as given, such as results your app searched
+    /// or ranked itself from the bound query.
+    #[must_use]
+    pub const fn filter(mut self, filter: bool) -> Self {
+        self.filter = filter;
+        self
+    }
     /// Dim the palette and skip it in focus traversal.
     #[must_use]
     pub const fn disabled(mut self, disabled: bool) -> Self {
@@ -553,100 +700,28 @@ impl<T, S, M> CommandPalette<T, S, M> {
     fn active(&self) -> bool {
         !self.disabled && self.query.is_some() && self.focus.is_some() && self.select.is_some()
     }
-    fn item_at(&self, area: Rect, p: Position) -> Option<&ListItem<T>> {
+    fn item_at(&self, area: Rect, p: Position) -> Option<&CommandPaletteItem<T>> {
         let i = self.viewport.row_at(area, self.visible.len(), p.x, p.y)?;
         Some(&self.items[*self.visible[i].value()])
     }
-}
-
-fn edit<M>(key: KeyEvent, query: &InputState, change: &dyn Fn(InputState) -> M) -> EventResult<M> {
-    if matches!(
-        key.code,
-        KeyCode::Tab
-            | KeyCode::BackTab
-            | KeyCode::Esc
-            | KeyCode::Enter
-            | KeyCode::Up
-            | KeyCode::Down
-            | KeyCode::PageUp
-            | KeyCode::PageDown
-            | KeyCode::F(_)
-            | KeyCode::Char('\n' | '\r')
-    ) || vertical_chord(key)
-    {
-        return EventResult::Ignored;
-    }
-    let Some(input) = text_edit::editor_input(&key).filter(text_edit::is_editor_binding) else {
-        return EventResult::Ignored;
-    };
-    let mut editor = query.editor().clone();
-    let before = (editor.cursor(), editor.selection_range());
-    if editor.input(input) || before != (editor.cursor(), editor.selection_range()) {
-        EventResult::Emit(change(InputState::from_editor(editor)))
-    } else {
-        EventResult::Consumed
+    /// The painted editor while the app still holds the state it painted,
+    /// since only it knows how far the prompt is scrolled.
+    fn editor<'a>(&'a self, query: &'a InputState) -> &'a Editor<'static> {
+        match &self.painted {
+            Some((version, editor)) if *version == query.version() => editor,
+            _ => query.editor(),
+        }
     }
 }
 
-// As in Input, a one-line editor must not swallow vertical editor commands.
-fn vertical_chord(key: KeyEvent) -> bool {
-    let KeyCode::Char(ch) = key.code else {
-        return false;
-    };
-    match (key.modifiers.ctrl, key.modifiers.alt) {
-        (true, false) => matches!(ch.to_ascii_lowercase(), 'j' | 'm' | 'n' | 'p' | 'v'),
-        (false, true) => matches!(
-            ch.to_ascii_lowercase(),
-            'n' | 'p' | 'v' | '<' | '>' | '[' | ']'
-        ),
-        (true, true) => matches!(ch.to_ascii_lowercase(), 'n' | 'p'),
-        _ => false,
-    }
-}
-
-#[derive(Default)]
-struct PromptPress(Option<CursorMove>);
 #[derive(Default)]
 struct BackdropPress(bool);
 
-fn prompt_event<M>(
-    mouse: &MouseEvent,
-    ctx: &mut EventCtx<'_>,
-    field: Rect,
-    editor: &Editor<'static>,
-    change: &dyn Fn(InputState) -> M,
-) -> EventResult<M> {
-    let pointer = Position::new(mouse.column, mouse.row);
-    let next = match mouse.kind {
-        MouseKind::Down(MouseButton::Left) => {
-            ctx.capture_pointer(MouseButton::Left);
-            ctx.transient::<PromptPress>().0 = Some(text_edit::cursor_at(editor, field, pointer));
-            return EventResult::Ignored;
-        }
-        MouseKind::Click(MouseButton::Left) if ctx.pointer_captured() => {
-            let mut next = editor.clone();
-            next.cancel_selection();
-            next.move_cursor(text_edit::cursor_at(editor, field, pointer));
-            next
-        }
-        MouseKind::Drag(MouseButton::Left) if ctx.pointer_captured() => {
-            let mut next = editor.clone();
-            let Some(anchor) = ctx.transient::<PromptPress>().0 else {
-                return EventResult::Consumed;
-            };
-            text_edit::select_dragged(
-                &mut next,
-                anchor,
-                text_edit::cursor_at(editor, field, pointer),
-            );
-            next
-        }
-        _ => return EventResult::Ignored,
-    };
-    if (editor.cursor(), editor.selection_range()) == (next.cursor(), next.selection_range()) {
-        EventResult::Consumed
-    } else {
-        EventResult::Emit(change(InputState::from_editor(next)))
+fn lift<M>(edited: EventResult<InputState>, change: &dyn Fn(InputState) -> M) -> EventResult<M> {
+    match edited {
+        EventResult::Emit(next) => EventResult::Emit(change(next)),
+        EventResult::Consumed => EventResult::Consumed,
+        EventResult::Ignored => EventResult::Ignored,
     }
 }
 
@@ -658,11 +733,7 @@ impl<T: PartialEq, S, M> CommandPalette<T, S, M> {
         rows: Rect,
         ctx: &mut EventCtx<'_>,
     ) -> EventResult<M> {
-        let current = cursor(
-            &self.items,
-            self.visible.iter().map(|row| *row.value()),
-            focus,
-        );
+        let current = cursor(&self.items, &self.hits, focus);
         if self
             .viewport
             .wheel(dir, &self.visible, current, rows, ctx)
@@ -692,14 +763,16 @@ impl<T: Clone + PartialEq + 'static, S, M> CommandPalette<T, S, M> {
         let hits = if query.value() == self.declared_query {
             self.hits.as_ref()
         } else {
-            fresh = matches(&self.items, query.value());
+            fresh = matches(&self.items, query.value(), self.filter);
             &fresh
         };
-        let current = cursor(&self.items, hits.iter().copied(), focus);
+        let current = cursor(&self.items, hits, focus);
+        let value = |i: usize| self.items[hits[i]].runnable().cloned();
         if key.code == KeyCode::Enter {
-            return current.map_or(EventResult::Consumed, |i| {
-                EventResult::Emit(run(self.items[hits[i]].value().clone()))
-            });
+            return match current.and_then(value) {
+                Some(v) => EventResult::Emit(run(v)),
+                None => EventResult::Consumed,
+            };
         }
         match linear_nav::nav_key_target(
             key,
@@ -707,10 +780,10 @@ impl<T: Clone + PartialEq + 'static, S, M> CommandPalette<T, S, M> {
             hits.len(),
             current,
             usize::from(rows.height),
-            |i| self.items[hits[i]].is_disabled(),
+            |i| self.items[hits[i]].runnable().is_none(),
         ) {
             Some(NavOutcome::Move(i)) => {
-                EventResult::Emit(move_to(self.items[hits[i]].value().clone()))
+                value(i).map_or(EventResult::Consumed, |v| EventResult::Emit(move_to(v)))
             }
             _ => EventResult::Consumed,
         }
@@ -753,15 +826,15 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
         #[cfg(debug_assertions)]
         crate::list_core::assert_unique_values(
-            self.items.iter().map(ListItem::value),
+            self.items.iter().filter_map(|item| item.value.as_ref()),
             "CommandPalette",
         );
         let state = ctx.state();
         let query = self.query.as_ref().map(|(read, _)| read(state));
         self.declared_query = query.map_or("", InputState::value).to_owned();
-        self.hits = matches(&self.items, &self.declared_query).into();
+        self.hits = matches(&self.items, &self.declared_query, self.filter).into();
         let value = self.focus.as_ref().and_then(|(read, _)| read(state));
-        let current = cursor(&self.items, self.hits.iter().copied(), value.as_ref());
+        let current = cursor(&self.items, &self.hits, value.as_ref());
         self.visible = self.hits.iter().map(|&i| ListItem::new(i, "")).collect();
         let rows = parts(self.panel(ctx.area())).1;
         WheelHold::settle_in(ctx, &self.visible, current, None, &mut self.viewport, rows);
@@ -779,19 +852,20 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
         let area = self.panel(ctx.area());
         let (field, rows) = parts(area);
         let hover = ctx.hover_position().filter(|p| area.contains(*p));
-        let mut widget =
-            CommandPaletteWidget::with_hits(&self.items, query, Arc::clone(&self.hits))
-                .focused_item(value.as_ref())
-                .focused(ctx.focused())
-                .hovered(self.active() && hover.is_some())
-                .placeholder(&self.placeholder)
-                .empty_message(&self.empty_message)
-                .disabled(self.disabled)
-                .style(resolve_style(
-                    self.style.as_deref(),
-                    ctx.theme,
-                    CommandPaletteStyle::from_theme,
-                ));
+        let mut widget = CommandPaletteWidget::new(&self.items, query)
+            .filter(self.filter)
+            .focused_item(value.as_ref())
+            .focused(ctx.focused())
+            .hovered(self.active() && hover.is_some())
+            .placeholder(&self.placeholder)
+            .empty_message(&self.empty_message)
+            .disabled(self.disabled)
+            .style(resolve_style(
+                self.style.as_deref(),
+                ctx.theme,
+                CommandPaletteStyle::from_theme,
+            ));
+        widget.hits = Some(Arc::clone(&self.hits));
         widget.offset = Some(self.viewport.painted_offset());
         if self.disabled {
             ctx.set_pointer_shape(PointerShape::NotAllowed);
@@ -800,7 +874,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
                 ctx.set_pointer_shape(PointerShape::Text);
             } else if hover
                 .and_then(|p| self.item_at(rows, p))
-                .is_some_and(|i| !i.is_disabled())
+                .is_some_and(|i| i.runnable().is_some())
             {
                 ctx.set_pointer_shape(PointerShape::Pointer);
             }
@@ -842,12 +916,9 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
                 }
                 if ctx.pointer_captured() || field.contains(Position::new(mouse.column, mouse.row))
                 {
-                    let editor = self
-                        .painted
-                        .as_ref()
-                        .filter(|(version, _)| *version == query.version())
-                        .map_or_else(|| query.editor(), |(_, editor)| editor);
-                    return prompt_event(mouse, ctx, field, editor, &**change);
+                    let edited =
+                        text_edit::single_line_event(self.editor(query), event, field, field, ctx);
+                    return lift(edited, &**change);
                 }
                 // Caret and selection changes do not invalidate result geometry.
                 if self.declared_query != query.value() || rows.is_empty() {
@@ -857,7 +928,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
                     return self.scroll_view(dir, focus.as_ref(), rows, ctx);
                 }
                 let hit = self.item_at(rows, Position::new(mouse.column, mouse.row));
-                let value = hit.filter(|item| !item.is_disabled()).map(ListItem::value);
+                let value = hit.and_then(CommandPaletteItem::runnable);
                 match mouse.kind {
                     MouseKind::Down(MouseButton::Left) => {
                         PressedItem::press(ctx, value.cloned());
@@ -883,55 +954,13 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
             Event::Key(key) if is_result_key(*key) => {
                 self.result_key(*key, query, focus.as_ref(), rows, &**move_to, &**run)
             }
-            Event::Key(key)
-                if key.modifiers.ctrl
-                    && !key.modifiers.alt
-                    && matches!(key.code, KeyCode::Char('x' | 'X' | 'c' | 'C')) =>
-            {
-                clipboard(
-                    query,
-                    matches!(key.code, KeyCode::Char('x' | 'X')),
-                    &**change,
-                    ctx,
-                )
+            _ => {
+                let edited =
+                    text_edit::single_line_event(self.editor(query), event, field, field, ctx);
+                lift(edited, &**change)
             }
-            Event::Copy | Event::Cut => {
-                clipboard(query, matches!(event, Event::Cut), &**change, ctx)
-            }
-            Event::Key(key) => edit(*key, query, &**change),
-            Event::Paste(text) => {
-                let paste = InputState::new(text.as_str());
-                if paste.value().is_empty() {
-                    return EventResult::Ignored;
-                }
-                let mut editor = query.editor().clone();
-                editor.insert_str(paste.value());
-                EventResult::Emit(change(InputState::from_editor(editor)))
-            }
-            _ => EventResult::Ignored,
         }
     }
-}
-
-fn clipboard<M>(
-    query: &InputState,
-    cut: bool,
-    change: &dyn Fn(InputState) -> M,
-    ctx: &mut EventCtx<'_>,
-) -> EventResult<M> {
-    if query.editor().selection_range().is_none_or(|(a, b)| a == b) {
-        return EventResult::Ignored;
-    }
-    let mut editor = query.editor().clone();
-    if cut {
-        editor.cut();
-    } else {
-        let mut copy = editor.clone();
-        copy.copy();
-        editor.set_yank_text(copy.yank_text());
-    }
-    ctx.set_clipboard(editor.yank_text());
-    EventResult::Emit(change(InputState::from_editor(editor)))
 }
 
 // Printable letters (including j/k and spaces) always edit the query.
@@ -966,11 +995,11 @@ mod tests {
     }
     fn palette() -> CommandPalette<u8, State, Msg> {
         CommandPalette::new([
-            ListItem::new(1, "New client"),
-            ListItem::new(2, "Invoice history").disabled(true),
-            ListItem::new(3, "New invoice"),
-            ListItem::new(4, "Invoice report"),
-            ListItem::new(5, "Jobs"),
+            CommandPaletteItem::new(1, "New client"),
+            CommandPaletteItem::new(2, "Invoice history").disabled(true),
+            CommandPaletteItem::new(3, "New invoice"),
+            CommandPaletteItem::new(4, "Invoice report"),
+            CommandPaletteItem::new(5, "Jobs"),
         ])
         .query(|s: &State| &s.query, Msg::Query)
         .item_focus(|s| s.focus, Msg::Focus)
@@ -1022,8 +1051,9 @@ mod tests {
             panic!("j should type");
         };
         assert_eq!(q.value(), "zj");
+        // The stale key 1 is no match for the new query, so Enter runs the
+        // highlighted first match without the app clearing the key.
         s.query = InputState::new("jb");
-        s.focus = None;
         assert!(matches!(
             d.event(key(KeyCode::Enter), &s),
             EventResult::Emit(Msg::Run(5))
@@ -1034,7 +1064,7 @@ mod tests {
         ));
     }
     #[test]
-    fn stale_or_disabled_cursor_cannot_redirect_enter_to_a_different_command() {
+    fn a_stale_or_disabled_key_highlights_and_runs_the_first_enabled_match() {
         let mut d = Driver::new(25, 9);
         for id in [2, 99] {
             let s = State {
@@ -1042,15 +1072,31 @@ mod tests {
                 focus: Some(id),
             };
             d.render(&s, draw);
+            // What the user sees is what Enter runs: "Invoice report".
+            assert!(d.row(4).starts_with("│> Invoice report"));
             assert!(matches!(
                 d.event(key(KeyCode::Enter), &s),
-                EventResult::Consumed
+                EventResult::Emit(Msg::Run(4))
             ));
             assert!(matches!(
                 d.event(key(KeyCode::Down), &s),
-                EventResult::Emit(Msg::Focus(4))
+                EventResult::Emit(Msg::Focus(3))
             ));
         }
+    }
+
+    #[test]
+    fn a_bound_key_that_still_matches_keeps_the_highlight() {
+        let mut d = Driver::new(25, 9);
+        let s = State {
+            query: InputState::new("new"),
+            focus: Some(3),
+        };
+        d.render(&s, draw);
+        assert!(matches!(
+            d.event(key(KeyCode::Enter), &s),
+            EventResult::Emit(Msg::Run(3))
+        ));
     }
 
     #[test]
@@ -1157,7 +1203,7 @@ mod tests {
         d.render(&(), |c| {
             c.component(
                 "p",
-                CommandPalette::new([ListItem::new(1, "Run")]).style(move |_| style),
+                CommandPalette::new([CommandPaletteItem::new(1, "Run")]).style(move |_| style),
                 c.area(),
             );
         });
@@ -1201,8 +1247,11 @@ mod tests {
         s.query = InputState::new("zz");
         d.render(&s, draw);
         assert!(d.row(3).contains("Nothing here"));
-        let items = [ListItem::new(0, "abfile"), ListItem::new(1, "台file")];
-        assert_eq!(matches(&items, "file"), [1, 0]);
+        let items = [
+            CommandPaletteItem::new(0, "abfile"),
+            CommandPaletteItem::new(1, "台file"),
+        ];
+        assert_eq!(matches(&items, "file", true), [1, 0]);
         let area = Rect::new(0, 0, 20, 6);
         let mut buf = Buffer::empty(area);
         let query = InputState::new("fl");
@@ -1289,15 +1338,15 @@ mod tests {
             "File settings",
             "覆核帳戶",
         ]
-        .map(|s| ListItem::new(s, s));
-        assert_eq!(matches(&items, "FiLE"), [1, 3, 0, 2]);
-        assert_eq!(matches(&items, "核戶"), [4]);
+        .map(|s| CommandPaletteItem::new(s, s));
+        assert_eq!(matches(&items, "FiLE", true), [1, 3, 0, 2]);
+        assert_eq!(matches(&items, "核戶", true), [4]);
     }
     #[test]
     fn a_small_offset_widget_does_not_clear_adjacent_cells() {
         let mut buf = Buffer::empty(Rect::new(0, 0, 14, 9));
         let query = InputState::new("x");
-        let items = [ListItem::new(1, "Export")];
+        let items = [CommandPaletteItem::new(1, "Export")];
         for size in 0..=7 {
             CommandPaletteWidget::new(&items, &query)
                 .focused(true)
@@ -1306,5 +1355,121 @@ mod tests {
         assert_eq!(buf[(3, 4)].symbol(), "│");
         assert_eq!(buf[(4, 4)].symbol(), ">");
         assert_eq!(buf[(10, 4)], ratatui::buffer::Cell::default());
+    }
+
+    fn grouped() -> Vec<CommandPaletteItem<u8>> {
+        vec![
+            CommandPaletteItem::heading("Invoices"),
+            CommandPaletteItem::new(1, "New invoice").hint("Ctrl+N"),
+            CommandPaletteItem::new(2, "Export invoices").keywords(["csv"]),
+            CommandPaletteItem::heading("View"),
+            CommandPaletteItem::new(3, "Toggle theme").keywords(["dark"]),
+            CommandPaletteItem::heading("Nothing yet"),
+        ]
+    }
+
+    #[test]
+    fn headings_follow_their_matching_commands_and_keywords_find_hidden_words() {
+        let items = grouped();
+        // An empty group never shows its heading.
+        assert_eq!(matches(&items, "", true), [0, 1, 2, 3, 4]);
+        // A keyword finds a command its label does not name, and only the
+        // group with a match keeps its heading.
+        assert_eq!(matches(&items, "dark", true), [3, 4]);
+        assert_eq!(matches(&items, "csv", true), [0, 2]);
+        // Groups follow their best match: "Toggle theme" starts with "t".
+        assert_eq!(matches(&items, "t", true), [3, 4, 0, 2]);
+        // A label match outranks a keyword match.
+        let items = [
+            CommandPaletteItem::new(1, "Theme").keywords(["toggle"]),
+            CommandPaletteItem::new(2, "Toggle").keywords(["theme"]),
+        ];
+        assert_eq!(matches(&items, "theme", true), [0, 1]);
+    }
+
+    #[test]
+    fn navigation_and_enter_skip_headings() {
+        let mut d = Driver::new(30, 10);
+        let mut s = State::default();
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+            let palette = CommandPalette::new(grouped())
+                .query(|s: &State| &s.query, Msg::Query)
+                .item_focus(|s| s.focus, Msg::Focus)
+                .on_select(Msg::Run);
+            c.component("p", palette, c.area());
+        };
+        d.render(&s, draw);
+        assert!(d.row(3).contains("Invoices"));
+        assert!(matches!(
+            d.event(key(KeyCode::Enter), &s),
+            EventResult::Emit(Msg::Run(1))
+        ));
+        s.focus = Some(2);
+        assert!(matches!(
+            d.event(key(KeyCode::Down), &s),
+            EventResult::Emit(Msg::Focus(3))
+        ));
+        s.focus = Some(1);
+        assert!(matches!(
+            d.event(key(KeyCode::Up), &s),
+            EventResult::Consumed
+        ));
+        // A heading under the pointer is neither highlighted nor run.
+        d.event(mouse(MouseKind::Moved, 4, 3), &s);
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 4, 3), &s);
+        assert!(!matches!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 4, 3), &s),
+            EventResult::Emit(_)
+        ));
+        s.query = InputState::new("dark");
+        d.render(&s, draw);
+        assert!(d.row(3).contains("View"));
+        assert!(d.row(4).contains("Toggle theme"));
+        assert!(matches!(
+            d.event(key(KeyCode::Enter), &s),
+            EventResult::Emit(Msg::Run(3))
+        ));
+    }
+
+    #[test]
+    fn a_hint_is_right_aligned_and_muted_and_yields_to_the_label() {
+        let items = grouped();
+        let query = InputState::default();
+        let style = CommandPaletteStyle::fallback();
+        let mut buf = Buffer::empty(Rect::new(0, 0, 26, 8));
+        CommandPaletteWidget::new(&items, &query).render(buf.area, &mut buf);
+        // Border, then one space before the hint ends.
+        assert_eq!(buf[(18, 4)].symbol(), "C");
+        assert_eq!(buf[(23, 4)].symbol(), "N");
+        assert_eq!(buf[(23, 4)].fg, style.muted_foreground);
+        assert!(!buf[(10, 3)].modifier.contains(Modifier::UNDERLINED));
+        // Too narrow for both: the label keeps its cells.
+        let mut buf = Buffer::empty(Rect::new(0, 0, 19, 8));
+        CommandPaletteWidget::new(&items, &query).render(buf.area, &mut buf);
+        assert!(!(0..19).any(|x| buf[(x, 4)].symbol() == "+"));
+        assert!(
+            (0..19)
+                .map(|x| buf[(x, 4)].symbol())
+                .collect::<String>()
+                .contains("New invoice")
+        );
+    }
+
+    #[test]
+    fn without_filtering_the_app_s_results_show_as_given() {
+        let mut d = Driver::new(25, 9);
+        let s = State {
+            query: InputState::new("jobs"),
+            focus: None,
+        };
+        d.render(&s, |c| c.component("p", palette().filter(false), c.area()));
+        // Not re-ranked or hidden: the app already chose these results.
+        assert!(d.row(3).contains("New client"));
+        assert!(d.row(7).contains("Jobs"));
+        assert!(!d.cell(4, 7).modifier.contains(Modifier::UNDERLINED));
+        assert!(matches!(
+            d.event(key(KeyCode::Enter), &s),
+            EventResult::Emit(Msg::Run(1))
+        ));
     }
 }

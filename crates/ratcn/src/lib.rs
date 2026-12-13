@@ -170,7 +170,9 @@ pub use components::{
     button::{Button, ButtonSize, ButtonStyle, ButtonVariant, ButtonWidget},
     canvas::{Canvas, CanvasMarker, CanvasMouse, CanvasWidget, Pixels},
     checkbox::{Checkbox, CheckboxStyle, CheckboxWidget},
-    command_palette::{CommandPalette, CommandPaletteStyle, CommandPaletteWidget},
+    command_palette::{
+        CommandPalette, CommandPaletteItem, CommandPaletteStyle, CommandPaletteWidget,
+    },
     cycle::{Cycle, CycleStyle, CycleWidget},
     dialog::{Dialog, DialogStyle},
     input::{Input, InputStyle, InputWidget},
