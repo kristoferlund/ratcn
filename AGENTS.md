@@ -56,7 +56,11 @@ Use the minimum text needed to convey the message.
 Do not write essays about reasoning unless necessary to guide the work.
 Be brief with users and developers without omitting important details.
 
-## Adding a ratcn component
+## Adding or reviewing a ratcn component
+
+Use the [component review checklist](CONTRIBUTING.md#component-review-checklist)
+before designing the API and again on the final diff. Name the reference
+component, explain deliberate differences, and report verification gaps in the PR.
 
 - Read `CONTRIBUTING.md` (including issue and scope agreement), the PR template,
   `docs/docs/concepts/custom-components.md`, and the nearest built-in first.
