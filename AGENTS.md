@@ -55,3 +55,27 @@ Default to surfacing uncertainty, not hiding it..
 Use the minimum text needed to convey the message.
 Do not write essays about reasoning unless necessary to guide the work.
 Be brief with users and developers without omitting important details.
+
+## Adding or reviewing a ratcn component
+
+Use the [component review checklist](CONTRIBUTING.md#component-review-checklist)
+before designing the API and again on the final diff. Name the reference
+component, explain deliberate differences, and report verification gaps in the PR.
+
+- Read `CONTRIBUTING.md` (including issue and scope agreement), the PR template,
+  `docs/docs/concepts/custom-components.md`, and the nearest built-in first.
+  Check keyboard, mouse, focus, and layer conventions before designing the API.
+- Keep each module independently copyable. Use public core helpers, never a
+  sibling component. Export types from `lib.rs` and add a `copy-fixture` example.
+  Where paint stands alone, ship a Ratatui `Widget` and paint through it.
+  Derive styles from `Theme`; measure terminal cells, not bytes.
+- The app owns durable state. Read controlled values from `&S` at event time
+  and emit one message. Keep only declaration geometry for hit-testing and
+  identity-scoped transients for gestures. Never rely on paint to prepare input.
+- Test two events without a redraw, disabled and empty controls, focus and
+  bubbling, pointer gestures across redraws, and small, offset allocations.
+  Verify the standalone widget and demo as well as the component.
+- Include rustdoc, a component page with a live demo, navigation and demo
+  indexes, showcase registration, keyboard docs, and an Unreleased entry.
+  Run the contributor checks, exercise native and browser builds, and record
+  results and gaps in the PR.

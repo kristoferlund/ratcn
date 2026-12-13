@@ -55,6 +55,47 @@ bypass this process may be closed without review.
 - Describe API, dependency, backend, and compatibility changes explicitly.
 - Never include credentials or private data in fixtures, logs, or screenshots.
 
+## Component review checklist
+
+Use this when adding a built-in or reviewing one. Start with the
+[custom component contract](docs/docs/concepts/custom-components.md) and
+compare the diff with the closest built-in **and its tests**. Name that
+reference in the PR and explain any deliberate departures.
+
+- [ ] **Public API and copying.** Check builder names, defaults, binding
+  signatures, `#[must_use]`, derives and rustdoc examples against the reference.
+  Re-export public types, use public core helpers rather than sibling components,
+  and compile a `copy-fixture` example. Build release too: debug-only key
+  validation can hide unused imports.
+- [ ] **Paint and theme.** Where paint stands alone, render through an `XWidget`.
+  Give `XStyle` comparable `Color` fields, `from_theme` and a `const` ANSI
+  `fallback()` used by `XWidget::new`. Check widget `.themed(&theme)` and
+  `.style(style)` against component `.style(|theme| …)` via `resolve_style`.
+  Use `crate::color` for contrast, hover over focus, disabled over both, and
+  well versus filled-control shifts. Compare actual cells at rest, focused,
+  hovered, selected, disabled and unbound, including light and terminal themes.
+  Don't conflate missing bindings with `.disabled(true)`.
+- [ ] **Sizing.** Measure intrinsic controls with `MeasuredComponent` and cell
+  widths. Share geometry between paint and hit tests, including markers,
+  padding, scrolling and clipping. Try wide text, offset allocations, zero
+  and one cell, and a resize while open. Check adjacent cells stay untouched.
+- [ ] **State and identity.** Separate declaration props, hit geometry, live
+  `&S` bindings and identity-scoped transients. Never prepare input in paint.
+  Apply two messages without rendering between them; mix keyboard and pointer.
+  Reorder, filter, disable or remove the pressed key before release. Check
+  duplicate keys, including hidden ones. Avoid repeated whole-model work in paint.
+- [ ] **Routing.** Check [keyboard](docs/docs/concepts/keyboard.md) and
+  [mouse](docs/docs/concepts/mouse.md) conventions: disabled, empty and
+  read-only focus eligibility; Tab both ways; modifiers, boundaries, bubbling
+  and one message per event. Verify primary-down focus, pointer shape, wheel,
+  drag capture across redraws and release outside. For layers, test dismissal,
+  focus restoration, stale hits and Escape when content no longer fits.
+- [ ] **Delivery.** Exercise the standalone widget, component and demo. Include
+  styling, paint-only usage, a keyboard and mouse table, limits and full API
+  links on the component page. Check live preview, navigation, demo index,
+  showcase, keyboard map and Unreleased entry. Run the checks below and report
+  native and browser interactions, regressions and untested cases.
+
 ## Before you open a PR
 
 For code changes, run these checks from the repository root. They match the
