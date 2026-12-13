@@ -192,6 +192,7 @@ impl MenuStyle {
 struct Level<'a, T> {
     items: &'a [MenuItem<T>],
     current: usize,
+    parent: Option<&'a MenuItem<T>>,
 }
 impl<T> Level<'_, T> {
     fn width(&self) -> u16 {
@@ -204,6 +205,12 @@ impl<T> Level<'_, T> {
             })
             .max()
             .unwrap_or(0)
+            // The back link is part of the column, even when its children
+            // have much shorter labels than their parent.
+            .max(
+                self.parent
+                    .map_or(0, |p| display_width_u16(&p.label).saturating_add(6)),
+            )
             .max(14)
     }
     fn height(&self) -> u16 {
@@ -217,6 +224,7 @@ fn path<'a, T: PartialEq>(items: &'a [MenuItem<T>], key: &T) -> Vec<Level<'a, T>
     fn find<'a, T: PartialEq>(
         items: &'a [MenuItem<T>],
         key: &T,
+        parent: Option<&'a MenuItem<T>>,
         out: &mut Vec<Level<'a, T>>,
     ) -> bool {
         for (current, item) in items.iter().enumerate().filter(|(_, item)| item.enabled()) {
@@ -224,16 +232,20 @@ fn path<'a, T: PartialEq>(items: &'a [MenuItem<T>], key: &T) -> Vec<Level<'a, T>
                 || item
                     .children
                     .as_ref()
-                    .is_some_and(|children| find(children, key, out))
+                    .is_some_and(|children| find(children, key, Some(item), out))
             {
-                out.push(Level { items, current });
+                out.push(Level {
+                    items,
+                    current,
+                    parent,
+                });
                 return true;
             }
         }
         false
     }
     let mut out = Vec::new();
-    find(items, key, &mut out);
+    find(items, key, None, &mut out);
     out.reverse();
     out
 }
@@ -243,7 +255,6 @@ struct Column<'a, T> {
     area: Rect,
     level: &'a Level<'a, T>,
     offset: usize,
-    parent: Option<&'a MenuItem<T>>,
     deepest: bool,
 }
 
@@ -325,9 +336,6 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
                 let width = level.width().min(area.width);
                 let rect = Rect::new(x, area.y, width, area.height.min(level.height()));
                 x = x.saturating_add(width);
-                let parent = i
-                    .checked_sub(1)
-                    .map(|j| &self.levels[j].items[self.levels[j].current]);
                 let offset = self.offsets.get(i).copied().unwrap_or_else(|| {
                     linear_nav::cursor_visible_offset(
                         level.items.len(),
@@ -340,7 +348,6 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
                     area: rect,
                     level,
                     offset,
-                    parent,
                     deepest: i + 1 == self.levels.len(),
                 }
             })
@@ -348,7 +355,7 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
     fn hit(&self, area: Rect, pos: Position) -> Option<(&MenuItem<T>, bool)> {
         let col = self.columns(area).find(|c| c.area.contains(pos))?;
         if pos.y == area.y {
-            return col.parent.map(|p| (p, true));
+            return col.level.parent.map(|p| (p, true));
         }
         if !Block::bordered().inner(col.area).contains(pos) {
             return None;
@@ -371,7 +378,7 @@ impl<T: PartialEq> Widget for MenuWidget<'_, T> {
             let mut block = Block::bordered()
                 .style(panel)
                 .border_style(panel.fg(style.border));
-            if let Some(parent) = col.parent {
+            if let Some(parent) = col.level.parent {
                 block = block.title(Span::styled(format!(" < {} ", parent.label), panel));
             }
             let inner = block.inner(col.area);
@@ -1141,6 +1148,25 @@ mod tests {
             d.event(key(KeyCode::Esc), &Some(6)),
             EventResult::Emit(Msg::Focus(None))
         );
+    }
+
+    #[test]
+    fn a_long_back_link_fits_without_resizing_the_parent() {
+        let items = [MenuItem::new(1, "Engineering").submenu([MenuItem::new(2, "Sam")])];
+        let bounds = Rect::new(0, 0, 50, 6);
+        let top = MenuWidget::new(&items, &1);
+        let nested = MenuWidget::new(&items, &2);
+        assert_eq!(
+            top.columns(bounds).next().unwrap().area,
+            nested.columns(bounds).next().unwrap().area
+        );
+        let mut buf = Buffer::empty(bounds);
+        nested.render(bounds, &mut buf);
+        let titles: String = buf.content[..50]
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(titles.contains("< Engineering "));
     }
 
     #[test]
