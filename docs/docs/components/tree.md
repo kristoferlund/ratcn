@@ -40,38 +40,66 @@ with an `Arc<[TreeItem<T>]>` to reuse a hierarchy between frames.
 ## What to store
 
 The app decides which branches are open. Keep a set of keys so folding one
-branch preserves the expansion inside it. A click can arrive without a prior
-hover, so align the cursor in both action handlers:
+branch preserves the expansion inside it:
 
 ```rust
 match msg {
     Msg::Expand(id, open) => {
         if open { state.open.insert(id); } else { state.open.remove(&id); }
-        state.cursor = Some(id);
     }
     Msg::Focus(id) => state.cursor = Some(id),
-    Msg::Inspect(id) => {
-        state.cursor = Some(id);
-        state.account = Some(id);
-    }
+    Msg::Inspect(id) => state.account = Some(id),
 }
 ```
+
+When a fold hides the cursor, the tree treats it as its nearest visible
+ancestor: that row is highlighted, and keys act and move from it. Storing the
+clicked key as the cursor too, as with [List](./list), is optional.
 
 Call `.children([])` for an empty or unloaded branch. On expansion your app
 can fetch its children, then declare the same key with the new rows.
 Use `.select_branches(true)` when a folder has its own detail view.
 
+## Custom rows
+
+`paint_item` draws each label. The tree still paints the indent, the
+disclosure marker and the row colors, so unstyled text follows the cursor and
+selection. A file browser picks its icon from `branch` and `open`:
+
+```rust
+Tree::new(files).paint_item(|_: &State, row| {
+    // Nerd Font glyphs. Without one, mark folders as `ls -F` does: "name/".
+    let icon = match (row.branch, row.open) {
+        (true, true) => "\u{f07c} ",  // open folder
+        (true, false) => "\u{f07b} ", // closed folder
+        (false, _) => "\u{f15b} ",    // file
+    };
+    Line::from(vec![Span::styled(icon, Color::Yellow), row.label.to_owned().into()])
+})
+```
+
+`TreeItemState` also carries `value`, `depth`, `focused`, `selected` and
+`disabled`, and the closure gets app state for anything else.
+
 ## Styling
 
-The tree uses the same inset surface and cursor contrast as [List](./list).
+The tree uses the same colors as [List](./list), derived the same way.
 Override colors with `.style(|theme| TreeStyle { selected_marker: theme.accent,
 ..TreeStyle::from_theme(theme) })`. `TreeStyle::fallback()` uses ANSI colors.
 
 ## Paint-only widget
 
+Like `ListWidget`, it never scrolls itself. `position_of` and `len` give
+the cursor's visible row and the row count, so you can keep it on screen:
+
 ```rust
+let tree = TreeWidget::new(&items, |id| state.open.contains(id));
+let cursor = state.cursor.as_ref().and_then(|id| tree.position_of(id));
+state.scroll = linear_nav::cursor_visible_offset(
+    tree.len(), area.height.into(), state.scroll, cursor,
+);
 frame.render_widget(
-    TreeWidget::new(&items, |id| state.open.contains(id))
+    tree.first_item(state.scroll)
         .focused_item(state.cursor.as_ref())
         .selected_item(state.account.as_ref())
         .focused(has_focus)
@@ -80,6 +108,8 @@ frame.render_widget(
     area,
 );
 ```
+
+`TreeWidget::paint_item` takes the same closure, without app state.
 
 ## Keyboard and mouse
 
@@ -95,6 +125,7 @@ frame.render_widget(
 ## Limits
 
 One selection, one line per row. A disabled branch hides its descendants.
+`paint_item` draws the label, not the indent or marker.
 Expansion is per branch; the app owns bulk changes. The default disclosure
 and leaf markers are fixed. Navigation projects visible nodes from live state.
 

@@ -15,6 +15,7 @@ use crate::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, MeasuredComponent,
         MouseButton, MouseKind, PaintCtx, PointerShape, PopupOptions, ScopeOptions,
     },
+    selection_indicator::{self, MarkerColors, MarkerGlyphs},
     text_width::display_width_u16,
     theme::resolve_style,
 };
@@ -109,80 +110,124 @@ impl<T> MenuItem<T> {
     }
 }
 
-/// Styles for the trigger, panel and its actions.
+/// Styles for the trigger, panel and its actions. The roles and their theme
+/// derivation match [`SelectStyle`](crate::SelectStyle), so an open menu and
+/// an open select share one tint ladder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuStyle {
-    /// Trigger and action text.
-    pub foreground: Color,
-    /// Trigger and popup fill.
-    pub background: Color,
-    /// Trigger with keyboard focus; open ancestor rows.
-    pub focused_background: Color,
-    /// Trigger under the pointer.
-    pub hovered_background: Color,
+    /// Trigger label color.
+    pub trigger_foreground: Color,
+    /// Trigger fill at rest.
+    pub trigger_background: Color,
+    /// Trigger fill while focused, which is also while the panel is open.
+    pub focused_trigger_background: Color,
+    /// Trigger fill while hovered.
+    pub hovered_trigger_background: Color,
+    /// Trigger indicator color.
+    pub indicator: Color,
+    /// Panel border color.
+    pub border: Color,
+    /// Panel fill.
+    pub panel_background: Color,
+    /// Ordinary action text color.
+    pub option_foreground: Color,
+    /// Highlighted action and open submenu text color.
+    pub focused_option_foreground: Color,
     /// Highlighted action fill.
-    pub focused_row_background: Color,
-    /// Shortcut hints and group labels.
+    pub focused_option_background: Color,
+    /// Fill of a row whose submenu is open, between the panel and the
+    /// highlighted action.
+    pub open_option_background: Color,
+    /// Checked marker color.
+    pub selected_marker: Color,
+    /// Unchecked marker color.
+    pub unselected_marker: Color,
+    /// Shortcut hints, group labels and separators.
     pub muted_foreground: Color,
-    /// Unavailable action text.
+    /// Destructive action text.
+    pub destructive: Color,
+    /// Disabled text and marker color.
     pub disabled_foreground: Color,
     /// Disabled trigger and action fill.
     pub disabled_background: Color,
-    /// Destructive action text.
-    pub destructive: Color,
-    /// Panel outline.
-    pub border: Color,
 }
 impl MenuStyle {
     /// Plain ANSI colors for a panel without a theme.
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
-            foreground: Color::Reset,
-            background: Color::Reset,
-            focused_background: Color::DarkGray,
-            hovered_background: Color::Blue,
-            focused_row_background: Color::Blue,
+            trigger_foreground: Color::White,
+            trigger_background: Color::Reset,
+            focused_trigger_background: Color::Reset,
+            hovered_trigger_background: Color::DarkGray,
+            indicator: Color::DarkGray,
+            border: Color::DarkGray,
+            panel_background: Color::Reset,
+            option_foreground: Color::Reset,
+            focused_option_foreground: Color::Black,
+            focused_option_background: Color::Cyan,
+            open_option_background: Color::DarkGray,
+            selected_marker: Color::LightGreen,
+            unselected_marker: Color::DarkGray,
             muted_foreground: Color::Gray,
+            destructive: Color::LightRed,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
-            destructive: Color::LightRed,
-            border: Color::Gray,
         }
     }
-    /// Resolve trigger and row colors from the theme's field.
+    /// Derive every menu color from `theme`, on Select's tint ladder.
     #[must_use]
-    pub fn from_theme(t: &Theme) -> Self {
-        let away = away_from(t.background);
-        let backdrop = blendable(t.background, t.surface);
-        let focused_background = dim(t.field, away, FIELD_FOCUS_SHIFT);
+    pub fn from_theme(theme: &Theme) -> Self {
+        let away = away_from(theme.background);
+        let backdrop = blendable(theme.background, theme.surface);
+        // The panel continues the focused trigger, as a select's does.
+        let panel_background = dim(theme.field, away, FIELD_FOCUS_SHIFT);
+        let focused_option_background = dim(panel_background, away, ROW_FOCUS_SHIFT);
         Self {
-            foreground: t.foreground,
-            background: t.field,
-            focused_background,
-            hovered_background: dim(t.field, away, FIELD_HOVER_SHIFT),
-            focused_row_background: dim(focused_background, away, ROW_FOCUS_SHIFT),
-            muted_foreground: t.muted_foreground,
-            disabled_foreground: dim(t.muted_foreground, backdrop, DISABLED_DIM),
-            disabled_background: dim(t.field, backdrop, DISABLED_DIM),
-            destructive: t.destructive,
-            border: t.border,
+            trigger_foreground: theme.foreground,
+            trigger_background: theme.field,
+            focused_trigger_background: panel_background,
+            hovered_trigger_background: dim(theme.field, away, FIELD_HOVER_SHIFT),
+            indicator: theme.muted_foreground,
+            border: theme.border,
+            panel_background,
+            option_foreground: theme.muted_foreground,
+            focused_option_foreground: theme.foreground,
+            focused_option_background,
+            open_option_background: dim(panel_background, focused_option_background, 50),
+            selected_marker: theme.primary,
+            unselected_marker: theme.muted_foreground,
+            muted_foreground: theme.muted_foreground,
+            destructive: theme.destructive,
+            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
+            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
         }
     }
-    fn resolve_trigger(self, focused: bool, hovered: bool, disabled: bool) -> Style {
+    const fn resolve_trigger(self, focused: bool, hovered: bool, disabled: bool) -> Color {
         if disabled {
-            return Style::default()
-                .fg(self.disabled_foreground)
-                .bg(self.disabled_background);
-        }
-        let bg = if hovered {
-            self.hovered_background
+            self.disabled_background
+        } else if hovered {
+            self.hovered_trigger_background
         } else if focused {
-            self.focused_background
+            self.focused_trigger_background
         } else {
-            self.background
+            self.trigger_background
+        }
+    }
+    const fn resolve_row(self, cursor: bool, open: bool, disabled: bool) -> Style {
+        let (foreground, background) = if disabled {
+            (self.disabled_foreground, self.disabled_background)
+        } else if cursor {
+            (
+                self.focused_option_foreground,
+                self.focused_option_background,
+            )
+        } else if open {
+            (self.focused_option_foreground, self.open_option_background)
+        } else {
+            (self.option_foreground, self.panel_background)
         };
-        Style::default().fg(self.foreground).bg(bg)
+        Style::new().fg(foreground).bg(background)
     }
 }
 
@@ -250,12 +295,116 @@ fn path<'a, T: PartialEq>(items: &'a [MenuItem<T>], key: &T) -> Vec<Level<'a, T>
     out
 }
 
+// One open column where it paints: hit-testing and paint share this geometry.
 #[derive(Debug)]
 struct Column<'a, T> {
     area: Rect,
     level: &'a Level<'a, T>,
+    depth: usize,
     offset: usize,
     deepest: bool,
+}
+
+impl<'a, T> Column<'a, T> {
+    /// The action under `pos`, or the parent when the title row is the back
+    /// link (`true`).
+    fn hit(&self, pos: Position) -> Option<(&'a MenuItem<T>, bool)> {
+        if !self.area.contains(pos) {
+            return None;
+        }
+        if pos.y == self.area.y {
+            return self.level.parent.map(|p| (p, true));
+        }
+        if !Block::bordered().inner(self.area).contains(pos) {
+            return None;
+        }
+        let item = self
+            .level
+            .items
+            .get(self.offset + usize::from(pos.y - self.area.y - 1))?;
+        item.enabled().then_some((item, false))
+    }
+
+    fn render(&self, style: MenuStyle, buf: &mut Buffer) {
+        let panel = Style::new()
+            .fg(style.option_foreground)
+            .bg(style.panel_background);
+        let muted = panel.fg(style.muted_foreground);
+        Clear.render(self.area, buf);
+        let mut block = Block::bordered()
+            .style(panel)
+            .border_style(panel.fg(style.border));
+        if let Some(parent) = self.level.parent {
+            block = block.title(Span::styled(
+                format!(" < {} ", parent.label),
+                panel.fg(style.focused_option_foreground),
+            ));
+        }
+        let inner = block.inner(self.area);
+        block.render(self.area, buf);
+        for (row, (i, item)) in inner
+            .rows()
+            .zip(self.level.items.iter().enumerate().skip(self.offset))
+        {
+            if item.value.is_none() {
+                if item.label.is_empty() {
+                    Line::styled("─".repeat(usize::from(row.width)), muted).render(row, buf);
+                } else {
+                    Line::styled(format!(" {}", item.label), muted).render(row, buf);
+                }
+                continue;
+            }
+            let enabled = item.enabled();
+            let active = i == self.level.current;
+            let mut color = style.resolve_row(active && self.deepest, active, !enabled);
+            if item.destructive && enabled {
+                color = color.fg(style.destructive);
+            }
+            buf.set_style(row, color);
+            let hint = if item.children.is_none() {
+                item.hint.as_str()
+            } else {
+                ">"
+            };
+            let reserve = display_width_u16(hint).saturating_add(2);
+            let show = reserve < row.width
+                && (item.children.is_some()
+                    || display_width_u16(&item.label).saturating_add(reserve) < row.width);
+            let mut label = row;
+            if show {
+                label.width -= reserve;
+                let mut right = row;
+                right.width -= 1;
+                Line::styled(hint, if active || !enabled { color } else { muted })
+                    .right_aligned()
+                    .render(right, buf);
+            }
+            if label.width > 1 {
+                label.x += 1;
+                label.width -= 1;
+            }
+            if let Some(checked) = item.checked {
+                let marker = selection_indicator::color(
+                    !enabled,
+                    checked,
+                    MarkerColors {
+                        disabled: style.disabled_foreground,
+                        selected: style.selected_marker,
+                        unselected: style.unselected_marker,
+                    },
+                );
+                Span::styled(
+                    MarkerGlyphs::radio().marker(checked),
+                    Style::new().fg(marker),
+                )
+                .render(label, buf);
+                let skip = label.width.min(2);
+                label.x += skip;
+                label.width -= skip;
+            }
+            Span::raw(&item.label).render(label, buf);
+        }
+    }
 }
 
 /// Paint just the open panel, without the button or popup policy. The active
@@ -265,7 +414,6 @@ struct Column<'a, T> {
 pub struct MenuWidget<'a, T> {
     levels: Vec<Level<'a, T>>,
     style: MenuStyle,
-    offsets: &'a [usize],
 }
 
 impl<'a, T: PartialEq> MenuWidget<'a, T> {
@@ -275,7 +423,6 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
         Self {
             levels: path(items, cursor),
             style: MenuStyle::fallback(),
-            offsets: &[],
         }
     }
     /// Take panel colors from a theme.
@@ -301,30 +448,33 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
         }
         (first, width)
     }
-    fn placement(&self, trigger: Rect, bounds: Rect) -> Option<Rect> {
+    // Placement needs only an anchor rect, not the trigger that opened it.
+    fn placement(&self, anchor: Rect, bounds: Rect) -> Option<Rect> {
         let (first, width) = self.fit(bounds.width);
         if width < 3 {
             return None;
         }
-        let above = trigger.y.saturating_sub(bounds.y);
-        let below = bounds.bottom().saturating_sub(trigger.bottom());
+        let above = anchor.y.saturating_sub(bounds.y);
+        let below = bounds.bottom().saturating_sub(anchor.bottom());
         let desired = self.levels.iter().skip(first).map(Level::height).max()?;
         let height = desired.min(above.max(below));
         if height < 3 {
             return None;
         }
         let y = if below >= height {
-            trigger.bottom()
+            anchor.bottom()
         } else {
-            trigger.y - height
+            anchor.y - height
         };
         Some(Rect::new(
-            trigger.x.clamp(bounds.x, bounds.right() - width),
+            anchor.x.clamp(bounds.x, bounds.right() - width),
             y,
             width,
             height,
         ))
     }
+    // Each column is only as tall as its own items, so the panel's rect can
+    // hold uncovered cells beneath a shorter column.
     fn columns(&self, area: Rect) -> impl Iterator<Item = Column<'_, T>> {
         let (first, _) = self.fit(area.width);
         let mut x = area.x;
@@ -332,115 +482,30 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
             .iter()
             .enumerate()
             .skip(first)
-            .map(move |(i, level)| {
+            .map(move |(depth, level)| {
                 let width = level.width().min(area.width);
                 let rect = Rect::new(x, area.y, width, area.height.min(level.height()));
                 x = x.saturating_add(width);
-                let offset = self.offsets.get(i).copied().unwrap_or_else(|| {
-                    linear_nav::cursor_visible_offset(
-                        level.items.len(),
-                        usize::from(area.height.saturating_sub(2)),
-                        0,
-                        Some(level.current),
-                    )
-                });
                 Column {
                     area: rect,
                     level,
-                    offset,
-                    deepest: i + 1 == self.levels.len(),
+                    depth,
+                    offset: linear_nav::cursor_visible_offset(
+                        level.items.len(),
+                        usize::from(rect.height.saturating_sub(2)),
+                        0,
+                        Some(level.current),
+                    ),
+                    deepest: depth + 1 == self.levels.len(),
                 }
             })
-    }
-    fn hit(&self, area: Rect, pos: Position) -> Option<(&MenuItem<T>, bool)> {
-        let col = self.columns(area).find(|c| c.area.contains(pos))?;
-        if pos.y == area.y {
-            return col.level.parent.map(|p| (p, true));
-        }
-        if !Block::bordered().inner(col.area).contains(pos) {
-            return None;
-        }
-        let item = col
-            .level
-            .items
-            .get(col.offset + usize::from(pos.y - area.y - 1))?;
-        item.enabled().then_some((item, false))
     }
 }
 
 impl<T: PartialEq> Widget for MenuWidget<'_, T> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        let style = self.style;
-        let panel = style.resolve_trigger(false, false, false);
-        let muted = panel.fg(style.muted_foreground);
         for col in self.columns(area) {
-            Clear.render(col.area, buf);
-            let mut block = Block::bordered()
-                .style(panel)
-                .border_style(panel.fg(style.border));
-            if let Some(parent) = col.level.parent {
-                block = block.title(Span::styled(format!(" < {} ", parent.label), panel));
-            }
-            let inner = block.inner(col.area);
-            block.render(col.area, buf);
-            for (row, (i, item)) in inner
-                .rows()
-                .zip(col.level.items.iter().enumerate().skip(col.offset))
-            {
-                if item.value.is_none() {
-                    if item.label.is_empty() {
-                        Line::styled("─".repeat(usize::from(row.width)), muted).render(row, buf);
-                    } else {
-                        Line::styled(format!(" {}", item.label), muted).render(row, buf);
-                    }
-                    continue;
-                }
-                let active = i == col.level.current;
-                let mut color = style.resolve_trigger(active, false, !item.enabled());
-                if active && col.deepest {
-                    color = color.bg(style.focused_row_background);
-                }
-                if item.destructive && item.enabled() {
-                    color = color.fg(style.destructive);
-                }
-                buf.set_style(row, color);
-                let hint = if item.children.is_none() {
-                    item.hint.as_str()
-                } else {
-                    ">"
-                };
-                let reserve = display_width_u16(hint).saturating_add(2);
-                let show = reserve < row.width
-                    && (item.children.is_some()
-                        || display_width_u16(&item.label).saturating_add(reserve) < row.width);
-                let mut label = row;
-                if show {
-                    label.width -= reserve;
-                    let mut right = row;
-                    right.width -= 1;
-                    Line::styled(
-                        hint,
-                        if active || !item.enabled() {
-                            color
-                        } else {
-                            muted
-                        },
-                    )
-                    .right_aligned()
-                    .render(right, buf);
-                }
-                if label.width > 1 {
-                    label.x += 1;
-                    label.width -= 1;
-                }
-                if let Some(checked) = item.checked {
-                    Span::raw(if checked { "● " } else { "○ " }).render(label, buf);
-                    let skip = label.width.min(2);
-                    label.x += skip;
-                    label.width -= skip;
-                }
-                Span::raw(&item.label).render(label, buf);
-            }
+            col.render(self.style, buf);
         }
     }
 }
@@ -604,39 +669,55 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             return;
         };
         let widget = MenuWidget::new(&self.items, &key);
-        let Some(area) = widget.placement(trigger, bounds) else {
+        let Some(panel) = widget.placement(trigger, bounds) else {
             return;
         };
+        let style = resolve_style(self.style.as_deref(), ctx.theme, MenuStyle::from_theme);
+        let columns = widget.columns(panel).map(|col| {
+            (
+                col.area,
+                PanelColumn {
+                    items: Rc::clone(&self.items),
+                    read: Rc::clone(read),
+                    anchor: trigger,
+                    bounds,
+                    panel,
+                    depth: col.depth,
+                    offset: col.offset,
+                    parents: Vec::new(),
+                    change: Rc::clone(change),
+                    select: Rc::clone(select),
+                    style,
+                },
+            )
+        });
         let dismiss = Rc::clone(change);
-        let panel = Panel {
-            items: Rc::clone(&self.items),
-            offsets: Vec::new(),
-            parents: Vec::new(),
-            trigger,
-            bounds,
-            read: Rc::clone(read),
-            change: Rc::clone(change),
-            select: Rc::clone(select),
-            style: resolve_style(self.style.as_deref(), ctx.theme, MenuStyle::from_theme),
-        };
-        ctx.popup(
-            "panel",
-            area,
+        declare_columns(
+            ctx,
+            columns.collect::<Vec<_>>().into_iter(),
             PopupOptions::default().on_dismiss(move || dismiss(None)),
-            move |ctx| {
-                ctx.component("actions", panel, ctx.area());
-            },
         );
     }
     fn paint(&mut self, ctx: &mut PaintCtx<'_, S>) {
         let style = resolve_style(self.style.as_deref(), ctx.theme, MenuStyle::from_theme);
-        let color = style.resolve_trigger(ctx.focused(), ctx.hovered(), self.disabled);
+        let background = style.resolve_trigger(ctx.focused(), ctx.hovered(), self.disabled);
+        let (label, indicator) = if self.disabled {
+            (style.disabled_foreground, style.disabled_foreground)
+        } else {
+            (style.trigger_foreground, style.indicator)
+        };
         if self.active() && ctx.hovered() {
             ctx.set_pointer_shape(PointerShape::Pointer);
         }
         let area = fixed_height(ctx.area(), 1);
-        ctx.widget(Block::default().style(color), area);
-        ctx.widget(Line::styled(format!(" {} ▾ ", self.label), color), area);
+        ctx.widget(Block::default().style(Style::new().bg(background)), area);
+        ctx.widget(
+            Line::from(vec![
+                Span::styled(format!(" {} ", self.label), Style::new().fg(label)),
+                Span::styled("▾", Style::new().fg(indicator)),
+            ]),
+            area,
+        );
     }
     fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
         if !self.active() {
@@ -725,20 +806,45 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
     }
 }
 
-// The popup takes pointer events only. Keyboard focus stays with the button.
-struct Panel<T, S, M> {
+// Each column is its own popup, nested in the one before it. A press inside
+// any column stays inside the outermost popup, so it does not dismiss; the
+// uncovered cells beneath a shorter column belong to whatever shows there.
+fn declare_columns<T: Clone + PartialEq + 'static, S: 'static, M: 'static>(
+    ctx: &mut DeclareCtx<'_, S, M>,
+    mut columns: std::vec::IntoIter<(Rect, PanelColumn<T, S, M>)>,
+    options: PopupOptions<M>,
+) {
+    let Some((area, column)) = columns.next() else {
+        return;
+    };
+    ctx.popup("panel", area, options, move |ctx| {
+        ctx.component("actions", column, ctx.area());
+        declare_columns(ctx, columns, PopupOptions::default());
+    });
+}
+
+// One column of the open panel. It takes pointer events only; keyboard focus
+// stays with the button.
+struct PanelColumn<T, S, M> {
     items: Rc<[MenuItem<T>]>,
     read: ReadFn<S, T>,
-    trigger: Rect,
+    anchor: Rect,
     bounds: Rect,
-    offsets: Vec<usize>,
+    // The whole panel: every column's geometry derives from it.
+    panel: Rect,
+    depth: usize,
+    offset: usize,
+    // The open submenus as declared: the highlighted key of every level but
+    // the deepest.
     parents: Vec<Option<T>>,
     change: ChangeFn<T, M>,
     select: Rc<dyn Fn(T) -> M>,
     style: MenuStyle,
 }
-// One hold per column: the wheel can move a viewport independently of the
-// cursor. A new highlighted item or changed list releases that column's hold.
+// The wheel can move a column's viewport independently of its cursor. A new
+// highlighted item or changed list releases the hold. Not `WheelHold`: that
+// anchors on `ListItem` rows and settles through a `RowViewport` with an
+// app-bound offset, while a column has keyless rows and no bound offset.
 #[derive(Clone)]
 struct View<T> {
     cursor: Option<T>,
@@ -746,10 +852,37 @@ struct View<T> {
     offset: usize,
     held: bool,
 }
+impl<T> Default for View<T> {
+    fn default() -> Self {
+        Self {
+            cursor: None,
+            len: 0,
+            offset: 0,
+            held: false,
+        }
+    }
+}
 
-impl<T: Clone + PartialEq + 'static, S, M> Panel<T, S, M> {
-    fn hover(&self, item: &MenuItem<T>, panel: &MenuWidget<'_, T>, area: Rect) -> EventResult<M> {
-        if self.parents.contains(&item.value) {
+impl<T: Clone + PartialEq + 'static, S, M> PanelColumn<T, S, M> {
+    // This column as declared, or `None` once the live path no longer matches
+    // the declared one: a column in the same rect may now show other actions.
+    fn column<'w>(&self, widget: &'w MenuWidget<'_, T>) -> Option<Column<'w, T>> {
+        if widget.levels.len() != self.parents.len() + 1
+            || widget
+                .levels
+                .iter()
+                .zip(&self.parents)
+                .any(|(l, key)| l.items[l.current].value != *key)
+        {
+            return None;
+        }
+        let mut col = widget.columns(self.panel).find(|c| c.depth == self.depth)?;
+        col.offset = self.offset;
+        Some(col)
+    }
+    fn hover(&self, item: &MenuItem<T>, panel: &MenuWidget<'_, T>) -> EventResult<M> {
+        let current = |l: &Level<'_, T>| l.items[l.current].value == item.value;
+        if panel.levels[..panel.levels.len() - 1].iter().any(current) {
             return EventResult::Consumed;
         }
         // Never replace the hovered column under a stationary pointer on a
@@ -761,61 +894,49 @@ impl<T: Clone + PartialEq + 'static, S, M> Panel<T, S, M> {
             .and_then(|child| child.value.as_ref())
         {
             let next = MenuWidget::new(&self.items, key);
-            if let Some(rect) = next.placement(self.trigger, self.bounds)
-                && rect.x == area.x
-                && rect.y == area.y
-                && next.fit(rect.width).0 == panel.fit(area.width).0
+            if let Some(rect) = next.placement(self.anchor, self.bounds)
+                && rect.x == self.panel.x
+                && rect.y == self.panel.y
+                && next.fit(rect.width).0 == panel.fit(self.panel.width).0
             {
                 return EventResult::Emit((self.change)(Some(key.clone())));
             }
         }
-        if panel
-            .levels
-            .last()
-            .is_some_and(|l| l.items[l.current].value == item.value)
-        {
+        if panel.levels.last().is_some_and(current) {
             EventResult::Consumed
         } else {
             EventResult::Emit((self.change)(item.value.clone()))
         }
     }
 }
-impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Panel<T, S, M> {
+impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for PanelColumn<T, S, M> {
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
         let Some(key) = (self.read)(ctx.state()) else {
             return;
         };
         let levels = path(&self.items, &key);
+        let Some(level) = levels.get(self.depth) else {
+            return;
+        };
+        let len = level.items.len();
+        let current = &level.items[level.current].value;
         let capacity = usize::from(ctx.area().height.saturating_sub(2));
-        let views = ctx.transient::<Vec<View<T>>>();
-        views.truncate(levels.len());
-        for (i, level) in levels.iter().enumerate() {
-            let len = level.items.len();
-            let current = &level.items[level.current].value;
-            let previous = views.get(i);
-            let held = previous.is_some_and(|v| v.held && v.cursor == *current && v.len == len);
-            let offset = linear_nav::cursor_visible_offset(
-                len,
-                capacity,
-                previous.map_or(0, |v| v.offset),
-                (!held).then_some(level.current),
-            );
-            let view = View {
-                cursor: current.clone(),
-                len,
-                offset,
-                held,
-            };
-            if i == views.len() {
-                views.push(view);
-            } else {
-                views[i] = view;
-            }
-            self.offsets.push(offset);
-        }
-        self.parents = levels
+        let view = ctx.transient::<View<T>>();
+        let held = view.held && view.cursor == *current && view.len == len;
+        self.offset = linear_nav::cursor_visible_offset(
+            len,
+            capacity,
+            view.offset,
+            (!held).then_some(level.current),
+        );
+        *view = View {
+            cursor: current.clone(),
+            len,
+            offset: self.offset,
+            held,
+        };
+        self.parents = levels[..levels.len() - 1]
             .iter()
-            .take(levels.len().saturating_sub(1))
             .map(|l| l.items[l.current].value.clone())
             .collect();
     }
@@ -823,15 +944,15 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Panel<T, S, M> {
         let Some(key) = (self.read)(ctx.state()) else {
             return;
         };
-        let mut panel = MenuWidget::new(&self.items, &key).style(self.style);
-        panel.offsets = &self.offsets;
-        if ctx
-            .hover_position()
-            .is_some_and(|p| panel.hit(ctx.area(), p).is_some())
-        {
+        let widget = MenuWidget::new(&self.items, &key);
+        let Some(col) = self.column(&widget) else {
+            return;
+        };
+        if ctx.hover_position().is_some_and(|p| col.hit(p).is_some()) {
             ctx.set_pointer_shape(PointerShape::Pointer);
         }
-        ctx.widget(panel, ctx.area());
+        let style = self.style;
+        ctx.with_buffer(col.area, |_, buf| col.render(style, buf));
     }
     fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
         let Event::Mouse(m) = event else {
@@ -840,48 +961,31 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Panel<T, S, M> {
         let Some(key) = (self.read)(state) else {
             return EventResult::Consumed;
         };
-        let mut panel = MenuWidget::new(&self.items, &key);
-        // A live path change may have replaced a column in the same rect.
+        let panel = MenuWidget::new(&self.items, &key);
         // Do not run an action from either path until it has been declared.
-        if panel.levels.len() != self.offsets.len()
-            || panel
-                .levels
-                .iter()
-                .zip(&self.parents)
-                .any(|(l, parent)| l.items[l.current].value != *parent)
-        {
+        let Some(col) = self.column(&panel) else {
             return EventResult::Consumed;
-        }
-        panel.offsets = &self.offsets;
-        let area = ctx.area();
-        let pos = Position::new(m.column, m.row);
+        };
         if let MouseKind::Scroll(dir) = m.kind {
-            let first = panel.fit(area.width).0;
-            if let Some((index, col)) = panel
-                .columns(area)
-                .enumerate()
-                .find(|(_, col)| col.area.contains(pos))
-            {
-                let view = &mut ctx.transient::<Vec<View<T>>>()[first + index];
-                if let Some(next) = linear_nav::wheel_offset(
-                    view.len,
-                    usize::from(col.area.height.saturating_sub(2)),
-                    view.offset,
-                    dir,
-                    SCROLL_STEP,
-                ) {
-                    view.offset = next;
-                    view.held = true;
-                }
+            let view = ctx.transient::<View<T>>();
+            if let Some(next) = linear_nav::wheel_offset(
+                view.len,
+                usize::from(col.area.height.saturating_sub(2)),
+                view.offset,
+                dir,
+                SCROLL_STEP,
+            ) {
+                view.offset = next;
+                view.held = true;
             }
             return EventResult::Consumed;
         }
-        let hit = panel.hit(area, pos);
+        let hit = col.hit(Position::new(m.column, m.row));
         let target = hit.map(|(i, back)| (i.value.clone(), back));
         match m.kind {
             MouseKind::Moved => {
                 if let Some((item, false)) = hit {
-                    return self.hover(item, &panel, area);
+                    return self.hover(item, &panel);
                 }
             }
             MouseKind::Down(MouseButton::Left) => PressedItem::press(ctx, target),
@@ -942,7 +1046,7 @@ mod tests {
                 c.area(),
             );
         });
-        assert_eq!(d.cell(1, 0).fg, colors.foreground);
+        assert_eq!(d.cell(1, 0).fg, colors.trigger_foreground);
         assert_eq!(d.event(key(KeyCode::Enter), &()), EventResult::Ignored);
         let items = entries();
         assert_eq!(MenuWidget::new(&items, &1).style, colors);
@@ -1009,6 +1113,109 @@ mod tests {
             d.event(mouse(MouseKind::Up(MouseButton::Left), 33, 3), &Some(6)),
             EventResult::Emit(_)
         ));
+    }
+
+    // App content under the menu that answers hover with its own message.
+    struct Probe;
+    impl Component<Option<u8>, Msg> for Probe {
+        fn declare(&mut self, _: &mut DeclareCtx<'_, Option<u8>, Msg>) {}
+        fn handle_event(
+            &mut self,
+            e: &Event,
+            _: &Option<u8>,
+            _: &mut EventCtx<'_>,
+        ) -> EventResult<Msg> {
+            match e {
+                Event::Mouse(m) if m.kind == MouseKind::Moved => EventResult::Emit(Msg::Run(99)),
+                _ => EventResult::Ignored,
+            }
+        }
+    }
+
+    #[test]
+    fn cells_beneath_a_shorter_column_belong_to_the_app() {
+        // The panel spans the tallest column; Email's column is two rows
+        // shorter, so the app shows through at (35, 5) and must act like it.
+        let draw = |c: &mut DeclareCtx<'_, Option<u8>, Msg>| {
+            c.component("app", Probe, c.area());
+            draw(c);
+        };
+        let mut d = Driver::new(48, 9);
+        d.render(&Some(4), draw);
+        assert!(d.row(4).contains("Share    > │└"));
+        assert_eq!(d.cell(35, 5).symbol(), " ");
+        assert_eq!(
+            d.event(mouse(MouseKind::Moved, 35, 5), &Some(4)),
+            EventResult::Emit(Msg::Run(99)),
+            "hover reaches what is visibly there"
+        );
+        assert_eq!(
+            d.event(mouse(MouseKind::Down(MouseButton::Left), 35, 5), &Some(4)),
+            EventResult::Emit(Msg::Focus(None)),
+            "a press there is outside the menu"
+        );
+        d.event(mouse(MouseKind::Up(MouseButton::Left), 35, 5), &None);
+        // A press in a nested column is still inside the menu.
+        d.render(&Some(4), draw);
+        assert_eq!(
+            d.event(mouse(MouseKind::Down(MouseButton::Left), 35, 3), &Some(4)),
+            EventResult::Consumed
+        );
+        assert_eq!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 35, 3), &Some(4)),
+            EventResult::Emit(Msg::Run(4))
+        );
+    }
+
+    #[test]
+    fn open_trigger_and_panel_share_selects_tint_ladder() {
+        let items = [
+            MenuItem::new(1, "File").submenu([
+                MenuItem::new(3, "Share"),
+                MenuItem::new(4, "Mail").checked(true),
+            ]),
+            MenuItem::new(2, "Print"),
+        ];
+        let light = Theme::adaptive(Color::White, Color::Black, None);
+        for theme in [Theme::default_dark(), light, Theme::terminal()] {
+            let select = crate::SelectStyle::from_theme(&theme);
+            let mut d = Driver::new(40, 8);
+            d.render(&Some(3), |c| {
+                let style = MenuStyle::from_theme(&theme);
+                let menu = Menu::new("More", items.clone())
+                    .item_focus(|s: &Option<u8>| *s, Msg::Focus)
+                    .on_select(Msg::Run)
+                    .style(move |_| style);
+                c.component("menu", menu, Rect::new(1, 1, 8, 1));
+            });
+            let name = theme.name;
+            // Focus stays on the trigger while open: it and the panel read as
+            // one surface, exactly as an open select does.
+            assert_eq!(d.cell(2, 1).bg, select.panel_background, "{name} trigger");
+            assert_eq!(d.cell(1, 2).bg, select.panel_background, "{name} border");
+            let print = d.cell(3, 4);
+            assert_eq!(print.bg, select.panel_background, "{name} option");
+            assert_eq!(print.fg, select.option_foreground, "{name} option text");
+            let share = d.cell(17, 3);
+            assert_eq!(share.bg, select.focused_option_background, "{name} cursor");
+            assert_eq!(
+                share.fg, select.focused_option_foreground,
+                "{name} cursor text"
+            );
+            let file = d.cell(3, 3);
+            assert_eq!(
+                file.fg, select.focused_option_foreground,
+                "{name} open text"
+            );
+            let rungs = [print.bg, file.bg, share.bg].map(|c| crate::color::luminance(c).unwrap());
+            assert!(
+                (rungs[0] < rungs[1] && rungs[1] < rungs[2])
+                    || (rungs[0] > rungs[1] && rungs[1] > rungs[2]),
+                "{name}: an open parent sits between the panel and the cursor row"
+            );
+            assert_eq!(d.cell(17, 4).symbol(), "●");
+            assert_eq!(d.cell(17, 4).fg, select.selected_marker, "{name} marker");
+        }
     }
 
     #[test]
@@ -1129,12 +1336,9 @@ mod tests {
                 let mut buf = Buffer::empty(bounds);
                 MenuWidget::new(&entries, &4).render(panel, &mut buf);
                 let pos = Position::new(panel.right() - 2, panel.y + 1);
-                assert_eq!(widget.hit(panel, pos).and_then(|(i, _)| i.value), Some(4));
-                assert!(
-                    widget
-                        .hit(panel, Position::new(panel.right() - 1, panel.y + 1))
-                        .is_none()
-                );
+                let hit = |pos| widget.columns(panel).find_map(|c| c.hit(pos));
+                assert_eq!(hit(pos).and_then(|(i, _)| i.value), Some(4));
+                assert!(hit(Position::new(panel.right() - 1, panel.y + 1)).is_none());
             }
         }
     }

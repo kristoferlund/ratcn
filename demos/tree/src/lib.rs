@@ -3,8 +3,8 @@ use std::collections::BTreeSet;
 use ratatui::{
     buffer::Buffer,
     layout::{Constraint::*, Layout, Rect},
-    style::{Style, Stylize},
-    text::Line,
+    style::{Modifier, Style, Stylize},
+    text::{Line, Span},
     widgets::{Block, Paragraph, Widget},
 };
 use ratcn::{
@@ -26,7 +26,7 @@ const ACCOUNTS: [(u16, &str, &str, &str); 7] = [
 fn accounts() -> [TreeItem<u16>; 3] {
     let leaf = |i: usize| {
         let (id, name, ..) = ACCOUNTS[i];
-        TreeItem::new(id, format!("{id}  {name}"))
+        TreeItem::new(id, name)
     };
     [
         TreeItem::new(1000, "Assets").children([
@@ -78,7 +78,6 @@ impl App {
                 } else {
                     s.open.remove(&id);
                 }
-                s.cursor = id;
             }
             Msg::Inspect(id) => {
                 s.cursor = id;
@@ -151,7 +150,27 @@ impl demo_shared::Demo for App {
                 Tree::new(accounts())
                     .item_focus(|s: &State| Some(s.cursor), Msg::Cursor)
                     .expanded(|s, key| s.open.contains(key), Msg::Expand)
-                    .selection(|s| Some(s.account), Msg::Inspect),
+                    .selection(|s| Some(s.account), Msg::Inspect)
+                    .paint_item(|_, row| {
+                        // Nerd Font icons, which the browser demo bundles.
+                        let icon = match (row.branch, row.open, row.value / 1000) {
+                            (true, true, _) => "\u{f07c}",  // open folder
+                            (true, false, _) => "\u{f07b}", // closed folder
+                            (false, _, 1) => "\u{f19c}",    // asset: bank
+                            (false, _, 2) => "\u{f09d}",    // liability: card
+                            _ => "\u{f201}",                // revenue: chart
+                        };
+                        let number = if row.branch {
+                            String::new()
+                        } else {
+                            format!("{} ", row.value)
+                        };
+                        Line::from(vec![
+                            Span::raw(format!("{icon} ")),
+                            Span::styled(number, Style::default().add_modifier(Modifier::DIM)),
+                            Span::raw(row.label.to_owned()),
+                        ])
+                    }),
                 tree,
             );
         });
