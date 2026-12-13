@@ -1,10 +1,10 @@
 ---
-description: "Adjust seat counts and discounts in a live quote in a Ratatui application."
+description: "Adjust seat counts and discounts in a Ratatui application."
 ---
 
 # Slider
 
-Adjust a number within a range. Drag either thumb in the quote below,
+Adjust a number within a range. Drag either thumb below,
 or Tab between the controls and use the arrows for precise changes.
 
 <div class="ratcn-preview-window" style="--ratcn-preview-height: 370px">
@@ -15,7 +15,7 @@ or Tab between the controls and use the arrows for precise changes.
     <span class="ratcn-preview-url">cargo run -p slider</span>
   </div>
   <div class="ratcn-preview-body">
-    <iframe class="ratcn-component-preview-frame" src="../../../demos/slider-demo/index.html" title="Slider demo: calculate a subscription quote"></iframe>
+    <iframe class="ratcn-component-preview-frame" src="../../../demos/slider-demo/index.html" title="Slider demo: set seats and a discount"></iframe>
   </div>
 </div>
 
