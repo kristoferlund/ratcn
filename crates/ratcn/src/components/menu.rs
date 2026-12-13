@@ -303,9 +303,75 @@ struct Column<'a, T> {
     depth: usize,
     offset: usize,
     deepest: bool,
+    // Opened to the left of its parent, as every deeper column then prefers.
+    leftward: bool,
+    // The border column this submenu shares with its parent.
+    seam: Option<u16>,
+}
+
+// Box-drawing glyphs by the directions they connect: up, down, left, right.
+const JOINS: [(&str, u8); 11] = [
+    ("│", 0b0011),
+    ("─", 0b1100),
+    ("╭", 0b1010),
+    ("╮", 0b0110),
+    ("╰", 0b1001),
+    ("╯", 0b0101),
+    ("├", 0b1011),
+    ("┤", 0b0111),
+    ("┬", 0b1110),
+    ("┴", 0b1101),
+    ("┼", 0b1111),
+];
+fn join_bits(symbol: &str) -> u8 {
+    JOINS
+        .iter()
+        .find(|(g, _)| *g == symbol)
+        .map_or(0, |(_, b)| *b)
 }
 
 impl<'a, T> Column<'a, T> {
+    fn new(area: Rect, level: &'a Level<'a, T>, depth: usize, deepest: bool) -> Self {
+        Self {
+            area,
+            level,
+            depth,
+            offset: linear_nav::cursor_visible_offset(
+                level.items.len(),
+                usize::from(area.height.saturating_sub(2)),
+                0,
+                Some(level.current),
+            ),
+            deepest,
+            leftward: false,
+            seam: None,
+        }
+    }
+
+    // The submenu of this column's current row: its first row level with
+    // that row and its border over this column's, shifted up to stay in
+    // `bounds` and opened leftward when the right has no room.
+    fn submenu(&self, level: &'a Level<'a, T>, depth: usize, bounds: Rect, deepest: bool) -> Self {
+        let width = level.width().min(bounds.width);
+        let height = level.height().min(bounds.height);
+        let row = u16::try_from(self.level.current.saturating_sub(self.offset))
+            .unwrap_or(u16::MAX)
+            .min(self.area.height.saturating_sub(3));
+        let y = (self.area.y + row)
+            .min(bounds.bottom() - height)
+            .max(bounds.y);
+        let right = self.area.right() - 1;
+        let left = (self.area.x + 1).saturating_sub(width);
+        let fits_right = right.saturating_add(width) <= bounds.right();
+        let fits_left = self.area.x + 1 >= bounds.x.saturating_add(width);
+        let leftward = fits_left && (self.leftward || !fits_right);
+        let x = if leftward { left } else { right }.clamp(bounds.x, bounds.right() - width);
+        let mut col = Self::new(Rect::new(x, y, width, height), level, depth, deepest);
+        col.leftward = leftward;
+        col.seam = Some(if leftward { x + width - 1 } else { x });
+        col
+    }
+
     /// The action under `pos`, or the parent when the title row is the back
     /// link (`true`).
     fn hit(&self, pos: Position) -> Option<(&'a MenuItem<T>, bool)> {
@@ -330,6 +396,15 @@ impl<'a, T> Column<'a, T> {
             .fg(style.option_foreground)
             .bg(style.panel_background);
         let muted = panel.fg(style.muted_foreground);
+        // Where this border covers its parent's, keep both lines joined.
+        let seam = self
+            .seam
+            .into_iter()
+            .flat_map(|x| self.area.rows().map(move |r| (x, r.y)));
+        let under: Vec<_> = seam
+            .filter_map(|(x, y)| Some((x, y, join_bits(buf.cell((x, y))?.symbol()))))
+            .filter(|&(.., bits)| bits != 0)
+            .collect();
         Clear.render(self.area, buf);
         let mut block = Block::bordered()
             .border_type(BorderType::Rounded)
@@ -402,6 +477,15 @@ impl<'a, T> Column<'a, T> {
             }
             Span::raw(&item.label).render(label, buf);
         }
+        for (x, y, bits) in under {
+            if let Some(cell) = buf.cell_mut((x, y))
+                && let Some((glyph, _)) = JOINS
+                    .iter()
+                    .find(|(_, b)| *b == bits | join_bits(cell.symbol()))
+            {
+                cell.set_symbol(glyph);
+            }
+        }
     }
 }
 
@@ -432,12 +516,14 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
         self.style = style;
         self
     }
-    // Fit whole columns, clipping only if the deepest cannot fit on its own.
+    // Fit whole columns, each overlapping the one before by its border, and
+    // clip only if the deepest cannot fit on its own. Returns the first
+    // shown level.
     fn fit(&self, available: u16) -> (usize, u16) {
         let mut width = 0;
         let mut first = self.levels.len();
         for (i, level) in self.levels.iter().enumerate().rev() {
-            let next = level.width();
+            let next = level.width() - u16::from(width > 0);
             if width > 0 && next > available - width {
                 break;
             }
@@ -446,17 +532,15 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
         }
         (first, width)
     }
-    // Placement needs only an anchor rect, not the trigger that opened it.
-    fn placement(&self, anchor: Rect, bounds: Rect) -> Option<Rect> {
+    // The first shown column, below `anchor` or above it when only that side
+    // has room. Placement needs only an anchor rect, not the trigger.
+    fn root(&self, anchor: Rect, bounds: Rect) -> Option<Column<'_, T>> {
         let (first, width) = self.fit(bounds.width);
-        if width < 3 {
-            return None;
-        }
+        let level = self.levels.get(first)?;
         let above = anchor.y.saturating_sub(bounds.y);
         let below = bounds.bottom().saturating_sub(anchor.bottom());
-        let desired = self.levels.iter().skip(first).map(Level::height).max()?;
-        let height = desired.min(above.max(below));
-        if height < 3 {
+        let height = level.height().min(above.max(below));
+        if width < 3 || height < 3 {
             return None;
         }
         let y = if below >= height {
@@ -464,52 +548,33 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
         } else {
             anchor.y - height
         };
-        Some(Rect::new(
-            anchor.x.clamp(bounds.x, bounds.right() - width),
-            y,
-            width,
-            height,
+        let width = level.width().min(bounds.width);
+        let x = anchor.x.clamp(bounds.x, bounds.right() - width);
+        let deepest = first + 1 == self.levels.len();
+        Some(Column::new(
+            Rect::new(x, y, width, height),
+            level,
+            first,
+            deepest,
         ))
     }
-    // Each column is only as tall as its own items, so the panel's rect can
-    // hold uncovered cells beneath a shorter column. A panel `above` its
-    // trigger aligns columns to its bottom edge, so the root stays adjacent.
-    fn columns(&self, area: Rect, above: bool) -> impl Iterator<Item = Column<'_, T>> {
-        let (first, _) = self.fit(area.width);
-        let mut x = area.x;
-        self.levels
-            .iter()
-            .enumerate()
-            .skip(first)
-            .map(move |(depth, level)| {
-                let width = level.width().min(area.width);
-                let height = area.height.min(level.height());
-                let y = if above {
-                    area.bottom() - height
-                } else {
-                    area.y
-                };
-                let rect = Rect::new(x, y, width, height);
-                x = x.saturating_add(width);
-                Column {
-                    area: rect,
-                    level,
-                    depth,
-                    offset: linear_nav::cursor_visible_offset(
-                        level.items.len(),
-                        usize::from(rect.height.saturating_sub(2)),
-                        0,
-                        Some(level.current),
-                    ),
-                    deepest: depth + 1 == self.levels.len(),
-                }
-            })
+    // Every shown column, each submenu level with the row that opened it.
+    fn columns(&self, anchor: Rect, bounds: Rect) -> Vec<Column<'_, T>> {
+        let mut out: Vec<Column<'_, T>> = self.root(anchor, bounds).into_iter().collect();
+        while let Some(parent) = out.last()
+            && let Some(level) = self.levels.get(parent.depth + 1)
+        {
+            let depth = parent.depth + 1;
+            let next = parent.submenu(level, depth, bounds, depth + 1 == self.levels.len());
+            out.push(next);
+        }
+        out
     }
 }
 
 impl<T: PartialEq> Widget for MenuWidget<'_, T> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        for col in self.columns(area, false) {
+        for col in self.columns(Rect::new(area.x, area.y, 0, 0), area) {
             col.render(self.style, buf);
         }
     }
@@ -674,32 +739,27 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             return;
         };
         let widget = MenuWidget::new(&self.items, &key);
-        let Some(panel) = widget.placement(trigger, bounds) else {
+        let Some(first) = widget.root(trigger, bounds) else {
             return;
         };
         let style = resolve_style(self.style.as_deref(), ctx.theme, MenuStyle::from_theme);
-        let columns = widget.columns(panel, panel.y < trigger.y).map(|col| {
-            (
-                col.area,
-                PanelColumn {
-                    items: Rc::clone(&self.items),
-                    read: Rc::clone(read),
-                    anchor: trigger,
-                    bounds,
-                    panel,
-                    depth: col.depth,
-                    offset: col.offset,
-                    parents: Vec::new(),
-                    change: Rc::clone(change),
-                    select: Rc::clone(select),
-                    style,
-                },
-            )
-        });
+        let column = PanelColumn {
+            items: Rc::clone(&self.items),
+            read: Rc::clone(read),
+            bounds,
+            area: first.area,
+            leftward: false,
+            seam: None,
+            depth: first.depth,
+            offset: first.offset,
+            parents: Vec::new(),
+            change: Rc::clone(change),
+            select: Rc::clone(select),
+            style,
+        };
         let dismiss = Rc::clone(change);
-        declare_columns(
+        column.open(
             ctx,
-            columns.collect::<Vec<_>>().into_iter(),
             PopupOptions::default().on_dismiss(move || dismiss(None)),
         );
     }
@@ -811,32 +871,15 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
     }
 }
 
-// Each column is its own popup, nested in the one before it. A press inside
-// any column stays inside the outermost popup, so it does not dismiss; the
-// uncovered cells beneath a shorter column belong to whatever shows there.
-fn declare_columns<T: Clone + PartialEq + 'static, S: 'static, M: 'static>(
-    ctx: &mut DeclareCtx<'_, S, M>,
-    mut columns: std::vec::IntoIter<(Rect, PanelColumn<T, S, M>)>,
-    options: PopupOptions<M>,
-) {
-    let Some((area, column)) = columns.next() else {
-        return;
-    };
-    ctx.popup("panel", area, options, move |ctx| {
-        ctx.component("actions", column, ctx.area());
-        declare_columns(ctx, columns, PopupOptions::default());
-    });
-}
-
 // One column of the open panel. It takes pointer events only; keyboard focus
 // stays with the button.
 struct PanelColumn<T, S, M> {
     items: Rc<[MenuItem<T>]>,
     read: ReadFn<S, T>,
-    anchor: Rect,
     bounds: Rect,
-    // The whole panel: every column's geometry derives from it.
-    panel: Rect,
+    area: Rect,
+    leftward: bool,
+    seam: Option<u16>,
     depth: usize,
     offset: usize,
     // The open submenus as declared: the highlighted key of every level but
@@ -868,7 +911,7 @@ impl<T> Default for View<T> {
     }
 }
 
-impl<T: Clone + PartialEq + 'static, S, M> PanelColumn<T, S, M> {
+impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> PanelColumn<T, S, M> {
     // This column as declared, or `None` once the live path no longer matches
     // the declared one: a column in the same rect may now show other actions.
     fn column<'w>(&self, widget: &'w MenuWidget<'_, T>) -> Option<Column<'w, T>> {
@@ -881,11 +924,23 @@ impl<T: Clone + PartialEq + 'static, S, M> PanelColumn<T, S, M> {
         {
             return None;
         }
-        let mut col = widget
-            .columns(self.panel, self.panel.y < self.anchor.y)
-            .find(|c| c.depth == self.depth)?;
-        col.offset = self.offset;
-        Some(col)
+        Some(Column {
+            area: self.area,
+            level: widget.levels.get(self.depth)?,
+            depth: self.depth,
+            offset: self.offset,
+            deepest: self.depth + 1 == widget.levels.len(),
+            leftward: self.leftward,
+            seam: self.seam,
+        })
+    }
+    // Each column is its own popup, nested in the one that opened it. A press
+    // inside any column stays inside the outermost popup, so it does not
+    // dismiss; the cells around a column belong to whatever shows there.
+    fn open(self, ctx: &mut DeclareCtx<'_, S, M>, options: PopupOptions<M>) {
+        ctx.popup("panel", self.area, options, move |ctx| {
+            ctx.component("actions", self, ctx.area());
+        });
     }
     fn hover(&self, item: &MenuItem<T>, panel: &MenuWidget<'_, T>) -> EventResult<M> {
         let current = |l: &Level<'_, T>| l.items[l.current].value == item.value;
@@ -900,17 +955,9 @@ impl<T: Clone + PartialEq + 'static, S, M> PanelColumn<T, S, M> {
             .and_then(|items| items.iter().find(|c| c.enabled()))
             .and_then(|child| child.value.as_ref())
         {
-            // Open only if this column keeps its exact rect in the new panel.
-            let next = MenuWidget::new(&self.items, key);
-            let area = |w: &MenuWidget<'_, T>, rect: Rect| {
-                w.columns(rect, rect.y < self.anchor.y)
-                    .find(|c| c.depth == self.depth)
-                    .map(|c| c.area)
-            };
-            if let Some(rect) = next.placement(self.anchor, self.bounds)
-                && area(&next, rect).is_some()
-                && area(&next, rect) == area(panel, self.panel)
-            {
+            // Open only if the shown columns, and so this one, stay put.
+            let first = |w: &MenuWidget<'_, T>| w.fit(self.bounds.width).0;
+            if first(&MenuWidget::new(&self.items, key)) == first(panel) {
                 return EventResult::Emit((self.change)(Some(key.clone())));
             }
         }
@@ -921,7 +968,9 @@ impl<T: Clone + PartialEq + 'static, S, M> PanelColumn<T, S, M> {
         }
     }
 }
-impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for PanelColumn<T, S, M> {
+impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
+    for PanelColumn<T, S, M>
+{
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
         let Some(key) = (self.read)(ctx.state()) else {
             return;
@@ -951,6 +1000,30 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for PanelColumn<T, S,
             .iter()
             .map(|l| l.items[l.current].value.clone())
             .collect();
+        // The submenu opens level with this column's row as it now scrolls.
+        let depth = self.depth + 1;
+        let Some(next) = levels.get(depth) else {
+            return;
+        };
+        let mut here = Column::new(self.area, level, self.depth, false);
+        here.offset = self.offset;
+        here.leftward = self.leftward;
+        let col = here.submenu(next, depth, self.bounds, depth + 1 == levels.len());
+        PanelColumn {
+            items: Rc::clone(&self.items),
+            read: Rc::clone(&self.read),
+            bounds: self.bounds,
+            area: col.area,
+            leftward: col.leftward,
+            seam: col.seam,
+            depth,
+            offset: col.offset,
+            parents: Vec::new(),
+            change: Rc::clone(&self.change),
+            select: Rc::clone(&self.select),
+            style: self.style,
+        }
+        .open(ctx, PopupOptions::default());
     }
     fn paint(&mut self, ctx: &mut PaintCtx<'_, S>) {
         let Some(key) = (self.read)(ctx.state()) else {
@@ -1145,36 +1218,39 @@ mod tests {
     }
 
     #[test]
-    fn cells_beneath_a_shorter_column_belong_to_the_app() {
-        // The panel spans the tallest column; Email's column is two rows
-        // shorter, so the app shows through at (35, 5) and must act like it.
+    fn cells_around_a_column_belong_to_the_app() {
+        // Each column covers only its own rows. Email's opens level with
+        // Share, so the app shows through above and beneath it and must act
+        // like it.
         let draw = |c: &mut DeclareCtx<'_, Option<u8>, Msg>| {
             c.component("app", Probe, c.area());
             draw(c);
         };
         let mut d = Driver::new(48, 9);
         d.render(&Some(4), draw);
-        assert!(d.row(4).contains("Share    > │╰"));
-        assert_eq!(d.cell(35, 5).symbol(), " ");
-        assert_eq!(
-            d.event(mouse(MouseKind::Moved, 35, 5), &Some(4)),
-            EventResult::Emit(Msg::Run(99)),
-            "hover reaches what is visibly there"
-        );
-        assert_eq!(
-            d.event(mouse(MouseKind::Down(MouseButton::Left), 35, 5), &Some(4)),
-            EventResult::Emit(Msg::Focus(None)),
-            "a press there is outside the menu"
-        );
-        d.event(mouse(MouseKind::Up(MouseButton::Left), 35, 5), &None);
+        assert!(d.row(5).contains("Print    P ├"), "{:?}", d.row(5));
+        for (x, y) in [(35, 2), (35, 6)] {
+            assert_eq!(d.cell(x, y).symbol(), " ");
+            assert_eq!(
+                d.event(mouse(MouseKind::Moved, x, y), &Some(4)),
+                EventResult::Emit(Msg::Run(99)),
+                "hover reaches what is visibly there"
+            );
+            assert_eq!(
+                d.event(mouse(MouseKind::Down(MouseButton::Left), x, y), &Some(4)),
+                EventResult::Emit(Msg::Focus(None)),
+                "a press there is outside the menu"
+            );
+            d.event(mouse(MouseKind::Up(MouseButton::Left), x, y), &None);
+            d.render(&Some(4), draw);
+        }
         // A press in a nested column is still inside the menu.
-        d.render(&Some(4), draw);
         assert_eq!(
-            d.event(mouse(MouseKind::Down(MouseButton::Left), 35, 3), &Some(4)),
+            d.event(mouse(MouseKind::Down(MouseButton::Left), 35, 4), &Some(4)),
             EventResult::Consumed
         );
         assert_eq!(
-            d.event(mouse(MouseKind::Up(MouseButton::Left), 35, 3), &Some(4)),
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 35, 4), &Some(4)),
             EventResult::Emit(Msg::Run(4))
         );
     }
@@ -1208,7 +1284,7 @@ mod tests {
             let print = d.cell(3, 4);
             assert_eq!(print.bg, select.panel_background, "{name} option");
             assert_eq!(print.fg, select.option_foreground, "{name} option text");
-            let share = d.cell(17, 3);
+            let share = d.cell(16, 3);
             assert_eq!(share.bg, select.focused_option_background, "{name} cursor");
             assert_eq!(
                 share.fg, select.focused_option_foreground,
@@ -1225,8 +1301,8 @@ mod tests {
                     || (rungs[0] > rungs[1] && rungs[1] > rungs[2]),
                 "{name}: an open parent sits between the panel and the cursor row"
             );
-            assert_eq!(d.cell(17, 4).symbol(), "●");
-            assert_eq!(d.cell(17, 4).fg, select.selected_marker, "{name} marker");
+            assert_eq!(d.cell(16, 4).symbol(), "●");
+            assert_eq!(d.cell(16, 4).fg, select.selected_marker, "{name} marker");
         }
     }
 
@@ -1343,14 +1419,23 @@ mod tests {
             for height in 4..=9 {
                 let bounds = Rect::new(4, 2, width, height);
                 let trigger = Rect::new(bounds.right() - 2, bounds.bottom() - 1, 2, 1);
-                let panel = widget.placement(trigger, bounds).expect("space above");
-                assert_eq!(bounds.intersection(panel), panel);
-                let mut buf = Buffer::empty(bounds);
-                MenuWidget::new(&entries, &4).render(panel, &mut buf);
-                let pos = Position::new(panel.right() - 2, panel.y + 1);
-                let hit = |pos| widget.columns(panel, false).find_map(|c| c.hit(pos));
+                let columns = widget.columns(trigger, bounds);
+                assert!(!columns.is_empty(), "space above");
+                for col in &columns {
+                    assert_eq!(bounds.intersection(col.area), col.area);
+                }
+                // The deepest column paints on top, so it takes its cells.
+                let hit = |pos| {
+                    columns
+                        .iter()
+                        .rev()
+                        .find(|c| c.area.contains(pos))
+                        .and_then(|c| c.hit(pos))
+                };
+                let email = columns.last().unwrap().area;
+                let pos = Position::new(email.right() - 2, email.y + 1);
                 assert_eq!(hit(pos).and_then(|(i, _)| i.value), Some(4));
-                assert!(hit(Position::new(panel.right() - 1, panel.y + 1)).is_none());
+                assert!(hit(Position::new(email.right() - 1, email.y + 1)).is_none());
             }
         }
     }
@@ -1370,11 +1455,12 @@ mod tests {
     fn a_long_back_link_fits_without_resizing_the_parent() {
         let items = [MenuItem::new(1, "Engineering").submenu([MenuItem::new(2, "Sam")])];
         let bounds = Rect::new(0, 0, 50, 6);
+        let anchor = Rect::new(0, 0, 0, 0);
         let top = MenuWidget::new(&items, &1);
         let nested = MenuWidget::new(&items, &2);
         assert_eq!(
-            top.columns(bounds, false).next().unwrap().area,
-            nested.columns(bounds, false).next().unwrap().area
+            top.columns(anchor, bounds)[0].area,
+            nested.columns(anchor, bounds)[0].area
         );
         let mut buf = Buffer::empty(bounds);
         nested.render(bounds, &mut buf);
@@ -1386,17 +1472,28 @@ mod tests {
     }
 
     #[test]
-    fn standalone_panel_keeps_ancestors_and_fits_above_trigger() {
+    fn standalone_panel_fits_above_trigger_and_opens_leftward_at_the_edge() {
         let items = entries();
         let widget = MenuWidget::new(&items, &4);
         let bounds = Rect::new(5, 2, 43, 9);
-        let area = widget.placement(Rect::new(35, 10, 10, 1), bounds).unwrap();
-        assert_eq!(area.bottom(), 10);
-        assert_eq!(area.right(), bounds.right());
+        let columns = widget.columns(Rect::new(35, 10, 10, 1), bounds);
+        let [file, share, email] = [0, 1, 2].map(|i| columns[i].area);
+        assert_eq!(file.bottom(), 10);
+        assert_eq!(file.right(), bounds.right());
+        // No room on the right: each submenu opens leftward, its right border
+        // over its parent's left border.
+        assert_eq!(share.right() - 1, file.x);
+        assert_eq!(email.right() - 1, share.x);
+        assert!(columns[1].leftward && columns[2].leftward);
         let mut buf = Buffer::empty(bounds);
-        widget.render(area, &mut buf);
-        assert_eq!(buf[(area.x + 2, area.y + 1)].symbol(), "F");
-        assert_eq!(buf[(area.x + 30, area.y + 1)].symbol(), "E");
+        for col in &columns {
+            col.render(MenuStyle::fallback(), &mut buf);
+        }
+        assert_eq!(buf[(file.x + 2, file.y + 1)].symbol(), "F");
+        assert_eq!(buf[(email.x + 2, email.y + 1)].symbol(), "E");
+        // Share opens level with File, the first row.
+        assert_eq!(share.y, file.y);
+        assert_eq!(buf[(file.x, file.y)].symbol(), "┬");
     }
 
     #[test]
@@ -1449,6 +1546,100 @@ mod tests {
         assert_eq!(
             d.event(mouse(MouseKind::Moved, 5, 9), &Some(1)),
             EventResult::Emit(Msg::Focus(Some(10)))
+        );
+    }
+
+    // A submenu that opens from the third row, with one long enough to clamp.
+    fn third() -> [MenuItem<u8>; 3] {
+        [
+            MenuItem::new(1, "Edit"),
+            MenuItem::heading("More"),
+            MenuItem::new(2, "Move")
+                .submenu((10..16).map(|id| MenuItem::new(id, format!("Item {id}")))),
+        ]
+    }
+
+    #[test]
+    fn a_submenu_opens_level_with_its_row_over_the_parent_border() {
+        let items = entries();
+        let bounds = Rect::new(0, 0, 60, 12);
+        let anchor = Rect::new(2, 1, 10, 1);
+        // Email opens from Share, the second row of File's submenu.
+        let areas = |items, key| {
+            let widget = MenuWidget::new(items, key);
+            let columns = widget.columns(anchor, bounds);
+            columns.iter().map(|c| c.area).collect::<Vec<_>>()
+        };
+        let [file, share, email] = [0, 1, 2].map(|i| areas(&items, &4)[i]);
+        assert_eq!(file.y, anchor.bottom());
+        assert_eq!(share.y + 1, file.y + 1, "level with File, the first row");
+        assert_eq!(email.y + 1, share.y + 2, "level with Share, the second row");
+        assert_eq!(share.x, file.right() - 1, "one shared border column");
+        assert_eq!(email.x, share.right() - 1);
+        // Move is the third row, below a heading.
+        let items = third();
+        let columns = areas(&items, &10);
+        assert_eq!(columns[1].y + 1, columns[0].y + 3);
+        // The submenu paints over the shared border and joins the lines.
+        let mut buf = Buffer::empty(bounds);
+        MenuWidget::new(&items, &10).render(bounds, &mut buf);
+        let row = |y| -> String { (0..30u16).map(|x| buf[(x, y)].symbol()).collect() };
+        assert!(row(3).starts_with("│ Move     > │ Item 10"), "{:?}", row(3));
+        assert!(row(2).starts_with("│ More       ├ < Move"), "{:?}", row(2));
+        assert!(row(4).starts_with("╰────────────┤"), "{:?}", row(4));
+        assert!(row(5).starts_with("             │"), "{:?}", row(5));
+    }
+
+    #[test]
+    fn a_submenu_shifts_up_to_stay_on_screen_but_never_above_it() {
+        let items = third();
+        let widget = MenuWidget::new(&items, &10);
+        let anchor = Rect::new(2, 1, 10, 1);
+        // Move's row is 5; its 8-row column would end at 12.
+        let bounds = Rect::new(0, 0, 40, 10);
+        let columns = widget.columns(anchor, bounds);
+        assert_eq!(columns[1].area, Rect::new(15, 2, 14, 8));
+        // Shorter than the column: it fills the area from the top, scrolled
+        // to its cursor.
+        let bounds = Rect::new(0, 0, 40, 7);
+        let columns = widget.columns(anchor, bounds);
+        assert_eq!(columns[1].area, Rect::new(15, 0, 14, 7));
+        assert_eq!(columns[1].offset, 0);
+    }
+
+    #[test]
+    fn hover_opens_a_submenu_from_a_lower_row_and_its_overlap_cell_is_on_top() {
+        let items = third();
+        let draw = |c: &mut DeclareCtx<'_, Option<u8>, Msg>| {
+            c.component(
+                "menu",
+                Menu::new("More", items.clone())
+                    .item_focus(|s: &Option<u8>| *s, Msg::Focus)
+                    .on_select(Msg::Run),
+                Rect::new(2, 1, 10, 1),
+            );
+        };
+        let mut d = Driver::new(40, 12);
+        d.render(&Some(1), draw);
+        assert_eq!(
+            d.event(mouse(MouseKind::Moved, 5, 5), &Some(1)),
+            EventResult::Emit(Msg::Focus(Some(10)))
+        );
+        d.render(&Some(10), draw);
+        assert!(d.row(5).contains("Move     > │ Item 10"), "{:?}", d.row(5));
+        // (15, 4) is the root's right border under the submenu's back link: the
+        // press belongs to the submenu.
+        assert_eq!(d.cell(15, 4).symbol(), "├");
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 15, 4), &Some(10));
+        assert_eq!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 15, 4), &Some(10)),
+            EventResult::Emit(Msg::Focus(Some(2)))
+        );
+        // Beside the overlap, the parent still answers.
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 3), &Some(10));
+        assert_eq!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 3), &Some(10)),
+            EventResult::Emit(Msg::Run(1))
         );
     }
 }
