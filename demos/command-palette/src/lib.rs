@@ -107,39 +107,28 @@ const SHORTCUTS: [(char, Command); 6] = [
 
 fn palette(s: &State) -> CommandPalette<Command, State, Msg> {
     use Command::*;
-    let item = |cmd: Command, label: &str, disabled: bool| {
+    // The active filter and sort stay runnable: running one again is harmless,
+    // and a greyed-out current choice reads as broken. Only a reset with
+    // nothing to reset is disabled.
+    let item = |cmd: Command, label: &str| {
         let (key, _) = SHORTCUTS
             .iter()
             .find(|(_, c)| *c == cmd)
             .expect("a shortcut");
-        CommandPaletteItem::new(cmd, label)
-            .hint(key.to_ascii_uppercase().to_string())
-            .disabled(disabled)
+        CommandPaletteItem::new(cmd, label).hint(key.to_ascii_uppercase().to_string())
     };
     CommandPalette::new([
         CommandPaletteItem::heading("Filter"),
-        item(
-            Show(Filter::Mine),
-            "Show my tasks",
-            s.filter == Filter::Mine,
-        ),
-        item(
-            Show(Filter::Blocked),
-            "Show blocked tasks",
-            s.filter == Filter::Blocked,
-        )
-        .keywords(["stuck"]),
-        item(Show(Filter::All), "Show all tasks", s.filter == Filter::All),
+        item(Show(Filter::Mine), "Show my tasks"),
+        item(Show(Filter::Blocked), "Show blocked tasks").keywords(["stuck"]),
+        item(Show(Filter::All), "Show all tasks"),
         CommandPaletteItem::heading("Sort"),
-        item(Priority, "Sort by priority", s.sort == Some(Priority)),
-        item(Owner, "Sort by owner", s.sort == Some(Owner)),
+        item(Priority, "Sort by priority"),
+        item(Owner, "Sort by owner"),
         CommandPaletteItem::heading("View"),
-        item(
-            Reset,
-            "Reset view",
-            s.sort.is_none() && s.filter == Filter::All,
-        )
-        .keywords(["clear"]),
+        item(Reset, "Reset view")
+            .keywords(["clear"])
+            .disabled(s.sort.is_none() && s.filter == Filter::All),
     ])
     .query(|s: &State| &s.query, Msg::Query)
     .item_focus(|s| s.cursor, Msg::Cursor)
