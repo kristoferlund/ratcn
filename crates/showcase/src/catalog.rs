@@ -226,6 +226,10 @@ pub static ENTRIES: &[Entry] = &[
         open: || Box::new(tooltip::App::new()),
     },
     Entry {
+        name: "tree",
+        open: || Box::new(tree::App::new()),
+    },
+    Entry {
         name: "wizard",
         open: || Box::new(wizard::App::new()),
     },

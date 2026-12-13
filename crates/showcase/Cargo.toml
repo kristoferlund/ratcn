@@ -45,4 +45,5 @@ tabs-large = { path = "../../demos/tabs-large" }
 textarea = { path = "../../demos/textarea" }
 toast = { path = "../../demos/toast" }
 tooltip = { path = "../../demos/tooltip" }
+tree = { path = "../../demos/tree" }
 wizard = { path = "../../demos/wizard" }

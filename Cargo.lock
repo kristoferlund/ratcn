@@ -2112,6 +2112,7 @@ dependencies = [
  "textarea",
  "toast",
  "tooltip",
+ "tree",
  "tui-big-text",
  "tui-markdown",
  "wizard",
@@ -2522,6 +2523,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+]
+
+[[package]]
+name = "tree"
+version = "0.2.0"
+dependencies = [
+ "ratatui",
+ "ratcn",
+ "ratzilla",
+ "shared",
 ]
 
 [[package]]
