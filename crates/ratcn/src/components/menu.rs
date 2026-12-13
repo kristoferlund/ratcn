@@ -305,29 +305,6 @@ struct Column<'a, T> {
     deepest: bool,
     // Opened to the left of its parent, as every deeper column then prefers.
     leftward: bool,
-    // The border column this submenu shares with its parent.
-    seam: Option<u16>,
-}
-
-// Box-drawing glyphs by the directions they connect: up, down, left, right.
-const JOINS: [(&str, u8); 11] = [
-    ("│", 0b0011),
-    ("─", 0b1100),
-    ("╭", 0b1010),
-    ("╮", 0b0110),
-    ("╰", 0b1001),
-    ("╯", 0b0101),
-    ("├", 0b1011),
-    ("┤", 0b0111),
-    ("┬", 0b1110),
-    ("┴", 0b1101),
-    ("┼", 0b1111),
-];
-fn join_bits(symbol: &str) -> u8 {
-    JOINS
-        .iter()
-        .find(|(g, _)| *g == symbol)
-        .map_or(0, |(_, b)| *b)
 }
 
 impl<'a, T> Column<'a, T> {
@@ -344,7 +321,6 @@ impl<'a, T> Column<'a, T> {
             ),
             deepest,
             leftward: false,
-            seam: None,
         }
     }
 
@@ -368,7 +344,6 @@ impl<'a, T> Column<'a, T> {
         let x = if leftward { left } else { right }.clamp(bounds.x, bounds.right() - width);
         let mut col = Self::new(Rect::new(x, y, width, height), level, depth, deepest);
         col.leftward = leftward;
-        col.seam = Some(if leftward { x + width - 1 } else { x });
         col
     }
 
@@ -396,15 +371,6 @@ impl<'a, T> Column<'a, T> {
             .fg(style.option_foreground)
             .bg(style.panel_background);
         let muted = panel.fg(style.muted_foreground);
-        // Where this border covers its parent's, keep both lines joined.
-        let seam = self
-            .seam
-            .into_iter()
-            .flat_map(|x| self.area.rows().map(move |r| (x, r.y)));
-        let under: Vec<_> = seam
-            .filter_map(|(x, y)| Some((x, y, join_bits(buf.cell((x, y))?.symbol()))))
-            .filter(|&(.., bits)| bits != 0)
-            .collect();
         Clear.render(self.area, buf);
         let mut block = Block::bordered()
             .border_type(BorderType::Rounded)
@@ -476,15 +442,6 @@ impl<'a, T> Column<'a, T> {
                 label.width -= skip;
             }
             Span::raw(&item.label).render(label, buf);
-        }
-        for (x, y, bits) in under {
-            if let Some(cell) = buf.cell_mut((x, y))
-                && let Some((glyph, _)) = JOINS
-                    .iter()
-                    .find(|(_, b)| *b == bits | join_bits(cell.symbol()))
-            {
-                cell.set_symbol(glyph);
-            }
         }
     }
 }
@@ -749,7 +706,6 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             bounds,
             area: first.area,
             leftward: false,
-            seam: None,
             depth: first.depth,
             offset: first.offset,
             parents: Vec::new(),
@@ -879,7 +835,6 @@ struct PanelColumn<T, S, M> {
     bounds: Rect,
     area: Rect,
     leftward: bool,
-    seam: Option<u16>,
     depth: usize,
     offset: usize,
     // The open submenus as declared: the highlighted key of every level but
@@ -931,7 +886,6 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> PanelColumn<T, S, M
             offset: self.offset,
             deepest: self.depth + 1 == widget.levels.len(),
             leftward: self.leftward,
-            seam: self.seam,
         })
     }
     // Each column is its own popup, nested in the one that opened it. A press
@@ -1015,7 +969,6 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
             bounds: self.bounds,
             area: col.area,
             leftward: col.leftward,
-            seam: col.seam,
             depth,
             offset: col.offset,
             parents: Vec::new(),
@@ -1228,7 +1181,7 @@ mod tests {
         };
         let mut d = Driver::new(48, 9);
         d.render(&Some(4), draw);
-        assert!(d.row(5).contains("Print    P ├"), "{:?}", d.row(5));
+        assert!(d.row(5).contains("Print    P ╰"), "{:?}", d.row(5));
         for (x, y) in [(35, 2), (35, 6)] {
             assert_eq!(d.cell(x, y).symbol(), " ");
             assert_eq!(
@@ -1493,7 +1446,8 @@ mod tests {
         assert_eq!(buf[(email.x + 2, email.y + 1)].symbol(), "E");
         // Share opens level with File, the first row.
         assert_eq!(share.y, file.y);
-        assert_eq!(buf[(file.x, file.y)].symbol(), "┬");
+        // The submenu paints its own corner over the root's.
+        assert_eq!(buf[(file.x, file.y)].symbol(), "╮");
     }
 
     #[test]
@@ -1580,13 +1534,13 @@ mod tests {
         let items = third();
         let columns = areas(&items, &10);
         assert_eq!(columns[1].y + 1, columns[0].y + 3);
-        // The submenu paints over the shared border and joins the lines.
+        // The submenu paints its own border over the shared column.
         let mut buf = Buffer::empty(bounds);
         MenuWidget::new(&items, &10).render(bounds, &mut buf);
         let row = |y| -> String { (0..30u16).map(|x| buf[(x, y)].symbol()).collect() };
         assert!(row(3).starts_with("│ Move     > │ Item 10"), "{:?}", row(3));
-        assert!(row(2).starts_with("│ More       ├ < Move"), "{:?}", row(2));
-        assert!(row(4).starts_with("╰────────────┤"), "{:?}", row(4));
+        assert!(row(2).starts_with("│ More       ╭ < Move"), "{:?}", row(2));
+        assert!(row(4).starts_with("╰────────────│"), "{:?}", row(4));
         assert!(row(5).starts_with("             │"), "{:?}", row(5));
     }
 
@@ -1629,7 +1583,7 @@ mod tests {
         assert!(d.row(5).contains("Move     > │ Item 10"), "{:?}", d.row(5));
         // (15, 4) is the root's right border under the submenu's back link: the
         // press belongs to the submenu.
-        assert_eq!(d.cell(15, 4).symbol(), "├");
+        assert_eq!(d.cell(15, 4).symbol(), "╭");
         d.event(mouse(MouseKind::Down(MouseButton::Left), 15, 4), &Some(10));
         assert_eq!(
             d.event(mouse(MouseKind::Up(MouseButton::Left), 15, 4), &Some(10)),
