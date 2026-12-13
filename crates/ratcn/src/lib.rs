@@ -182,7 +182,7 @@ pub use components::{
     textarea::{TextArea, TextAreaStyle, TextAreaWidget},
     toast::{ToastPosition, ToasterStyle, ToasterWidget},
     tooltip::{Tooltip, TooltipSide, TooltipStyle, TooltipWidget},
-    tree::{Tree, TreeItem, TreeStyle, TreeWidget},
+    tree::{Tree, TreeItem, TreeItemState, TreeStyle, TreeWidget},
 };
 #[doc(inline)]
 pub use list_core::{ListItem, ListItemState};

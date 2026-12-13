@@ -5,8 +5,8 @@ use std::sync::Arc;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
-    style::{Color, Modifier, Style},
-    text::Span,
+    style::{Color, Style},
+    text::{Line, Span},
     widgets::Widget,
 };
 
@@ -22,6 +22,7 @@ use crate::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, MouseButton, MouseKind,
         PaintCtx, PointerShape, ScopeOptions,
     },
+    selection_indicator::{self, MarkerColors},
     theme::resolve_style,
 };
 
@@ -61,28 +62,37 @@ impl<T> TreeItem<T> {
     }
 }
 
-/// Row styles. The selected marker is visible even on the cursor row.
+/// Every color a tree can paint, with the same meanings as
+/// [`ListStyle`](crate::ListStyle): a backdrop for rest, focus, hover and
+/// disabled, and row colors for the four cursor and selection combinations.
+/// Disabled overrides all of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TreeStyle {
-    /// Ordinary label.
+    /// Text color of an ordinary row.
     pub foreground: Color,
-    /// Resting well.
+    /// Backdrop while the tree does not have focus.
     pub background: Color,
-    /// Focused well.
+    /// Backdrop while the tree has focus.
     pub focused_background: Color,
-    /// Hovered well.
+    /// Backdrop while the tree is hovered. Hover wins over focus.
     pub hovered_background: Color,
-    /// Cursor text.
-    pub focused_foreground: Color,
-    /// Cursor fill.
-    pub focused_row_background: Color,
-    /// Selected label.
+    /// Text color of a selected row the cursor is not on.
     pub selected_foreground: Color,
-    /// Selected marker.
+    /// Text color of the cursor row when it is not selected.
+    pub focused_foreground: Color,
+    /// Fill behind the cursor row when it is not selected.
+    pub focused_row_background: Color,
+    /// Text color of the cursor row when it is also selected.
+    pub selected_focused_foreground: Color,
+    /// Fill behind the cursor row when it is also selected.
+    pub selected_focused_background: Color,
+    /// The `●` marker on a selected leaf.
     pub selected_marker: Color,
-    /// Unavailable label.
+    /// The `·` marker on an unselected leaf.
+    pub unselected_marker: Color,
+    /// Text color of a disabled row, and of its marker.
     pub disabled_foreground: Color,
-    /// Unavailable row fill.
+    /// Fill behind a disabled row.
     pub disabled_background: Color,
 }
 
@@ -95,34 +105,44 @@ impl TreeStyle {
             background: Color::Reset,
             focused_background: Color::Reset,
             hovered_background: Color::DarkGray,
+            selected_foreground: Color::Reset,
             focused_foreground: Color::Black,
             focused_row_background: Color::Cyan,
-            selected_foreground: Color::Reset,
+            selected_focused_foreground: Color::Black,
+            selected_focused_background: Color::Cyan,
             selected_marker: Color::LightGreen,
+            unselected_marker: Color::DarkGray,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
         }
     }
 
-    /// Use the same well and row contrasts as a list.
+    /// Derive every color from `theme` exactly as
+    /// [`ListStyle::from_theme`](crate::ListStyle::from_theme) does.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let away = away_from(theme.background);
         let backdrop = blendable(theme.background, theme.surface);
+        let away = away_from(theme.background);
         let focused_background = dim(theme.field, away, FIELD_FOCUS_SHIFT);
+        let hovered_background = dim(theme.field, away, FIELD_HOVER_SHIFT);
+        let focused_row_background = dim(focused_background, away, ROW_FOCUS_SHIFT);
         Self {
             foreground: theme.muted_foreground,
             background: theme.field,
             focused_background,
-            hovered_background: dim(theme.field, away, FIELD_HOVER_SHIFT),
-            focused_foreground: theme.foreground,
-            focused_row_background: dim(focused_background, away, ROW_FOCUS_SHIFT),
+            hovered_background,
             selected_foreground: theme.foreground,
+            focused_foreground: theme.foreground,
+            focused_row_background,
+            selected_focused_foreground: theme.foreground,
+            selected_focused_background: focused_row_background,
             selected_marker: theme.primary,
+            unselected_marker: theme.muted_foreground,
             disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
             disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
         }
     }
+
     const fn resolve_surface(self, focused: bool, hovered: bool, disabled: bool) -> Color {
         if disabled {
             self.disabled_background
@@ -134,6 +154,58 @@ impl TreeStyle {
             self.background
         }
     }
+
+    fn resolve_row(
+        self,
+        focused: bool,
+        selected: bool,
+        disabled: bool,
+        background: Color,
+    ) -> Style {
+        if disabled {
+            return Style::default()
+                .fg(self.disabled_foreground)
+                .bg(self.disabled_background);
+        }
+        let (foreground, background) = match (focused, selected) {
+            (true, true) => (
+                self.selected_focused_foreground,
+                self.selected_focused_background,
+            ),
+            (true, false) => (self.focused_foreground, self.focused_row_background),
+            // Selection has no fill: keep whichever backdrop the tree has.
+            (false, true) => (self.selected_foreground, background),
+            (false, false) => (self.foreground, background),
+        };
+        Style::default().fg(foreground).bg(background)
+    }
+}
+
+/// Everything a [`paint_item`](Tree::paint_item) closure knows about the row
+/// it is drawing. The tree paints the indent and marker; the closure paints
+/// the label area after them.
+#[non_exhaustive]
+#[expect(clippy::struct_excessive_bools, reason = "independent row facts")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeItemState<'a, T> {
+    /// Position among the visible rows, counting from 0.
+    pub index: usize,
+    /// The row's identifying value.
+    pub value: &'a T,
+    /// The label given to [`TreeItem::new`].
+    pub label: &'a str,
+    /// Nesting level: 0 for a top-level row.
+    pub depth: u16,
+    /// The row has [`children`](TreeItem::children), loaded or not.
+    pub branch: bool,
+    /// The row is an expanded branch showing its children.
+    pub open: bool,
+    /// The row receives the tree's cursor styling.
+    pub focused: bool,
+    /// The row is part of the current selection.
+    pub selected: bool,
+    /// The row is disabled, individually or because the whole tree is.
+    pub disabled: bool,
 }
 
 #[derive(Debug)]
@@ -183,49 +255,129 @@ fn rows<T>(items: &[TreeItem<T>], expanded: &dyn Fn(&T) -> bool) -> Vec<Row<T>> 
     out
 }
 
+/// The visible row showing `value`: its own, or while a fold hides it, its
+/// nearest visible ancestor's — the row an editor's file tree would highlight.
+fn visible_position<T: PartialEq>(
+    items: &[TreeItem<T>],
+    rows: &[Row<T>],
+    value: &T,
+) -> Option<usize> {
+    fn path<'a, T: PartialEq>(items: &'a [TreeItem<T>], value: &T, out: &mut Vec<&'a T>) -> bool {
+        items.iter().any(|node| {
+            out.push(&node.value);
+            let found = *node.value == *value
+                || node
+                    .children
+                    .as_deref()
+                    .is_some_and(|c| path(c, value, out));
+            if !found {
+                out.pop();
+            }
+            found
+        })
+    }
+    let at = |key: &T| rows.iter().position(|row| *row.value == *key);
+    at(value).or_else(|| {
+        let mut keys = Vec::new();
+        path(items, value, &mut keys);
+        keys.into_iter().rev().find_map(at)
+    })
+}
+
+type WidgetPaintFn<'a, T> = Box<dyn for<'r> Fn(TreeItemState<'r, T>) -> Line<'static> + 'a>;
+
 /// Standalone Ratatui tree. Pass the same expansion predicate as the app uses
 /// to navigate. One visible node occupies one terminal row.
+///
+/// Like [`ListWidget`](crate::ListWidget), it never scrolls itself. Keep the
+/// cursor on screen with [`position_of`](Self::position_of), [`len`](Self::len)
+/// and [`linear_nav::cursor_visible_offset`](crate::linear_nav::cursor_visible_offset):
+///
+/// ```
+/// # use ratcn::{TreeItem, TreeWidget, linear_nav};
+/// # let items = [TreeItem::new(1, "src").children([TreeItem::new(2, "lib.rs")])];
+/// # let (cursor, mut scroll, height) = (Some(2), 0, 10);
+/// let tree = TreeWidget::new(&items, |_| true);
+/// let at = cursor.as_ref().and_then(|c| tree.position_of(c));
+/// scroll = linear_nav::cursor_visible_offset(tree.len(), height, scroll, at);
+/// let tree = tree.first_item(scroll).focused_item(cursor.as_ref());
+/// ```
 #[must_use]
-#[derive(Debug)]
 pub struct TreeWidget<'a, T> {
+    items: &'a [TreeItem<T>],
     rows: Arc<[Row<T>]>,
     cursor: Option<&'a T>,
     selected: Option<&'a T>,
-    offset: usize,
+    first_item: usize,
     focused: bool,
     hovered: bool,
     disabled: bool,
     style: TreeStyle,
+    paint_item: Option<WidgetPaintFn<'a, T>>,
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for TreeWidget<'_, T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TreeWidget")
+            .field("rows", &self.rows)
+            .field("first_item", &self.first_item)
+            .field("style", &self.style)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a, T> TreeWidget<'a, T> {
     /// Project the expanded branches, in display order.
     pub fn new(items: &'a [TreeItem<T>], expanded: impl Fn(&T) -> bool) -> Self {
-        Self::from_rows(rows(items, &expanded).into())
+        Self::from_rows(items, rows(items, &expanded).into())
     }
-    fn from_rows(rows: Arc<[Row<T>]>) -> Self {
+    fn from_rows(items: &'a [TreeItem<T>], rows: Arc<[Row<T>]>) -> Self {
         Self {
+            items,
             rows,
             cursor: None,
             selected: None,
-            offset: 0,
+            first_item: 0,
             focused: false,
             hovered: false,
             disabled: false,
             style: TreeStyle::fallback(),
+            paint_item: None,
         }
     }
-    /// Highlight a visible key.
+    /// How many rows the expanded branches show.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+    /// Whether no row is visible.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+    /// The visible row of `value`, counting from the first row, or of its
+    /// nearest visible ancestor while a fold hides it.
+    #[must_use]
+    pub fn position_of(&self, value: &T) -> Option<usize>
+    where
+        T: PartialEq,
+    {
+        visible_position(self.items, &self.rows, value)
+    }
+    /// The cursor's key. A key hidden by a fold highlights its nearest visible
+    /// ancestor. Only shown while [`focused`](Self::focused).
     pub fn focused_item(mut self, value: Option<&'a T>) -> Self {
         self.cursor = value;
         self
     }
-    /// Show keyboard focus on the tree.
+    /// Paint as the focused control: the focus backdrop and the cursor row.
+    /// [`Tree`] passes focused *or* hovered, and lets
+    /// [`hovered`](Self::hovered) pick the backdrop.
     pub const fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
         self
     }
-    /// Show pointer hover on the tree.
+    /// Paint the hovered backdrop. Hover wins over focus.
     pub const fn hovered(mut self, hovered: bool) -> Self {
         self.hovered = hovered;
         self
@@ -235,13 +387,14 @@ impl<'a, T> TreeWidget<'a, T> {
         self.selected = value;
         self
     }
-    /// Skip this many visible nodes.
-    pub fn offset(mut self, offset: usize) -> Self {
-        self.offset = offset;
+    /// The visible row painted at the top of the area. Defaults to 0. The
+    /// widget never adjusts it; see [`position_of`](Self::position_of).
+    pub const fn first_item(mut self, first_item: usize) -> Self {
+        self.first_item = first_item;
         self
     }
     /// Dim the entire tree.
-    pub fn disabled(mut self, disabled: bool) -> Self {
+    pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
@@ -250,8 +403,16 @@ impl<'a, T> TreeWidget<'a, T> {
         self.style(TreeStyle::from_theme(theme))
     }
     /// Override the tree colors.
-    pub fn style(mut self, style: TreeStyle) -> Self {
+    pub const fn style(mut self, style: TreeStyle) -> Self {
         self.style = style;
+        self
+    }
+    /// Paint each label area yourself, as [`Tree::paint_item`] does.
+    pub fn paint_item<R: Into<Line<'static>>>(
+        mut self,
+        f: impl Fn(TreeItemState<'_, T>) -> R + 'a,
+    ) -> Self {
+        self.paint_item = Some(Box::new(move |row| f(row).into()));
         self
     }
 }
@@ -260,50 +421,54 @@ impl<T: PartialEq> Widget for TreeWidget<'_, T> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let s = self.style;
         let background = s.resolve_surface(self.focused, self.hovered, self.disabled);
-        let base = Style::default().fg(s.foreground).bg(background);
-        buf.set_style(area, base);
-        for (mut line, row) in area.rows().zip(self.rows.iter().skip(self.offset)) {
+        buf.set_style(area, Style::default().fg(s.foreground).bg(background));
+        let cursor = self
+            .cursor
+            .filter(|_| self.focused)
+            .and_then(|v| self.position_of(v));
+        let shown = self.rows.iter().enumerate().skip(self.first_item);
+        for (mut line, (index, row)) in area.rows().zip(shown) {
             let selected = self.selected == Some(&row.value);
             let disabled = self.disabled || row.disabled;
-            let style = if disabled {
-                base.fg(s.disabled_foreground).bg(s.disabled_background)
-            } else if (self.focused || self.hovered) && self.cursor == Some(&row.value) {
-                base.fg(s.focused_foreground).bg(s.focused_row_background)
-            } else if selected {
-                base.fg(s.selected_foreground)
-            } else {
-                base
-            };
-            buf.set_style(
-                line,
-                if selected && !disabled {
-                    style.add_modifier(Modifier::BOLD)
-                } else {
-                    style
-                },
-            );
+            let focused = cursor == Some(index);
+            buf.set_style(line, s.resolve_row(focused, selected, disabled, background));
             let indent = indent(row.depth, line.width);
             line.x += indent;
             line.width -= indent;
             let marker = if row.open {
-                "▾"
+                Span::raw("▾")
             } else if row.branch {
-                "▸"
-            } else if selected {
-                "●"
+                Span::raw("▸")
             } else {
-                "·"
+                let colors = MarkerColors {
+                    disabled: s.disabled_foreground,
+                    selected: s.selected_marker,
+                    unselected: s.unselected_marker,
+                };
+                Span::styled(
+                    if selected { "●" } else { "·" },
+                    Style::default().fg(selection_indicator::color(disabled, selected, colors)),
+                )
             };
-            let marker_style = if selected && !disabled {
-                style.fg(s.selected_marker)
-            } else {
-                style
-            };
-            Span::styled(marker, marker_style).render(line, buf);
+            marker.render(line, buf);
             if line.width > 2 {
                 line.x += 2;
                 line.width -= 2;
-                Span::raw(row.label.as_ref()).render(line, buf);
+                let state = TreeItemState {
+                    index,
+                    value: row.value.as_ref(),
+                    label: &row.label,
+                    depth: row.depth,
+                    branch: row.branch,
+                    open: row.open,
+                    focused,
+                    selected,
+                    disabled,
+                };
+                match &self.paint_item {
+                    Some(paint_item) => paint_item(state).render(line, buf),
+                    None => Span::raw(state.label).render(line, buf),
+                }
             }
         }
     }
@@ -316,12 +481,13 @@ fn indent(depth: u16, width: u16) -> u16 {
 type Binding<S, T, M> = (Box<dyn Fn(&S) -> Option<T>>, Box<dyn Fn(T) -> M>);
 type Expansion<S, T, M> = (Box<dyn Fn(&S, &T) -> bool>, Box<dyn Fn(T, bool) -> M>);
 type StyleFn = Box<dyn Fn(&Theme) -> TreeStyle>;
+type PaintItemFn<S, T> = Box<dyn for<'a> Fn(&S, TreeItemState<'a, T>) -> Line<'static>>;
 
 /// Browse a forest by value. Up and Down visit visible rows. Right expands or
 /// descends; Left folds or returns to the parent. Enter, Space and click toggle
 /// a branch or commit a leaf. With [`select_branches`](Self::select_branches),
-/// Enter and label clicks select branches too. Store the affected key as the cursor too, so a
-/// pointer action never leaves the cursor hidden below a folded branch.
+/// Enter and label clicks select branches too. A cursor hidden by a fold acts
+/// from its nearest visible ancestor, so folding never strands it.
 ///
 /// ```
 /// use ratcn::{Tree, TreeItem};
@@ -339,6 +505,7 @@ pub struct Tree<T, S, M> {
     expansion: Option<Expansion<S, T, M>>,
     select_branches: bool,
     disabled: bool,
+    paint_item: Option<PaintItemFn<S, T>>,
     style: Option<StyleFn>,
     // Pointer targets belong to the declaration, not a later keyboard edit.
     visible: Vec<ListItem<Arc<T>>>,
@@ -370,6 +537,7 @@ impl<T, S, M> Tree<T, S, M> {
             expansion: None,
             select_branches: false,
             disabled: false,
+            paint_item: None,
             style: None,
             visible: Vec::new(),
             declared: Arc::default(),
@@ -419,6 +587,17 @@ impl<T, S, M> Tree<T, S, M> {
         self.disabled = disabled;
         self
     }
+    /// Draw each label yourself. The tree still paints the indent and marker,
+    /// and the row colors beneath, so unstyled text inherits them. Return
+    /// anything that converts into a one-line [`Line`]; see [`TreeItemState`].
+    #[must_use]
+    pub fn paint_item<R: Into<Line<'static>>>(
+        mut self,
+        f: impl for<'a> Fn(&S, TreeItemState<'a, T>) -> R + 'static,
+    ) -> Self {
+        self.paint_item = Some(Box::new(move |state, row| f(state, row).into()));
+        self
+    }
     /// Resolve colors at paint time.
     #[must_use]
     pub fn style(mut self, style: impl Fn(&Theme) -> TreeStyle + 'static) -> Self {
@@ -462,8 +641,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Tree<T, S, M> {
         cursor: Option<&T>,
         ctx: &mut EventCtx<'_>,
     ) -> EventResult<M> {
-        let index =
-            cursor.and_then(|v| self.declared.iter().position(|row| row.value.as_ref() == v));
+        let index = cursor.and_then(|v| visible_position(&self.items, &self.declared, v));
         if self
             .viewport
             .wheel(dir, &self.visible, index, ctx.area(), ctx)
@@ -511,7 +689,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
             .cursor
             .as_ref()
             .and_then(|(read, _)| read(state))
-            .and_then(|v| self.declared.iter().position(|row| *row.value == v));
+            .and_then(|v| visible_position(&self.items, &self.declared, &v));
         WheelHold::settle_in(
             ctx,
             &self.visible,
@@ -526,18 +704,21 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
         let cursor = self.cursor.as_ref().and_then(|(read, _)| read(state));
         let selected = self.selection.as_ref().and_then(|(read, _)| read(state));
         let area = ctx.area();
-        let widget = TreeWidget::from_rows(Arc::clone(&self.declared))
+        let mut widget = TreeWidget::from_rows(&self.items, Arc::clone(&self.declared))
             .focused_item(cursor.as_ref())
-            .focused(ctx.focused())
+            .focused(ctx.focused() || ctx.hovered())
             .hovered(ctx.hovered())
             .selected_item(selected.as_ref())
-            .offset(self.viewport.painted_offset())
+            .first_item(self.viewport.painted_offset())
             .disabled(self.disabled)
             .style(resolve_style(
                 self.style.as_deref(),
                 ctx.theme,
                 TreeStyle::from_theme,
             ));
+        if let Some(paint_item) = &self.paint_item {
+            widget = widget.paint_item(move |row| paint_item(state, row));
+        }
         if !self.disabled
             && ctx
                 .hover_position()
@@ -607,9 +788,10 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
             Event::Key(key) if self.cursor.is_some() => {
                 let rows = rows(&self.items, &|v| self.open(state, v));
                 let disabled = |i: usize| rows[i].disabled;
-                let current = rows
-                    .iter()
-                    .position(|r| Some(r.value.as_ref()) == cursor.as_ref() && !r.disabled);
+                let current = cursor
+                    .as_ref()
+                    .and_then(|v| visible_position(&self.items, &rows, v))
+                    .filter(|&i| !rows[i].disabled);
                 if let Some(nav) = linear_nav::nav_key_target(
                     *key,
                     Axis::Vertical,
@@ -810,7 +992,7 @@ mod tests {
     }
 
     #[test]
-    fn scrolled_click_uses_the_visible_key_and_hidden_cursor_cannot_commit() {
+    fn a_cursor_hidden_by_a_fold_acts_from_its_visible_ancestor() {
         let mut d = Driver::new(16, 2);
         d.render(&(4, true), |c| c.component("t", tree(), c.area()));
         assert!(d.row(0).contains("Cash"));
@@ -819,14 +1001,137 @@ mod tests {
             d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 0), &(4, true)),
             EventResult::Emit(Msg::Pick(3))
         );
+        // The app folds Bank but leaves its cursor on Cash, as it may: Bank
+        // stands in for it, as in an editor's file tree, instead of the
+        // keyboard losing its place.
         assert_eq!(
             d.event(key(KeyCode::Enter), &(3, false)),
-            EventResult::Ignored
+            EventResult::Emit(Msg::Open(1, true))
         );
         assert_eq!(
             d.event(key(KeyCode::Down), &(3, false)),
-            EventResult::Emit(Msg::Focus(1))
+            EventResult::Emit(Msg::Focus(4))
         );
+        let items = [TreeItem::new(1, "Bank").children([TreeItem::new(3, "Cash")])];
+        let style = TreeStyle::fallback();
+        let mut buf = Buffer::empty(Rect::new(0, 0, 8, 1));
+        TreeWidget::new(&items, |_| false)
+            .focused_item(Some(&3))
+            .focused(true)
+            .render(buf.area, &mut buf);
+        assert_eq!(buf[(2, 0)].bg, style.focused_row_background);
+    }
+
+    #[test]
+    fn paint_item_draws_file_browser_icons_after_the_tree_marker() {
+        let mut d = Driver::new(18, 4);
+        d.render(&(1, true), |c| {
+            let icons = tree().paint_item(|_, row: TreeItemState<'_, u8>| {
+                let icon = match (row.branch, row.open) {
+                    (true, true) => "[-]",
+                    (true, false) => "[+]",
+                    (false, _) => "-",
+                };
+                format!("{icon} {} {}", row.label, row.depth)
+            });
+            c.component("t", icons, c.area());
+        });
+        assert_eq!(d.row(0).trim_end(), "▾ [-] Bank 0");
+        assert_eq!(d.row(1).trim_end(), "  · - Locked 1");
+        // Unstyled text inherits the row colors; explicit colors survive.
+        let items = [TreeItem::new(1, "Cash")];
+        let mut buf = Buffer::empty(Rect::new(0, 0, 8, 1));
+        TreeWidget::new(&items, |_| false)
+            .focused_item(Some(&1))
+            .focused(true)
+            .paint_item(|row| {
+                Line::from(vec![
+                    Span::styled("$", Style::default().fg(Color::Red)),
+                    Span::raw(row.label.to_owned()),
+                ])
+            })
+            .render(buf.area, &mut buf);
+        assert_eq!(buf[(2, 0)].fg, Color::Red);
+        assert_eq!(buf[(3, 0)].fg, TreeStyle::fallback().focused_foreground);
+    }
+
+    #[test]
+    fn a_plain_ratatui_caller_can_keep_the_cursor_on_screen() {
+        let items = [
+            TreeItem::new(0, "src").children((1..=9).map(|i| TreeItem::new(i, format!("f{i}"))))
+        ];
+        let tree = TreeWidget::new(&items, |_| true);
+        let at = tree.position_of(&9);
+        let first = crate::linear_nav::cursor_visible_offset(tree.len(), 3, 0, at);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 8, 3));
+        tree.first_item(first)
+            .focused_item(Some(&9))
+            .focused(true)
+            .render(buf.area, &mut buf);
+        assert_eq!((at, first), (Some(9), 7));
+        assert_eq!(buf[(4, 2)].symbol(), "f");
+        assert_eq!(buf[(4, 2)].bg, TreeStyle::fallback().focused_row_background);
+        // Folded, the same key scrolls its ancestor into view instead.
+        assert_eq!(TreeWidget::new(&items, |_| false).position_of(&9), Some(0));
+    }
+
+    #[test]
+    fn selected_rows_resolve_exactly_like_list_rows() {
+        for theme in [
+            Theme::default_dark(),
+            Theme::adaptive(Color::White, Color::Black, None),
+            Theme::terminal(),
+        ] {
+            let (t, l) = (
+                TreeStyle::from_theme(&theme),
+                crate::ListStyle::from_theme(&theme),
+            );
+            assert_eq!(
+                [
+                    t.selected_focused_foreground,
+                    t.selected_focused_background,
+                    t.unselected_marker
+                ],
+                [
+                    l.selected_focused_foreground,
+                    l.selected_focused_background,
+                    l.unselected_marker
+                ]
+            );
+            assert_eq!(
+                [
+                    t.focused_row_background,
+                    t.selected_foreground,
+                    t.disabled_background
+                ],
+                [
+                    l.focused_row_background,
+                    l.selected_foreground,
+                    l.disabled_background
+                ]
+            );
+        }
+        // Distinct colors show the cursor+selected row is not the plain cursor row.
+        let style = TreeStyle {
+            selected_focused_foreground: Color::Yellow,
+            selected_focused_background: Color::Blue,
+            unselected_marker: Color::Magenta,
+            ..TreeStyle::fallback()
+        };
+        let items = [TreeItem::new(1, "Cash"), TreeItem::new(2, "Tax")];
+        let mut buf = Buffer::empty(Rect::new(0, 0, 8, 2));
+        TreeWidget::new(&items, |_| false)
+            .focused_item(Some(&1))
+            .selected_item(Some(&1))
+            .focused(true)
+            .style(style)
+            .render(buf.area, &mut buf);
+        assert_eq!(
+            (buf[(2, 0)].fg, buf[(2, 0)].bg),
+            (Color::Yellow, Color::Blue)
+        );
+        assert_eq!(buf[(0, 0)].fg, style.selected_marker);
+        assert_eq!(buf[(0, 1)].fg, Color::Magenta);
     }
 
     #[test]
@@ -846,7 +1151,7 @@ mod tests {
         let items = [TreeItem::new(1, "A").children([TreeItem::new(2, "銀行")])];
         TreeWidget::new(&items, |_| true)
             .selected_item(Some(&2))
-            .offset(1)
+            .first_item(1)
             .render(Rect::new(1, 1, 3, 1), &mut buf);
         assert_eq!(buf[(1, 1)].symbol(), "●");
         assert_eq!(buf[(4, 1)], ratatui::buffer::Cell::default());

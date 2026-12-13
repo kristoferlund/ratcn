@@ -10,7 +10,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `Tree` and `TreeWidget` show hierarchical data with keyed expansion,
-  navigation and leaf selection.
+  navigation, selection and List's colors. `paint_item` draws rows with icons,
+  such as open and closed folders.
 
 ## [0.2.0] - 2026-12-12
 
