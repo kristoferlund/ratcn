@@ -55,14 +55,20 @@ your handler decides which other choices to clear.
 
 When columns no longer fit, the deepest ones stay visible. Click a submenu's
 title to go back even when its parent is off screen. Empty submenus and
-branches with no enabled action are skipped. Allow room for the button and
+branches with no enabled action are skipped. Each column covers only its own
+rows: the app shows through beneath a shorter column, and a press there closes
+the menu like any outside press. Allow room for the button and
 at least three rows above or below it.
 
 ## Styling
 
-Size the one-line trigger with `menu.width()`. Its focus and hover fills
-match [Select](./select). Use `.destructive(true)` for destructive actions
-and `.style(|theme| MenuStyle::from_theme(theme))` to customize the palette.
+Size the one-line trigger with `menu.width()`. `MenuStyle` follows
+[Select](./select)'s tint ladder: the open panel continues the focused
+trigger's fill, the highlighted action steps one rung further, and rows with
+an open submenu sit between. Actions use muted text until highlighted, and a
+checked marker uses the theme's primary color. Use `.destructive(true)` for
+destructive actions and `.style(|theme| MenuStyle::from_theme(theme))` to
+customize the palette.
 
 ## Paint-only widget
 
