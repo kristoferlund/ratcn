@@ -53,8 +53,8 @@ Horizontal controls are [Tabs](../components/tabs):
 value, but wraps at both ends. It has no Home/End or paging behavior.
 
 [Slider](../components/slider) uses horizontal steps and clamps at the ends.
-Home and End reach the minimum and maximum. Page Up adds ten steps; Page Down
-subtracts ten.
+Home and End reach the minimum and maximum. Page Up adds a page; Page Down
+subtracts one. `page_step` sets the number of steps per page (default ten).
 
 List, Select, Table, and Tabs skip disabled items and clamp at the ends. They
 consume navigation keys even at a boundary: pressing `j` at the last List item
@@ -67,14 +67,15 @@ with Table's `sort_key` sorts the cursor's column from the rows too.
 
 In a Tree, Right or `l` opens a branch or enters it; Left or `h` folds it
 or goes to the parent. Enter/Space toggles a branch or selects a leaf.
+With `select_branches(true)`, Enter selects a branch and Space toggles it.
 
 A closed Select opens on Enter/Space or a vertical step key (Up/Down, `k`/`j`,
 Ctrl+P/N). While open, the first Tab or Shift+Tab closes its panel without moving
 component focus; the next traversal key moves focus normally.
 
 [Menu](../components/menu) opens and traverses the same way. Right or `l`
-enters a submenu. Left, `h` or Esc returns one level, closing at the root.
-Enter/Space enters a branch or invokes a leaf. Tab closes the entire path.
+enters a submenu. Left or `h` returns one level, closing at the root.
+Enter/Space enters a branch or invokes a leaf. Esc or Tab closes the entire path.
 
 ### Scrolling content
 

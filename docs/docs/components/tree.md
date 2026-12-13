@@ -57,23 +57,47 @@ match msg {
 }
 ```
 
-Up/Down, Home/End and paging visit visible, enabled rows. Right opens a
-branch, then enters it. Left closes it or goes to its parent. Click or
-Enter/Space toggles a branch or selects a leaf. The wheel scrolls without
-moving the cursor. A disabled branch hides its children.
+Call `.children([])` for an empty or unloaded branch. On expansion your app
+can fetch its children, then declare the same key with the new rows.
+Use `.select_branches(true)` when a folder has its own detail view.
 
-## Paint only
+## Styling
+
+The tree uses the same inset surface and cursor contrast as [List](./list).
+Override colors with `.style(|theme| TreeStyle { selected_marker: theme.accent,
+..TreeStyle::from_theme(theme) })`. `TreeStyle::fallback()` uses ANSI colors.
+
+## Paint-only widget
 
 ```rust
 frame.render_widget(
     TreeWidget::new(&items, |id| state.open.contains(id))
         .focused_item(state.cursor.as_ref())
         .selected_item(state.account.as_ref())
-        .style(TreeStyle::from_theme(&theme)),
+        .focused(has_focus)
+        .hovered(hovered)
+        .themed(&theme),
     area,
 );
 ```
 
-## API
+## Keyboard and mouse
+
+| Input | Does |
+|---|---|
+| Up/Down, `k`/`j`, Ctrl+P/N | Move through visible enabled rows |
+| Home/End, Page Up/Down, Ctrl+U/D | Jump to an end, page or half-page |
+| Right or `l` / Left or `h` | Expand or enter / fold or go to parent |
+| Enter or label click | Select a leaf; toggle a branch unless branch selection is enabled |
+| Space or marker click | Toggle a branch or select a leaf |
+| Hover / wheel | Move the cursor / scroll without moving it |
+
+## Limits
+
+One selection, one line per row. A disabled branch hides its descendants.
+Expansion is per branch; the app owns bulk changes. The default disclosure
+and leaf markers are fixed. Navigation projects visible nodes from live state.
+
+## Full API
 
 [Tree](https://docs.rs/ratcn/latest/ratcn/struct.Tree.html) · [TreeWidget](https://docs.rs/ratcn/latest/ratcn/struct.TreeWidget.html) · [Demo source](https://github.com/kristoferlund/ratcn/tree/main/demos/tree)

@@ -41,19 +41,43 @@ traversal. An out-of-range value paints at the nearest end.
 
 The track is one row high and fills its width. Click to jump to a stop,
 or drag past either endpoint to reach the limit. On a short track, several
-values can share a cell. Use Left/Right for one step, Page Up/Down for ten,
-and Home/End for the limits.
+values can share a cell. `.page_step(100)` moves 100 stops at a time,
+so a page with `.step(5)` covers 500 units.
 
-## Paint only
+## Styling
+
+The thumb changes color on focus and hover. `.style(...)` on `Slider`
+receives the current theme. Start from `SliderStyle::from_theme(theme)` and
+override the track, fill or thumb colors. The standalone widget defaults to
+`SliderStyle::fallback()` for ANSI terminals.
+
+## Paint-only widget
 
 ```rust
-use ratcn::{SliderStyle, SliderWidget};
+use ratcn::SliderWidget;
 
 frame.render_widget(SliderWidget::new(0..=50, state.discount)
-    .style(SliderStyle::from_theme(&theme))
+    .themed(&theme)
     .focused(has_focus), track);
 ```
 
-## API
+## Keyboard and mouse
+
+| Input | Does |
+|---|---|
+| Left/Right, `h`/`l`, Ctrl+P/N | Decrease/increase one step |
+| Page Up/Down | Increase/decrease by a page (ten steps by default) |
+| Home/End | Minimum/maximum |
+| Press and release | Focus on press; set the nearest stop on release |
+| Drag | Send live changes, including the final release position |
+
+## Limits
+
+One horizontal thumb, with fixed glyphs. Up/Down and wheel events bubble to
+the parent. A one-cell track still accepts keys. Keep labels and value
+formatting in the app. Changes are live; use an explicit Apply action for
+expensive work. There is no separate commit message.
+
+## Full API
 
 [Slider](https://docs.rs/ratcn/latest/ratcn/struct.Slider.html) · [SliderWidget](https://docs.rs/ratcn/latest/ratcn/struct.SliderWidget.html) · [Demo source](https://github.com/kristoferlund/ratcn/tree/main/demos/slider)

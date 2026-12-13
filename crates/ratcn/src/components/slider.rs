@@ -2,10 +2,16 @@
 
 use std::{fmt, ops::RangeInclusive};
 
-use ratatui::{buffer::Buffer, layout::Rect, style::Style, widgets::Widget};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Color, Style},
+    widgets::Widget,
+};
 
 use crate::{
     Theme,
+    color::{DISABLED_DIM, FOCUS_SHIFT, HOVER_SHIFT, away_from, blendable, dim},
     geometry::fixed_height,
     linear_nav::{self, Axis},
     runtime::{
@@ -17,37 +23,65 @@ use crate::{
 
 /// Track and thumb colors. The unfilled track is a thin line, the filled
 /// track a heavy one, so the value remains legible without color.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SliderStyle {
     /// Track after the thumb.
-    pub track: Style,
+    pub track: Color,
     /// Track before the thumb.
-    pub fill: Style,
+    pub fill: Color,
     /// Resting thumb.
-    pub thumb: Style,
-    /// Thumb during keyboard or pointer interaction.
-    pub active: Style,
+    pub thumb: Color,
+    /// Thumb while focused.
+    pub focused_thumb: Color,
+    /// Thumb under the pointer or during a drag.
+    pub hovered_thumb: Color,
     /// Unavailable control.
-    pub disabled: Style,
+    pub disabled: Color,
 }
 impl SliderStyle {
+    /// Plain ANSI colors for a track without a theme.
+    #[must_use]
+    pub const fn fallback() -> Self {
+        Self {
+            track: Color::DarkGray,
+            fill: Color::Cyan,
+            thumb: Color::Reset,
+            focused_thumb: Color::LightCyan,
+            hovered_thumb: Color::Yellow,
+            disabled: Color::DarkGray,
+        }
+    }
     /// Use the theme's primary color for the fill and thumb.
     #[must_use]
     pub fn from_theme(t: &Theme) -> Self {
-        let track = Style::default().fg(t.border);
+        let away = away_from(t.background);
         Self {
-            track,
-            fill: track.fg(t.primary),
-            thumb: track.fg(t.foreground),
-            active: track.fg(t.primary),
-            disabled: track.fg(t.muted_foreground),
+            track: t.border,
+            fill: t.primary,
+            thumb: t.foreground,
+            focused_thumb: dim(t.primary, away, FOCUS_SHIFT),
+            hovered_thumb: dim(t.primary, away, HOVER_SHIFT),
+            disabled: dim(
+                t.muted_foreground,
+                blendable(t.background, t.surface),
+                DISABLED_DIM,
+            ),
+        }
+    }
+    const fn resolve_thumb(self, focused: bool, hovered: bool) -> Color {
+        if hovered {
+            self.hovered_thumb
+        } else if focused {
+            self.focused_thumb
+        } else {
+            self.thumb
         }
     }
 }
 
 // Differences can span the whole signed range, and products include a cell
 // count. Widen before subtracting. The final stop is always the upper bound.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Scale {
     min: i64,
     max: i64,
@@ -88,13 +122,16 @@ impl Scale {
             Step::Forward => relative / self.step + count,
             Step::Backward => (relative + self.step - 1) / self.step - count,
         };
-        (self.min + index * self.step).clamp(self.min, self.max)
+        // A caller can set both the page count and step to u32::MAX.
+        self.min
+            .saturating_add(index.saturating_mul(self.step))
+            .clamp(self.min, self.max)
     }
 }
 
 /// A one-row Ratatui slider. Values outside the range paint at the nearest
 /// endpoint. A reversed or single-value range paints as a disabled track.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use]
 pub struct SliderWidget {
     scale: Scale,
@@ -113,7 +150,7 @@ impl SliderWidget {
             focused: false,
             hovered: false,
             disabled: false,
-            style: SliderStyle::from_theme(&Theme::default_dark()),
+            style: SliderStyle::fallback(),
         }
     }
     /// Use the focused thumb.
@@ -131,7 +168,11 @@ impl SliderWidget {
         self.disabled = disabled;
         self
     }
-    /// Replace the default dark style.
+    /// Take track and thumb colors from a theme.
+    pub fn themed(self, theme: &Theme) -> Self {
+        self.style(SliderStyle::from_theme(theme))
+    }
+    /// Supply exact colors.
     pub const fn style(mut self, style: SliderStyle) -> Self {
         self.style = style;
         self
@@ -146,20 +187,21 @@ impl Widget for SliderWidget {
         let thumb = self.scale.position(self.value, track.width);
         let disabled = self.disabled || self.scale.min == self.scale.max;
         for x in 0..track.width {
-            let (symbol, style) = match x.cmp(&thumb) {
+            let (symbol, color) = match x.cmp(&thumb) {
                 std::cmp::Ordering::Less => ("━", self.style.fill),
                 std::cmp::Ordering::Greater => ("─", self.style.track),
                 std::cmp::Ordering::Equal if !disabled && (self.focused || self.hovered) => {
-                    ("●", self.style.active)
+                    ("●", self.style.resolve_thumb(self.focused, self.hovered))
                 }
                 std::cmp::Ordering::Equal => ("○", self.style.thumb),
             };
-            if let Some(cell) = buf.cell_mut((track.x + x, track.y)) {
-                cell.set_symbol(symbol).set_style(if disabled {
-                    self.style.disabled
-                } else {
-                    style
-                });
+            if let Some(cell) = buf.cell_mut((track.x.saturating_add(x), track.y)) {
+                cell.set_symbol(symbol)
+                    .set_style(Style::default().fg(if disabled {
+                        self.style.disabled
+                    } else {
+                        color
+                    }));
             }
         }
     }
@@ -169,7 +211,7 @@ type Binding<S, M> = (Box<dyn Fn(&S) -> i32>, Box<dyn Fn(i32) -> M>);
 type StyleFn = Box<dyn Fn(&Theme) -> SliderStyle>;
 
 /// A controlled integer slider. Use the smallest useful unit (e.g. cents).
-/// Left/Right step, Page Up/Down add/subtract ten steps, Home/End reach
+/// Left/Right step, Page Up/Down add/subtract ten steps by default, Home/End reach
 /// the endpoints. Click to set or drag to scrub, even beyond the track.
 ///
 /// ```
@@ -182,6 +224,7 @@ type StyleFn = Box<dyn Fn(&Theme) -> SliderStyle>;
 pub struct Slider<S, M> {
     range: RangeInclusive<i32>,
     step: u32,
+    page_step: u32,
     binding: Option<Binding<S, M>>,
     style: Option<StyleFn>,
     disabled: bool,
@@ -191,6 +234,7 @@ impl<S, M> fmt::Debug for Slider<S, M> {
         f.debug_struct("Slider")
             .field("range", &self.range)
             .field("step", &self.step)
+            .field("page_step", &self.page_step)
             .field("disabled", &self.disabled)
             .finish_non_exhaustive()
     }
@@ -202,6 +246,7 @@ impl<S, M> Slider<S, M> {
         Self {
             range,
             step: 1,
+            page_step: 10,
             binding: None,
             style: None,
             disabled: false,
@@ -222,6 +267,13 @@ impl<S, M> Slider<S, M> {
     #[must_use]
     pub fn step(mut self, step: u32) -> Self {
         self.step = step.max(1);
+        self
+    }
+    /// Number of ordinary steps per Page Up or Page Down (default ten).
+    /// Zero means one. The final short step still counts as a step.
+    #[must_use]
+    pub fn page_step(mut self, steps: u32) -> Self {
+        self.page_step = steps.max(1);
         self
     }
     /// Skip traversal and ignore events.
@@ -256,8 +308,8 @@ impl<S, M> Component<S, M> for Slider<S, M> {
             .map_or(*self.range.start(), |(read, _)| read(ctx.state()));
         let widget = SliderWidget::new(self.range.clone(), value)
             .focused(ctx.focused())
-            .hovered(ctx.hovered() || ctx.pointer_captured())
-            .disabled(!self.active())
+            .hovered(self.active() && area.width > 1 && (ctx.hovered() || ctx.pointer_captured()))
+            .disabled(self.disabled)
             .style(resolve_style(
                 self.style.as_deref(),
                 ctx.theme,
@@ -296,7 +348,8 @@ impl<S, M> Component<S, M> for Slider<S, M> {
                         let x = position.x.saturating_sub(area.x).min(area.width - 1);
                         // Many values can share a cell. Touching the current
                         // thumb must not quantize a precise keyboard value.
-                        if position.x == area.x + scale.position(current, area.width) {
+                        if position.x == area.x.saturating_add(scale.position(current, area.width))
+                        {
                             return EventResult::Consumed;
                         }
                         scale.at(x, area.width)
@@ -312,8 +365,12 @@ impl<S, M> Component<S, M> for Slider<S, M> {
                     match key.code {
                         KeyCode::Home => scale.min,
                         KeyCode::End => scale.max,
-                        KeyCode::PageUp => scale.advance(current, Step::Forward, 10),
-                        KeyCode::PageDown => scale.advance(current, Step::Backward, 10),
+                        KeyCode::PageUp => {
+                            scale.advance(current, Step::Forward, self.page_step.into())
+                        }
+                        KeyCode::PageDown => {
+                            scale.advance(current, Step::Backward, self.page_step.into())
+                        }
                         _ => return EventResult::Ignored,
                     }
                 }
@@ -342,6 +399,53 @@ mod tests {
             Rect::new(3, 1, 12, 2),
         );
     }
+    #[test]
+    fn paging_counts_stops_including_the_short_last_one_and_cannot_overflow() {
+        let mut d = Driver::new(16, 1);
+        for (step, page, expected) in [(3, 2, 6), (u32::MAX, u32::MAX, 10)] {
+            d.render(&0, |c| {
+                c.component(
+                    "s",
+                    Slider::new(0..=10)
+                        .step(step)
+                        .page_step(page)
+                        .value(|v: &i32| *v, |v| v),
+                    c.area(),
+                );
+            });
+            assert_eq!(
+                d.event(key(KeyCode::PageUp), &0),
+                EventResult::Emit(expected)
+            );
+            assert_eq!(
+                d.event(key(KeyCode::PageDown), &10),
+                EventResult::Emit(if step == 3 { 6 } else { 0 })
+            );
+        }
+    }
+
+    #[test]
+    fn unbound_control_rests_and_hover_wins_over_focus_until_disabled() {
+        let mut d: Driver<(), ()> = Driver::new(7, 1);
+        let style = SliderStyle::fallback();
+        d.render(&(), |c| {
+            c.component("s", Slider::new(0..=5).style(move |_| style), c.area());
+        });
+        assert_eq!(d.cell(0, 0).fg, style.thumb);
+        assert_eq!(d.event(key(KeyCode::Right), &()), EventResult::Ignored);
+        let area = Rect::new(0, 0, 7, 1);
+        let mut buf = Buffer::empty(area);
+        let widget = SliderWidget::new(0..=5, 0).focused(true);
+        widget.render(area, &mut buf);
+        assert_eq!(buf[(0, 0)].fg, style.focused_thumb);
+        widget.hovered(true).render(area, &mut buf);
+        assert_eq!(buf[(0, 0)].fg, style.hovered_thumb);
+        widget.hovered(true).disabled(true).render(area, &mut buf);
+        assert_eq!(buf[(0, 0)].fg, style.disabled);
+        let theme = Theme::nord();
+        assert_eq!(widget.themed(&theme).style, SliderStyle::from_theme(&theme));
+    }
+
     #[test]
     fn partial_last_step_is_reversible_and_edits_compose() {
         let mut d = Driver::new(20, 4);
