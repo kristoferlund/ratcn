@@ -137,7 +137,6 @@ fn palette(s: &State) -> CommandPalette<Command, State, Msg> {
 }
 
 impl demo_shared::Demo for App {
-    const THEME: Theme = Theme::nord();
     const CLIPBOARD: bool = true;
     fn handle_event(&mut self, event: Event) -> bool {
         if let Event::Key(k) = &event
@@ -180,11 +179,7 @@ impl demo_shared::Demo for App {
         let [line] = Layout::vertical([Length(1)])
             .flex(ratatui::layout::Flex::Center)
             .areas(title);
-        Line::from(vec![
-            " ORBIT  ".bold().fg(t.primary),
-            "Release queue".into(),
-        ])
-        .render(line, buf);
+        Line::from(" Release queue".bold()).render(line, buf);
         let mut tasks = TASKS;
         let order = match s.sort {
             Some(Command::Owner) => {
