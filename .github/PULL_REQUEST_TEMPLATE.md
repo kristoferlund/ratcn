@@ -65,7 +65,7 @@ Issue link and scope agreement, OR exception explanation:
 
 ## If applicable
 
-- [ ] **Added or changed a component?** Reviewed the [component checklist](https://github.com/kristoferlund/ratcn/blob/main/CONTRIBUTING.md#component-review-checklist), named the reference and explained differences above. Added `crates/copy-fixture/examples/<component>.rs` for a new module.
+- [ ] **Added or changed a component?** Reviewed the [component checklist](https://github.com/kristoferlund/ratcn/blob/main/CONTRIBUTING.md#component-review-checklist). For each part (component, style, tests, docs page, demo), named the closest existing counterpart, compared them side by side, and explained differences above. Added `crates/copy-fixture/examples/<component>.rs` for a new module.
 - [ ] **Changed public API?** Updated the rustdoc, and the docs page if the behaviour is user-visible.
 - [ ] **Changed docs or demos?** Ran `pnpm run docs:build` and verified the affected demo in the browser. A directory under `demos/` with a `Cargo.toml` is a workspace member, and one with a `Trunk.toml` is built for the docs site — nothing to register.
 - [ ] **Added a dependency?** Explained why existing dependencies or a simpler implementation are not enough.

@@ -56,11 +56,21 @@ Use the minimum text needed to convey the message.
 Do not write essays about reasoning unless necessary to guide the work.
 Be brief with users and developers without omitting important details.
 
+## Rule 15 — The repository is the standard
+New work should look like it was always here. Before designing any part,
+name its closest existing counterpart: code, style, tests, docs page, demo,
+changelog entry. When done, put each part beside its counterpart and list
+every difference: structure, event and message handling, state bindings,
+style derivation and colours, borders and spacing, naming, size. Keep a
+difference only if you can say why; otherwise conform. Reviews make the same
+comparison. Work judged on its own looks fine; work compared shows what doesn't fit.
+
 ## Adding or reviewing a ratcn component
 
 Use the [component review checklist](CONTRIBUTING.md#component-review-checklist)
-before designing the API and again on the final diff. Name the reference
-component, explain deliberate differences, and report verification gaps in the PR.
+before designing the API and again on the final diff. Apply Rule 15 to every
+part, not only the component: name each reference, explain deliberate
+differences, and report verification gaps in the PR.
 
 - Read `CONTRIBUTING.md` (including issue and scope agreement), the PR template,
   `docs/docs/concepts/custom-components.md`, and the nearest built-in first.
