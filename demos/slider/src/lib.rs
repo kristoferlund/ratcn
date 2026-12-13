@@ -124,7 +124,7 @@ impl demo_shared::Demo for App {
         Line::from(format!(" Saving $ {} per year", saving * 12))
             .fg(t.accent)
             .render(saved, buf);
-        Line::from(" Tab switch   ←→ adjust   Drag to preview")
+        Line::from(" Tab switch   Left/Right adjust   Drag to set")
             .fg(t.muted_foreground)
             .render(help, buf);
         self.ratcn.render_into(buf, area, s, t, |ctx| {

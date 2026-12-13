@@ -427,6 +427,51 @@ mod tests {
         assert_eq!(full.position(i32::MAX, u16::MAX), u16::MAX - 1);
     }
     #[test]
+    fn narrow_track_preserves_fine_edits_but_dragging_past_it_reaches_the_limit() {
+        let mut d = Driver::new(8, 3);
+        d.render(&99, |c| {
+            c.component(
+                "dense",
+                Slider::new(0..=100).value(|v: &i32| *v, |v| v),
+                Rect::new(2, 1, 3, 1),
+            );
+        });
+        let left = MouseButton::Left;
+        d.event(mouse(MouseKind::Down(left), 4, 1), &99);
+        assert!(!matches!(
+            d.event(mouse(MouseKind::Up(left), 4, 1), &99),
+            EventResult::Emit(_)
+        ));
+        d.event(mouse(MouseKind::Down(left), 4, 1), &99);
+        assert_eq!(
+            d.event(mouse(MouseKind::Drag(left), 7, 1), &99),
+            EventResult::Emit(100)
+        );
+    }
+
+    #[test]
+    fn snapping_picks_a_nearest_stop_even_with_a_short_final_interval() {
+        // Independent oracle: compare distances to every legal stop instead of
+        // rounding to a step and then clamping (wrong near the short interval).
+        for width in 2..40 {
+            for step in 1..=24 {
+                let mut scale = Scale::new(-8..=11);
+                scale.step = step;
+                for x in 0..width {
+                    let distance =
+                        |v: i64| ((v + 8) * i64::from(width - 1) - 19 * i64::from(x)).abs();
+                    let nearest = (-8..=11)
+                        .filter(|v| *v == 11 || (v + 8) % step == 0)
+                        .map(distance)
+                        .min()
+                        .unwrap();
+                    assert_eq!(distance(scale.at(x, width)), nearest);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_single_value_does_not_take_focus_or_change() {
         let mut d = Driver::new(6, 1);
         d.render(&7, |c| {
