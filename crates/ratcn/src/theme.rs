@@ -1022,8 +1022,8 @@ impl Hues {
 mod tests {
     use super::*;
     use crate::{
-        ButtonStyle, ButtonVariant, DialogStyle, ListStyle, SelectStyle, TableStyle, TabsStyle,
-        ToasterStyle,
+        ButtonStyle, ButtonVariant, CommandPaletteStyle, DialogStyle, InputStyle, ListStyle,
+        MenuStyle, SelectStyle, SliderStyle, TableStyle, TabsStyle, ToasterStyle, TreeStyle,
     };
 
     /// A backdrop the crate cannot measure scores a ratio no floor accepts, so
@@ -1104,6 +1104,7 @@ mod tests {
         check_control_fills(theme);
         check_select_tracks_the_list(theme);
         check_table_tracks_the_list(theme);
+        check_action_controls(theme);
         check_muted_recedes(theme);
         check_accents_are_distinct(theme);
         check_cursor_is_visible(theme);
@@ -2043,6 +2044,73 @@ mod tests {
                 theme.name
             );
         }
+    }
+
+    // The tree, menu and palette can sit alongside a list in the same form.
+    // They inherit its contrast guarantees only while their rungs match.
+    fn check_action_controls(theme: &Theme) {
+        let list = ListStyle::from_theme(theme);
+        let tree = TreeStyle::from_theme(theme);
+        let menu = MenuStyle::from_theme(theme);
+        let palette = CommandPaletteStyle::from_theme(theme);
+        for (name, colors) in [
+            (
+                "tree",
+                [
+                    tree.background,
+                    tree.focused_background,
+                    tree.hovered_background,
+                    tree.focused_row_background,
+                    tree.disabled_background,
+                    tree.disabled_foreground,
+                ],
+            ),
+            (
+                "menu",
+                [
+                    menu.background,
+                    menu.focused_background,
+                    menu.hovered_background,
+                    menu.focused_row_background,
+                    menu.disabled_background,
+                    menu.disabled_foreground,
+                ],
+            ),
+            (
+                "palette",
+                [
+                    palette.background,
+                    palette.focused_background,
+                    palette.hovered_background,
+                    palette.focused_row_background,
+                    palette.disabled_background,
+                    palette.disabled_foreground,
+                ],
+            ),
+        ] {
+            assert_eq!(
+                colors,
+                [
+                    list.background,
+                    list.focused_background,
+                    list.hovered_background,
+                    list.focused_row_background,
+                    list.disabled_background,
+                    list.disabled_foreground
+                ],
+                "{}: {name} differs from List",
+                theme.name
+            );
+        }
+        let input = InputStyle::from_theme(theme);
+        assert_eq!(palette.cursor_background, input.cursor_background);
+        assert_eq!(palette.cursor_foreground, input.cursor_foreground);
+        assert_eq!(palette.selection_foreground, input.selection_foreground);
+        assert_eq!(palette.selection_background, input.selection_background);
+        assert_eq!(
+            SliderStyle::from_theme(theme).disabled,
+            list.disabled_foreground
+        );
     }
 
     /// A table beside a list reads as one family: every role the two share is
