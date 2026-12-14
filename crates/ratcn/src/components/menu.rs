@@ -1,4 +1,19 @@
 //! A menu button and its cascading action panel.
+//!
+//! This module uses four related nouns consistently:
+//!
+//! - An **item** is one value-keyed [`MenuItem`]: an action, a submenu, a
+//!   heading or a separator. Item values provide stable identity across
+//!   reordering, at every level.
+//! - An **action** is an item without a submenu: the one thing
+//!   [`Menu::on_select`] receives.
+//! - A **submenu** is Menu's word for nested items, the ones `Tree` calls
+//!   children. An item with one opens another column instead of running.
+//! - A **column** is terminal geometry: one open level, painted as its own
+//!   bordered panel.
+//!
+//! The active item determines the whole open path: its column and every
+//! ancestor's are open, with the ancestors' rows marked as open.
 
 use std::{fmt, rc::Rc};
 
@@ -27,7 +42,10 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Widget},
 };
 
-/// A leaf invokes an action. A branch opens another column instead.
+const INDICATOR_CLOSED: &str = "∨";
+const INDICATOR_OPEN: &str = "∧";
+
+/// One entry in a [`Menu`]: an action, a submenu, a heading or a separator.
 #[derive(Debug, Clone)]
 pub struct MenuItem<T> {
     value: Option<T>,
@@ -40,7 +58,8 @@ pub struct MenuItem<T> {
 }
 
 impl<T> MenuItem<T> {
-    /// Use a unique value for each action and each submenu.
+    /// An action keyed by `value`. Use a unique value for each action and
+    /// each submenu.
     pub fn new(value: T, label: impl Into<String>) -> Self {
         Self {
             value: Some(value),
@@ -52,7 +71,7 @@ impl<T> MenuItem<T> {
             destructive: false,
         }
     }
-    /// A noninteractive group label. It needs no action key.
+    /// A noninteractive group label. It needs no value.
     #[must_use]
     pub fn heading(label: impl Into<String>) -> Self {
         Self {
@@ -76,7 +95,7 @@ impl<T> MenuItem<T> {
         self.checked = Some(checked);
         self
     }
-    /// Use the theme's destructive action color.
+    /// Paint the label in the style's destructive color.
     #[must_use]
     pub const fn destructive(mut self, destructive: bool) -> Self {
         self.destructive = destructive;
@@ -88,13 +107,15 @@ impl<T> MenuItem<T> {
         self.hint = hint.into();
         self
     }
-    /// Turn the row into a submenu. An empty submenu is unavailable.
+    /// Nest `items` under this one, which then opens a column instead of
+    /// running. Submenu is Menu's word for nested items; `Tree` calls them
+    /// children. A submenu with no enabled item is unavailable.
     #[must_use]
     pub fn submenu(mut self, items: impl IntoIterator<Item = Self>) -> Self {
         self.children = Some(items.into_iter().collect());
         self
     }
-    /// Skip this action and its descendants.
+    /// Dim this item and skip it, with its submenu, for keys and clicks.
     #[must_use]
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -110,9 +131,31 @@ impl<T> MenuItem<T> {
     }
 }
 
-/// Styles for the trigger, panel and its actions. The roles and their theme
-/// derivation match [`SelectStyle`](crate::SelectStyle), so an open menu and
-/// an open select share one tint ladder.
+/// Every color a menu can paint.
+///
+/// A menu has two parts, and the names keep them apart:
+///
+/// - **The trigger** — the one-row button showing the menu's label. Its fill
+///   responds to the control's interaction state:
+///   `focused_trigger_background` while the menu has focus (which it keeps
+///   while open), `hovered_trigger_background` while it is hovered (hover
+///   wins over focus), `trigger_background` at rest.
+/// - **The panel** — one column per open level, each filled with
+///   `panel_background` inside a `border`. An item row is ordinary
+///   (`option_foreground`), the cursor (`focused_option_*`), or the open
+///   parent of a deeper column (`focused_option_foreground` on
+///   `open_option_background`); the cursor wins over open. Disabled overrides
+///   all of them. `destructive` colors an enabled destructive item's text at
+///   rest; under the cursor or open it reads like any other item, so its
+///   text always has the cursor's contrast.
+///
+/// The roles a select also has are derived exactly as
+/// [`SelectStyle`](crate::SelectStyle)'s, so an open menu and an open select
+/// share one tint ladder.
+///
+/// [`from_theme`](Self::from_theme) derives all of this from a [`Theme`];
+/// build one by hand only for colors the theme cannot express, and pass it via
+/// [`Menu::style`] or [`MenuWidget::style`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuStyle {
     /// Trigger label color.
@@ -129,30 +172,31 @@ pub struct MenuStyle {
     pub border: Color,
     /// Panel fill.
     pub panel_background: Color,
-    /// Ordinary action text color.
+    /// Ordinary item text color.
     pub option_foreground: Color,
-    /// Highlighted action and open submenu text color.
+    /// Cursor and open item text color.
     pub focused_option_foreground: Color,
-    /// Highlighted action fill.
+    /// Cursor item fill.
     pub focused_option_background: Color,
-    /// Fill of a row whose submenu is open, between the panel and the
-    /// highlighted action.
+    /// Fill of an item whose submenu is open, between the panel and the
+    /// cursor item.
     pub open_option_background: Color,
     /// Checked marker color.
     pub selected_marker: Color,
     /// Unchecked marker color.
     pub unselected_marker: Color,
-    /// Shortcut hints, group labels and separators.
+    /// Shortcut hints, headings and separators.
     pub muted_foreground: Color,
-    /// Destructive action text.
+    /// Destructive item text at rest.
     pub destructive: Color,
     /// Disabled text and marker color.
     pub disabled_foreground: Color,
-    /// Disabled trigger and action fill.
+    /// Disabled trigger and item fill.
     pub disabled_background: Color,
 }
+
 impl MenuStyle {
-    /// Plain ANSI colors for a panel without a theme.
+    /// A neutral style using plain ANSI colors.
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
@@ -175,7 +219,7 @@ impl MenuStyle {
             disabled_background: Color::Reset,
         }
     }
-    /// Derive every menu color from `theme`, on Select's tint ladder.
+    /// Derive every menu color from `theme`.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
         let away = away_from(theme.background);
@@ -203,7 +247,7 @@ impl MenuStyle {
             disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
         }
     }
-    const fn resolve_trigger(self, focused: bool, hovered: bool, disabled: bool) -> Color {
+    const fn resolve_surface(self, focused: bool, hovered: bool, disabled: bool) -> Color {
         if disabled {
             self.disabled_background
         } else if hovered {
@@ -295,6 +339,34 @@ fn path<'a, T: PartialEq>(items: &'a [MenuItem<T>], key: &T) -> Vec<Level<'a, T>
     out
 }
 
+// The open columns for an active key. A missing, stale or disabled key starts
+// from the first enabled item, as a select's cursor does.
+fn open_path<'a, T: PartialEq>(items: &'a [MenuItem<T>], key: Option<&T>) -> Vec<Level<'a, T>> {
+    let levels = key.map_or_else(Vec::new, |key| path(items, key));
+    if !levels.is_empty() {
+        return levels;
+    }
+    items
+        .iter()
+        .position(MenuItem::enabled)
+        .map(|current| Level {
+            items,
+            current,
+            parent: None,
+        })
+        .into_iter()
+        .collect()
+}
+
+// The value of an item the path or a hit reached, which is always enabled.
+fn value_of<T: Clone>(item: &MenuItem<T>) -> T {
+    item.value.clone().expect("only enabled items are reached")
+}
+
+fn trigger_width(label: &str) -> u16 {
+    display_width_u16(label).saturating_add(4)
+}
+
 // One open column where it paints: hit-testing and paint share this geometry.
 #[derive(Debug)]
 struct Column<'a, T> {
@@ -347,7 +419,7 @@ impl<'a, T> Column<'a, T> {
         col
     }
 
-    /// The action under `pos`, or the parent when the title row is the back
+    /// The item under `pos`, or the parent when the title row is the back
     /// link (`true`).
     fn hit(&self, pos: Position) -> Option<(&'a MenuItem<T>, bool)> {
         if !self.area.contains(pos) {
@@ -396,7 +468,9 @@ impl<'a, T> Column<'a, T> {
             let enabled = item.enabled();
             let active = i == self.level.current;
             let mut color = style.resolve_row(active && self.deepest, active, !enabled);
-            if item.destructive && enabled {
+            // Like the cursor row's, a destructive row's text under the
+            // cursor or open is the focused text: no red reads on every fill.
+            if item.destructive && enabled && !active {
                 color = color.fg(style.destructive);
             }
             buf.set_style(row, color);
@@ -414,9 +488,13 @@ impl<'a, T> Column<'a, T> {
                 label.width -= reserve;
                 let mut right = row;
                 right.width -= 1;
-                Line::styled(hint, if active || !enabled { color } else { muted })
-                    .right_aligned()
-                    .render(right, buf);
+                // Style the hint alone: a styled line would recolor the label.
+                Line::from(Span::styled(
+                    hint,
+                    if active || !enabled { color } else { muted },
+                ))
+                .right_aligned()
+                .render(right, buf);
             }
             if label.width > 1 {
                 label.x += 1;
@@ -446,32 +524,18 @@ impl<'a, T> Column<'a, T> {
     }
 }
 
-/// Paint just the open panel, without the button or popup policy. The active
-/// key determines which submenus are visible. A stale key paints nothing.
+// The open columns of a menu, placed against an anchor: what the standalone
+// widget paints below its trigger and the interactive Menu puts in popups.
 #[derive(Debug)]
-#[must_use]
-pub struct MenuWidget<'a, T> {
+struct MenuPanel<'a, T> {
     levels: Vec<Level<'a, T>>,
-    style: MenuStyle,
 }
 
-impl<'a, T: PartialEq> MenuWidget<'a, T> {
-    /// Show the path leading to `cursor`, keeping the deepest columns when
-    /// the area is too narrow for the entire path.
-    pub fn new(items: &'a [MenuItem<T>], cursor: &T) -> Self {
+impl<'a, T: PartialEq> MenuPanel<'a, T> {
+    fn new(items: &'a [MenuItem<T>], key: Option<&T>) -> Self {
         Self {
-            levels: path(items, cursor),
-            style: MenuStyle::fallback(),
+            levels: open_path(items, key),
         }
-    }
-    /// Take panel colors from a theme.
-    pub fn themed(self, theme: &Theme) -> Self {
-        self.style(MenuStyle::from_theme(theme))
-    }
-    /// Override the panel colors.
-    pub fn style(mut self, style: MenuStyle) -> Self {
-        self.style = style;
-        self
     }
     // Fit whole columns, each overlapping the one before by its border, and
     // clip only if the deepest cannot fit on its own. Returns the first
@@ -490,7 +554,7 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
         (first, width)
     }
     // The first shown column, below `anchor` or above it when only that side
-    // has room. Placement needs only an anchor rect, not the trigger.
+    // has room.
     fn root(&self, anchor: Rect, bounds: Rect) -> Option<Column<'_, T>> {
         let (first, width) = self.fit(bounds.width);
         let level = self.levels.get(first)?;
@@ -529,34 +593,203 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
     }
 }
 
+/// A menu that only draws, with no focus, events, or app state.
+///
+/// **Usable in any ratatui app.** Nothing here depends on
+/// [`Ratcn`](crate::runtime::Ratcn) or the component layer: render it directly
+/// and keep driving the open state and the active item however you already
+/// do.
+///
+/// It paints a one-row trigger, as wide as its label, at the top of the
+/// supplied area and, when opened, the open columns below it (or above, when
+/// only that side has room) within the area. The interactive [`Menu`] paints
+/// the same parts separately so each column can live in a popup layer.
+///
+/// The active item, set with [`focused_item`](Self::focused_item), determines
+/// which submenus show. A missing or stale key shows the first column with its
+/// first enabled item active. When the area is too narrow for every column,
+/// the deepest ones are kept.
+#[expect(clippy::struct_excessive_bools, reason = "independent paint states")]
+#[derive(Debug)]
+#[must_use]
+pub struct MenuWidget<'a, T> {
+    label: &'a str,
+    items: &'a [MenuItem<T>],
+    focused_item: Option<&'a T>,
+    open: bool,
+    focused: bool,
+    hovered: bool,
+    disabled: bool,
+    style: MenuStyle,
+}
+
+impl<'a, T: PartialEq> MenuWidget<'a, T> {
+    /// Construct a closed menu with a `label` trigger over `items`.
+    pub const fn new(label: &'a str, items: &'a [MenuItem<T>]) -> Self {
+        Self {
+            label,
+            items,
+            focused_item: None,
+            open: false,
+            focused: false,
+            hovered: false,
+            disabled: false,
+            style: MenuStyle::fallback(),
+        }
+    }
+    /// Whether the panel is open. An open panel paints below the trigger and
+    /// flips the trigger's indicator.
+    pub const fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+    /// Set the active item by value. Its column and every ancestor's show.
+    pub const fn focused_item(mut self, focused: Option<&'a T>) -> Self {
+        self.focused_item = focused;
+        self
+    }
+    /// Paint the focused trigger state.
+    pub const fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+    /// Paint the hovered trigger state.
+    pub const fn hovered(mut self, hovered: bool) -> Self {
+        self.hovered = hovered;
+        self
+    }
+    /// Paint the disabled state. A disabled menu never shows its panel.
+    pub const fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    /// Take colors from `theme`.
+    pub fn themed(self, theme: &Theme) -> Self {
+        self.style(MenuStyle::from_theme(theme))
+    }
+    /// Use these exact colors.
+    pub const fn style(mut self, style: MenuStyle) -> Self {
+        self.style = style;
+        self
+    }
+}
+
 impl<T: PartialEq> Widget for MenuWidget<'_, T> {
     fn render(self, area: Rect, buf: &mut Buffer) {
-        for col in self.columns(Rect::new(area.x, area.y, 0, 0), area) {
+        if area.is_empty() {
+            return;
+        }
+        let trigger = Rect {
+            width: trigger_width(self.label).min(area.width),
+            height: 1,
+            ..area
+        };
+        paint_trigger(&self, trigger, buf);
+        if !self.open || self.disabled {
+            return;
+        }
+        let panel = MenuPanel::new(self.items, self.focused_item);
+        for col in panel.columns(trigger, area) {
             col.render(self.style, buf);
         }
     }
 }
 
+fn paint_trigger<T>(widget: &MenuWidget<'_, T>, area: Rect, buf: &mut Buffer) {
+    let area = Rect { height: 1, ..area }.intersection(buf.area);
+    let style = widget.style;
+    let background = style.resolve_surface(widget.focused, widget.hovered, widget.disabled);
+    let (label, indicator) = if widget.disabled {
+        (style.disabled_foreground, style.disabled_foreground)
+    } else {
+        (style.trigger_foreground, style.indicator)
+    };
+    buf.set_style(area, Style::new().bg(background));
+    buf.set_stringn(
+        area.x.saturating_add(1),
+        area.y,
+        widget.label,
+        usize::from(area.width.saturating_sub(4)),
+        Style::new().fg(label),
+    );
+    if area.width >= 2 {
+        let glyph = if widget.open && !widget.disabled {
+            INDICATOR_OPEN
+        } else {
+            INDICATOR_CLOSED
+        };
+        buf.set_string(area.right() - 2, area.y, glyph, Style::new().fg(indicator));
+    }
+}
+
+/// The trigger half of a [`MenuWidget`], painted across its whole area: what
+/// the interactive [`Menu`] paints in its own row.
+struct MenuTriggerWidget<'a, T>(MenuWidget<'a, T>);
+
+impl<T> Widget for MenuTriggerWidget<'_, T> {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        paint_trigger(&self.0, area, buf);
+    }
+}
+
 type ReadFn<S, T> = Rc<dyn Fn(&S) -> Option<T>>;
-type ChangeFn<T, M> = Rc<dyn Fn(Option<T>) -> M>;
+type ReadOpenFn<S> = Rc<dyn Fn(&S) -> bool>;
+type OnOpenChangeFn<M> = Rc<dyn Fn(bool) -> M>;
+type OpenBinding<S, M> = (ReadOpenFn<S>, OnOpenChangeFn<M>);
+type OnChangeFn<T, M> = Rc<dyn Fn(T) -> M>;
+type ItemBinding<S, T, M> = (ReadFn<S, T>, OnChangeFn<T, M>);
 type StyleFn = Box<dyn Fn(&Theme) -> MenuStyle>;
 
-/// A one-row menu button. `None` closes the menu; `Some(key)` highlights
-/// that entry and opens its ancestors. Committing a leaf emits only the
-/// action: clear the cursor in the same update. Keys must be unique.
+/// A one-row menu button with cascading columns declared as popup layers.
+///
+/// The first column opens below the trigger, or above it when only that side
+/// has room. Each submenu opens level with the row that opened it, its border
+/// over its parent's, and to the left when the right has no room. When the
+/// frame is too narrow for every column, the deepest ones stay and a column's
+/// title links back to its parent.
+///
+/// Vocabulary: the menu *closes* on Esc, Tab-out, or Left at the first
+/// column, and is *dismissed* by a press of any button outside its columns
+/// (the popup layer's dismiss gesture, which emits the close message without
+/// consuming the press). All of these arrive through the [`open`](Self::open)
+/// binding as `on_open_change(false)`.
+///
+/// Open state and item focus (the active item) are app-owned controlled
+/// bindings. The active item determines the open path: its column and every
+/// ancestor's show. The update handling [`on_select`](Self::on_select) should
+/// run the action and close the menu; clearing item focus on close as well
+/// makes the menu reopen at its first item.
+///
+/// Interaction requires [`open`](Self::open), [`item_focus`](Self::item_focus),
+/// and [`on_select`](Self::on_select). Without all three the Menu paints its
+/// trigger only and is not a focus stop.
+///
+/// Item values must be unique across every level. Enter, Space, or a vertical
+/// step key (Up/Down, `k`/`j`, Ctrl+P/N) opens a closed Menu. While open,
+/// navigation moves item focus within a column, Right or `l` enters a
+/// submenu, Left or `h` returns to the parent, Enter or Space enters a
+/// submenu or selects an action, Esc closes, and the first Tab or `BackTab`
+/// closes and consumes that traversal key. The wheel scrolls the column under
+/// the pointer and leaves item focus where it is. Other keys and pastes bubble
+/// so app shortcuts can handle them; `hint` only prints a shortcut.
 ///
 /// ```
 /// use ratcn::{Menu, MenuItem};
-/// # enum Msg { Cursor(Option<u8>), Run(u8) }
+/// # struct AppState { open: bool, cursor: Option<u8> }
+/// # enum Msg { Open(bool), Focused(u8), Run(u8) }
 /// let menu = Menu::new("File", [
 ///     MenuItem::new(1, "Export").submenu([MenuItem::new(2, "CSV")]),
-/// ]).item_focus(|s: &Option<u8>| *s, Msg::Cursor).on_select(Msg::Run);
+/// ])
+/// .open(|s: &AppState| s.open, Msg::Open)
+/// .item_focus(|s: &AppState| s.cursor, Msg::Focused)
+/// .on_select(Msg::Run);
 /// ```
 pub struct Menu<T, S, M> {
     label: String,
     items: Rc<[MenuItem<T>]>,
-    binding: Option<(ReadFn<S, T>, ChangeFn<T, M>)>,
-    select: Option<Rc<dyn Fn(T) -> M>>,
+    open: Option<OpenBinding<S, M>>,
+    focused_item: Option<ItemBinding<S, T, M>>,
+    select: Option<OnChangeFn<T, M>>,
     style: Option<StyleFn>,
     disabled: bool,
     capacity: usize,
@@ -566,51 +799,93 @@ impl<T: fmt::Debug, S, M> fmt::Debug for Menu<T, S, M> {
         f.debug_struct("Menu")
             .field("label", &self.label)
             .field("items", &self.items)
+            .field("open", &self.open.is_some())
+            .field("item_focus", &self.focused_item.is_some())
+            .field("on_select", &self.select.is_some())
             .field("disabled", &self.disabled)
             .finish_non_exhaustive()
     }
 }
 impl<T, S, M> Menu<T, S, M> {
-    /// Both bindings are required for interaction.
+    /// Construct a Menu with a `label` trigger over `items`.
+    ///
+    /// Values must be unique across every level; a debug build panics on
+    /// duplicates.
     pub fn new(label: impl Into<String>, items: impl IntoIterator<Item = MenuItem<T>>) -> Self {
         Self {
             label: label.into(),
             items: items.into_iter().collect(),
-            binding: None,
+            open: None,
+            focused_item: None,
             select: None,
             style: None,
             disabled: false,
             capacity: 0,
         }
     }
-    /// Natural trigger width, including padding and the disclosure marker.
+    /// Natural trigger width, including padding and the indicator.
     #[must_use]
     pub fn width(&self) -> u16 {
-        display_width_u16(&self.label).saturating_add(4)
+        trigger_width(&self.label)
     }
-    /// Bind the active row and open path as a single optional value.
+    /// Bind the menu's open state and the message that changes it.
+    ///
+    /// `read` runs against current app state during rendering and event
+    /// handling. `on_open_change` receives each requested state: `true` when
+    /// the user opens the trigger, `false` when the menu should close.
+    ///
+    /// This binding is also the component's dismiss channel: Esc, Tab-out,
+    /// Left at the first column, and a press outside the columns all arrive
+    /// as `on_open_change(false)`, so one message closes the menu no matter
+    /// which gesture asked for it.
+    #[must_use]
+    pub fn open(
+        mut self,
+        read: impl Fn(&S) -> bool + 'static,
+        on_open_change: impl Fn(bool) -> M + 'static,
+    ) -> Self {
+        self.open = Some((Rc::new(read), Rc::new(on_open_change)));
+        self
+    }
+    /// Bind the active item and the message that moves it.
+    ///
+    /// `read` returns the active item's value; its ancestors' submenus are
+    /// the open path. When it returns `None`, or a value no enabled item
+    /// has, an open menu starts from its first enabled item. `on_change`
+    /// receives each value reached by keyboard or pointer movement, including
+    /// the first item of a submenu being entered; moving never runs an
+    /// action.
     #[must_use]
     pub fn item_focus(
         mut self,
         read: impl Fn(&S) -> Option<T> + 'static,
-        on_change: impl Fn(Option<T>) -> M + 'static,
+        on_change: impl Fn(T) -> M + 'static,
     ) -> Self {
-        self.binding = Some((Rc::new(read), Rc::new(on_change)));
+        self.focused_item = Some((Rc::new(read), Rc::new(on_change)));
         self
     }
-    /// Invoke an enabled leaf, never its parent.
+    /// The message that runs an action: an enabled item without a submenu,
+    /// chosen by Enter, Space, or a primary-button click. Its update should
+    /// also close the menu so the complete change is atomic.
     #[must_use]
     pub fn on_select(mut self, on_select: impl Fn(T) -> M + 'static) -> Self {
         self.select = Some(Rc::new(on_select));
         self
     }
-    /// Disable the trigger and suppress any open panel.
+    /// Dim the whole Menu and disable all interaction.
+    ///
+    /// A disabled Menu, an empty one, or one whose items are all disabled is
+    /// excluded from focus traversal and never shows its panel. Disable one
+    /// item with [`MenuItem::disabled`].
     #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
+    pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
-    /// Override trigger and panel colors together.
+    /// Replace the theme-derived style.
+    ///
+    /// The closure receives the active theme each render, so its result
+    /// follows runtime theme changes.
     #[must_use]
     pub fn style(mut self, style: impl Fn(&Theme) -> MenuStyle + 'static) -> Self {
         self.style = Some(Box::new(style));
@@ -618,9 +893,15 @@ impl<T, S, M> Menu<T, S, M> {
     }
     fn active(&self) -> bool {
         !self.disabled
-            && self.binding.is_some()
+            && self.open.is_some()
+            && self.focused_item.is_some()
             && self.select.is_some()
             && self.items.iter().any(MenuItem::enabled)
+    }
+    /// Whether the panel shows: an inactive Menu stays closed whatever its
+    /// binding reads.
+    fn is_open(&self, state: &S) -> bool {
+        self.active() && self.open.as_ref().is_some_and(|(read, _)| read(state))
     }
 }
 impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> MeasuredComponent<S, M>
@@ -631,19 +912,16 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> MeasuredComponent<S
     }
 }
 
-fn activate<T: Clone, M>(
-    item: &MenuItem<T>,
-    change: &dyn Fn(Option<T>) -> M,
-    select: &dyn Fn(T) -> M,
-) -> M {
+// Enter a submenu at its first enabled item, or select an action.
+fn activate<T: Clone, M>(item: &MenuItem<T>, focus: &dyn Fn(T) -> M, select: &dyn Fn(T) -> M) -> M {
     if let Some(child) = item
         .children
         .as_ref()
         .and_then(|items| items.iter().find(|c| c.enabled()))
     {
-        change(child.value.clone())
+        focus(value_of(child))
     } else {
-        select(item.value.clone().expect("only enabled actions activate"))
+        select(value_of(item))
     }
 }
 
@@ -686,22 +964,23 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             return;
         }
         self.capacity = usize::from(room - 2);
-        if !self.active() {
+        if !self.is_open(ctx.state()) {
             return;
         }
-        let (Some((read, change)), Some(select)) = (&self.binding, &self.select) else {
+        let (Some((open, on_open_change)), Some((read, change)), Some(select)) =
+            (&self.open, &self.focused_item, &self.select)
+        else {
             return;
         };
-        let Some(key) = read(ctx.state()) else {
-            return;
-        };
-        let widget = MenuWidget::new(&self.items, &key);
-        let Some(first) = widget.root(trigger, bounds) else {
+        let key = read(ctx.state());
+        let panel = MenuPanel::new(&self.items, key.as_ref());
+        let Some(first) = panel.root(trigger, bounds) else {
             return;
         };
         let style = resolve_style(self.style.as_deref(), ctx.theme, MenuStyle::from_theme);
         let column = PanelColumn {
             items: Rc::clone(&self.items),
+            open: Rc::clone(open),
             read: Rc::clone(read),
             bounds,
             area: first.area,
@@ -713,66 +992,57 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             select: Rc::clone(select),
             style,
         };
-        let dismiss = Rc::clone(change);
+        let dismiss = Rc::clone(on_open_change);
         column.open(
             ctx,
-            PopupOptions::default().on_dismiss(move || dismiss(None)),
+            PopupOptions::default().on_dismiss(move || dismiss(false)),
         );
     }
     fn paint(&mut self, ctx: &mut PaintCtx<'_, S>) {
+        let area = fixed_height(ctx.area(), 1);
         let style = resolve_style(self.style.as_deref(), ctx.theme, MenuStyle::from_theme);
-        let background = style.resolve_trigger(ctx.focused(), ctx.hovered(), self.disabled);
-        let (label, indicator) = if self.disabled {
-            (style.disabled_foreground, style.disabled_foreground)
-        } else {
-            (style.trigger_foreground, style.indicator)
-        };
-        if self.active() && ctx.hovered() {
+        // Hover fill and hand only where a click opens the menu.
+        let toggles = self.active();
+        let trigger = MenuWidget::new(&self.label, &self.items)
+            .open(self.is_open(ctx.state()))
+            .focused(ctx.focused())
+            .hovered(ctx.hovered() && toggles)
+            .disabled(self.disabled)
+            .style(style);
+        ctx.widget(MenuTriggerWidget(trigger), area);
+        if toggles {
             ctx.set_pointer_shape(PointerShape::Pointer);
         }
-        let area = fixed_height(ctx.area(), 1);
-        ctx.widget(Block::default().style(Style::new().bg(background)), area);
-        ctx.widget(
-            Line::from(vec![
-                Span::styled(format!(" {} ", self.label), Style::new().fg(label)),
-                Span::styled("▾", Style::new().fg(indicator)),
-            ]),
-            area,
-        );
     }
     fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
         if !self.active() {
             return EventResult::Ignored;
         }
-        let (Some((read, change)), Some(select)) = (&self.binding, &self.select) else {
+        let (Some((_, toggle)), Some((read, change)), Some(select)) =
+            (&self.open, &self.focused_item, &self.select)
+        else {
             return EventResult::Ignored;
         };
+        let open = self.is_open(state);
         if self.capacity == 0 {
             return if matches!(event, Event::Key(key) if key.code == KeyCode::Esc && !key.modifiers.any())
-                && read(state).is_some()
+                && open
             {
-                EventResult::Emit(change(None))
+                EventResult::Emit(toggle(false))
             } else {
                 EventResult::Ignored
             };
         }
-        let levels = read(state).map_or_else(Vec::new, |v| path(&self.items, &v));
-        let open = || {
-            self.items
-                .iter()
-                .find(|i| i.enabled())
-                .and_then(|i| i.value.clone())
-        };
-        let set = |v| EventResult::Emit(change(v));
         let key = match event {
             Event::Mouse(m) if m.kind == MouseKind::Down(MouseButton::Left) => {
-                // The outside press dismisses the popup before Click arrives.
-                PressedItem::press(ctx, Some(levels.is_empty()));
+                // The outside press dismisses the popup before Click arrives,
+                // so remember whether this press found the menu closed.
+                PressedItem::press(ctx, Some(!open));
                 return EventResult::Ignored;
             }
             Event::Mouse(m) if m.kind == MouseKind::Click(MouseButton::Left) => {
                 return if PressedItem::releases_on(ctx, Some(&true)) {
-                    set(open())
+                    EventResult::Emit(toggle(true))
                 } else {
                     EventResult::Consumed
                 };
@@ -780,18 +1050,22 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             Event::Key(key) => *key,
             _ => return EventResult::Ignored,
         };
-        let Some(level) = levels.last() else {
+        if !open {
             return if linear_nav::is_step_key(key, Axis::Vertical)
                 || (!key.modifiers.any() && matches!(key.code, KeyCode::Enter | KeyCode::Char(' ')))
             {
-                set(open())
+                EventResult::Emit(toggle(true))
             } else {
                 EventResult::Ignored
             };
-        };
-        if key.traversal_step().is_some() {
-            return set(None);
         }
+        if key.traversal_step().is_some() {
+            return EventResult::Emit(toggle(false));
+        }
+        let levels = open_path(&self.items, read(state).as_ref());
+        let Some(level) = levels.last() else {
+            return EventResult::Ignored;
+        };
         let current = &level.items[level.current];
         if let Some(nav) = linear_nav::nav_key_target(
             key,
@@ -803,19 +1077,21 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
         ) {
             return match nav {
                 NavOutcome::Stay => EventResult::Consumed,
-                NavOutcome::Move(i) => set(level.items[i].value.clone()),
+                NavOutcome::Move(i) => EventResult::Emit(change(value_of(&level.items[i]))),
             };
         }
         if key.modifiers.any() {
             return EventResult::Ignored;
         }
         match key.code {
-            KeyCode::Esc => set(None),
-            KeyCode::Left | KeyCode::Char('h') => set(levels
-                .iter()
-                .rev()
-                .nth(1)
-                .and_then(|l| l.items[l.current].value.clone())),
+            KeyCode::Esc => EventResult::Emit(toggle(false)),
+            KeyCode::Left | KeyCode::Char('h') => EventResult::Emit(
+                levels
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .map_or_else(|| toggle(false), |l| change(value_of(&l.items[l.current]))),
+            ),
             KeyCode::Right | KeyCode::Char('l') if current.children.is_none() => {
                 EventResult::Consumed
             }
@@ -831,21 +1107,22 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
 // stays with the button.
 struct PanelColumn<T, S, M> {
     items: Rc<[MenuItem<T>]>,
+    open: ReadOpenFn<S>,
     read: ReadFn<S, T>,
     bounds: Rect,
     area: Rect,
     leftward: bool,
     depth: usize,
     offset: usize,
-    // The open submenus as declared: the highlighted key of every level but
-    // the deepest.
+    // The open submenus as declared: the active key of every level but the
+    // deepest.
     parents: Vec<Option<T>>,
-    change: ChangeFn<T, M>,
-    select: Rc<dyn Fn(T) -> M>,
+    change: OnChangeFn<T, M>,
+    select: OnChangeFn<T, M>,
     style: MenuStyle,
 }
 // The wheel can move a column's viewport independently of its cursor. A new
-// highlighted item or changed list releases the hold. Not `WheelHold`: that
+// active item or changed list releases the hold. Not `WheelHold`: that
 // anchors on `ListItem` rows and settles through a `RowViewport` with an
 // app-bound offset, while a column has keyless rows and no bound offset.
 #[derive(Clone)]
@@ -867,11 +1144,15 @@ impl<T> Default for View<T> {
 }
 
 impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> PanelColumn<T, S, M> {
+    // The open columns for the live state.
+    fn panel(&self, state: &S) -> MenuPanel<'_, T> {
+        MenuPanel::new(&self.items, (self.read)(state).as_ref())
+    }
     // This column as declared, or `None` once the live path no longer matches
-    // the declared one: a column in the same rect may now show other actions.
-    fn column<'w>(&self, widget: &'w MenuWidget<'_, T>) -> Option<Column<'w, T>> {
-        if widget.levels.len() != self.parents.len() + 1
-            || widget
+    // the declared one: a column in the same rect may now show other items.
+    fn column<'w>(&self, panel: &'w MenuPanel<'_, T>) -> Option<Column<'w, T>> {
+        if panel.levels.len() != self.parents.len() + 1
+            || panel
                 .levels
                 .iter()
                 .zip(&self.parents)
@@ -881,10 +1162,10 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> PanelColumn<T, S, M
         }
         Some(Column {
             area: self.area,
-            level: widget.levels.get(self.depth)?,
+            level: panel.levels.get(self.depth)?,
             depth: self.depth,
             offset: self.offset,
-            deepest: self.depth + 1 == widget.levels.len(),
+            deepest: self.depth + 1 == panel.levels.len(),
             leftward: self.leftward,
         })
     }
@@ -896,29 +1177,29 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> PanelColumn<T, S, M
             ctx.component("actions", self, ctx.area());
         });
     }
-    fn hover(&self, item: &MenuItem<T>, panel: &MenuWidget<'_, T>) -> EventResult<M> {
+    fn hover(&self, item: &MenuItem<T>, panel: &MenuPanel<'_, T>) -> EventResult<M> {
         let current = |l: &Level<'_, T>| l.items[l.current].value == item.value;
         if panel.levels[..panel.levels.len() - 1].iter().any(current) {
             return EventResult::Consumed;
         }
         // Never replace the hovered column under a stationary pointer on a
         // narrow terminal. There a click or Right enters the child instead.
-        if let Some(key) = item
+        if let Some(child) = item
             .children
             .as_ref()
             .and_then(|items| items.iter().find(|c| c.enabled()))
-            .and_then(|child| child.value.as_ref())
         {
             // Open only if the shown columns, and so this one, stay put.
-            let first = |w: &MenuWidget<'_, T>| w.fit(self.bounds.width).0;
-            if first(&MenuWidget::new(&self.items, key)) == first(panel) {
-                return EventResult::Emit((self.change)(Some(key.clone())));
+            let first = |p: &MenuPanel<'_, T>| p.fit(self.bounds.width).0;
+            let child_key = value_of(child);
+            if first(&MenuPanel::new(&self.items, Some(&child_key))) == first(panel) {
+                return EventResult::Emit((self.change)(child_key));
             }
         }
         if panel.levels.last().is_some_and(current) {
             EventResult::Consumed
         } else {
-            EventResult::Emit((self.change)(item.value.clone()))
+            EventResult::Emit((self.change)(value_of(item)))
         }
     }
 }
@@ -926,10 +1207,9 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
     for PanelColumn<T, S, M>
 {
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
-        let Some(key) = (self.read)(ctx.state()) else {
-            return;
-        };
-        let levels = path(&self.items, &key);
+        let items = Rc::clone(&self.items);
+        let panel = MenuPanel::new(&items, (self.read)(ctx.state()).as_ref());
+        let levels = &panel.levels;
         let Some(level) = levels.get(self.depth) else {
             return;
         };
@@ -965,6 +1245,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
         let col = here.submenu(next, depth, self.bounds, depth + 1 == levels.len());
         PanelColumn {
             items: Rc::clone(&self.items),
+            open: Rc::clone(&self.open),
             read: Rc::clone(&self.read),
             bounds: self.bounds,
             area: col.area,
@@ -979,11 +1260,8 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
         .open(ctx, PopupOptions::default());
     }
     fn paint(&mut self, ctx: &mut PaintCtx<'_, S>) {
-        let Some(key) = (self.read)(ctx.state()) else {
-            return;
-        };
-        let widget = MenuWidget::new(&self.items, &key);
-        let Some(col) = self.column(&widget) else {
+        let panel = self.panel(ctx.state());
+        let Some(col) = self.column(&panel) else {
             return;
         };
         if ctx.hover_position().is_some_and(|p| col.hit(p).is_some()) {
@@ -993,13 +1271,13 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
         ctx.with_buffer(col.area, |_, buf| col.render(style, buf));
     }
     fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
+        if !(self.open)(state) {
+            return EventResult::Ignored;
+        }
         let Event::Mouse(m) = event else {
             return EventResult::Ignored;
         };
-        let Some(key) = (self.read)(state) else {
-            return EventResult::Consumed;
-        };
-        let panel = MenuWidget::new(&self.items, &key);
+        let panel = self.panel(state);
         // Do not run an action from either path until it has been declared.
         let Some(col) = self.column(&panel) else {
             return EventResult::Consumed;
@@ -1032,7 +1310,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
             {
                 if let Some((item, back)) = hit {
                     return EventResult::Emit(if back {
-                        (self.change)(item.value.clone())
+                        (self.change)(value_of(item))
                     } else {
                         activate(item, &*self.change, &*self.select)
                     });
@@ -1051,8 +1329,19 @@ mod tests {
 
     #[derive(Debug, Clone, PartialEq)]
     enum Msg {
-        Focus(Option<u8>),
+        Open(bool),
+        Focus(u8),
         Run(u8),
+    }
+    // Whether the menu is open, and its active item.
+    type State = (bool, Option<u8>);
+    const fn open(key: u8) -> State {
+        (true, Some(key))
+    }
+    fn bind(menu: Menu<u8, State, Msg>) -> Menu<u8, State, Msg> {
+        menu.open(|s: &State| s.0, Msg::Open)
+            .item_focus(|s: &State| s.1, Msg::Focus)
+            .on_select(Msg::Run)
     }
     fn entries() -> [MenuItem<u8>; 3] {
         [
@@ -1064,15 +1353,24 @@ mod tests {
             MenuItem::new(6, "Print").hint("P"),
         ]
     }
-    fn draw(c: &mut DeclareCtx<'_, Option<u8>, Msg>) {
+    fn draw(c: &mut DeclareCtx<'_, State, Msg>) {
         c.component(
             "menu",
-            Menu::new("More", entries())
-                .item_focus(|s: &Option<u8>| *s, Msg::Focus)
-                .on_select(Msg::Run),
+            bind(Menu::new("More", entries())),
             Rect::new(2, 1, 10, 1),
         );
     }
+    // The columns for `key` painted from the top of `bounds`, as a submenu
+    // test wants to read them.
+    fn columns(items: &[MenuItem<u8>], key: u8, bounds: Rect) -> Buffer {
+        let mut buf = Buffer::empty(bounds);
+        let anchor = Rect::new(bounds.x, bounds.y, 0, 0);
+        for col in MenuPanel::new(items, Some(&key)).columns(anchor, bounds) {
+            col.render(MenuStyle::fallback(), &mut buf);
+        }
+        buf
+    }
+
     #[test]
     fn resting_trigger_and_ansi_panel_do_not_require_bindings() {
         let mut d: Driver<(), ()> = Driver::new(20, 5);
@@ -1085,54 +1383,128 @@ mod tests {
             );
         });
         assert_eq!(d.cell(1, 0).fg, colors.trigger_foreground);
+        assert_eq!(d.cell(18, 0).symbol(), INDICATOR_CLOSED);
         assert_eq!(d.event(key(KeyCode::Enter), &()), EventResult::Ignored);
         let items = entries();
-        assert_eq!(MenuWidget::new(&items, &1).style, colors);
+        assert_eq!(MenuWidget::new("More", &items).style, colors);
         let theme = Theme::nord();
         assert_eq!(
-            MenuWidget::new(&items, &1).themed(&theme).style,
+            MenuWidget::new("More", &items).themed(&theme).style,
             MenuStyle::from_theme(&theme)
         );
     }
 
     #[test]
-    fn paging_after_open_and_wheel_hits_use_the_actual_window() {
-        let mut d = Driver::new(30, 7);
-        let draw = |c: &mut DeclareCtx<'_, Option<u8>, Msg>| {
+    fn every_binding_is_needed_to_open() {
+        // Without `open`, nothing can say the menu is open, so it takes no
+        // keys and is no focus stop, however the other bindings read.
+        let mut d = Driver::new(20, 5);
+        d.render(&open(1), |c| {
+            let menu = Menu::new("More", entries())
+                .item_focus(|s: &State| s.1, Msg::Focus)
+                .on_select(Msg::Run);
+            assert!(!menu.scope_options(&open(1)).focusable);
+            c.component("menu", menu, Rect::new(0, 0, 8, 1));
+        });
+        assert_eq!(d.event(key(KeyCode::Enter), &open(1)), EventResult::Ignored);
+        assert!(!d.row(1).contains("File"), "{:?}", d.row(1));
+    }
+
+    #[test]
+    fn a_closed_menu_opens_through_its_binding_and_bubbles_other_keys() {
+        let mut d = Driver::new(40, 8);
+        d.render(&(false, Some(4)), draw);
+        assert!(!d.row(2).contains("File"), "closed: no panel");
+        assert_eq!(d.cell(10, 1).symbol(), INDICATOR_CLOSED);
+        for code in [
+            KeyCode::Enter,
+            KeyCode::Char(' '),
+            KeyCode::Down,
+            KeyCode::Char('k'),
+        ] {
+            assert_eq!(
+                d.event(key(code), &(false, Some(4))),
+                EventResult::Emit(Msg::Open(true))
+            );
+        }
+        for code in [
+            KeyCode::Esc,
+            KeyCode::Tab,
+            KeyCode::Right,
+            KeyCode::Char('x'),
+        ] {
+            assert_eq!(d.event(key(code), &(false, Some(4))), EventResult::Ignored);
+        }
+        d.event(
+            mouse(MouseKind::Down(MouseButton::Left), 4, 1),
+            &(false, None),
+        );
+        assert_eq!(
+            d.event(
+                mouse(MouseKind::Up(MouseButton::Left), 4, 1),
+                &(false, None)
+            ),
+            EventResult::Emit(Msg::Open(true))
+        );
+        // Opened without an active item, the menu starts at its first one.
+        d.render(&(true, None), draw);
+        assert_eq!(d.cell(10, 1).symbol(), INDICATOR_OPEN);
+        assert!(d.row(3).contains("File"), "{:?}", d.row(3));
+        assert!(!d.row(3).contains("Share"), "only the first column opens");
+    }
+
+    #[test]
+    fn a_disabled_menu_never_shows_its_panel() {
+        let mut d = Driver::new(40, 8);
+        d.render(&open(4), |c| {
             c.component(
                 "menu",
-                Menu::new(
+                bind(Menu::new("More", entries())).disabled(true),
+                Rect::new(2, 1, 10, 1),
+            );
+        });
+        assert!(!d.row(2).contains("File"), "{:?}", d.row(2));
+        assert_eq!(d.cell(10, 1).symbol(), INDICATOR_CLOSED);
+        assert_eq!(d.event(key(KeyCode::Esc), &open(4)), EventResult::Ignored);
+    }
+
+    #[test]
+    fn paging_after_open_and_wheel_hits_use_the_actual_window() {
+        let mut d = Driver::new(30, 7);
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+            c.component(
+                "menu",
+                bind(Menu::new(
                     "More",
                     (0..10).map(|id| MenuItem::new(id, format!("Run {id}"))),
-                )
-                .item_focus(|s: &Option<u8>| *s, Msg::Focus)
-                .on_select(Msg::Run),
+                )),
                 Rect::new(2, 1, 10, 1),
             );
         };
-        d.render(&None, draw);
+        d.render(&(false, None), draw);
         assert_eq!(
-            d.event(key(KeyCode::Enter), &None),
-            EventResult::Emit(Msg::Focus(Some(0)))
+            d.event(key(KeyCode::Enter), &(false, None)),
+            EventResult::Emit(Msg::Open(true))
         );
+        // Two events without a redraw: the open state has not been declared.
         assert_eq!(
-            d.event(key(KeyCode::PageDown), &Some(0)),
-            EventResult::Emit(Msg::Focus(Some(3)))
+            d.event(key(KeyCode::PageDown), &(true, None)),
+            EventResult::Emit(Msg::Focus(3))
         );
-        d.render(&Some(0), draw);
+        d.render(&open(0), draw);
         d.event(
             mouse(
                 MouseKind::Scroll(crate::runtime::ScrollDirection::Down),
                 5,
                 3,
             ),
-            &Some(0),
+            &open(0),
         );
-        d.render(&Some(0), draw);
+        d.render(&open(0), draw);
         assert!(d.row(3).contains("Run 3"));
-        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 3), &Some(0));
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 3), &open(0));
         assert_eq!(
-            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 3), &Some(0)),
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 3), &open(0)),
             EventResult::Emit(Msg::Run(3))
         );
     }
@@ -1140,29 +1512,24 @@ mod tests {
     #[test]
     fn hover_opens_a_submenu_but_a_stale_column_cannot_commit() {
         let mut d = Driver::new(48, 9);
-        d.render(&Some(6), draw);
+        d.render(&open(6), draw);
         assert_eq!(
-            d.event(mouse(MouseKind::Moved, 5, 3), &Some(6)),
-            EventResult::Emit(Msg::Focus(Some(3)))
+            d.event(mouse(MouseKind::Moved, 5, 3), &open(6)),
+            EventResult::Emit(Msg::Focus(3))
         );
-        d.render(&Some(4), draw);
-        d.event(mouse(MouseKind::Down(MouseButton::Left), 33, 3), &Some(4));
+        d.render(&open(4), draw);
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 33, 3), &open(4));
         assert!(!matches!(
-            d.event(mouse(MouseKind::Up(MouseButton::Left), 33, 3), &Some(6)),
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 33, 3), &open(6)),
             EventResult::Emit(_)
         ));
     }
 
     // App content under the menu that answers hover with its own message.
     struct Probe;
-    impl Component<Option<u8>, Msg> for Probe {
-        fn declare(&mut self, _: &mut DeclareCtx<'_, Option<u8>, Msg>) {}
-        fn handle_event(
-            &mut self,
-            e: &Event,
-            _: &Option<u8>,
-            _: &mut EventCtx<'_>,
-        ) -> EventResult<Msg> {
+    impl Component<State, Msg> for Probe {
+        fn declare(&mut self, _: &mut DeclareCtx<'_, State, Msg>) {}
+        fn handle_event(&mut self, e: &Event, _: &State, _: &mut EventCtx<'_>) -> EventResult<Msg> {
             match e {
                 Event::Mouse(m) if m.kind == MouseKind::Moved => EventResult::Emit(Msg::Run(99)),
                 _ => EventResult::Ignored,
@@ -1175,35 +1542,38 @@ mod tests {
         // Each column covers only its own rows. Email's opens level with
         // Share, so the app shows through above and beneath it and must act
         // like it.
-        let draw = |c: &mut DeclareCtx<'_, Option<u8>, Msg>| {
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
             c.component("app", Probe, c.area());
             draw(c);
         };
         let mut d = Driver::new(48, 9);
-        d.render(&Some(4), draw);
+        d.render(&open(4), draw);
         assert!(d.row(5).contains("Print    P ╰"), "{:?}", d.row(5));
         for (x, y) in [(35, 2), (35, 6)] {
             assert_eq!(d.cell(x, y).symbol(), " ");
             assert_eq!(
-                d.event(mouse(MouseKind::Moved, x, y), &Some(4)),
+                d.event(mouse(MouseKind::Moved, x, y), &open(4)),
                 EventResult::Emit(Msg::Run(99)),
                 "hover reaches what is visibly there"
             );
             assert_eq!(
-                d.event(mouse(MouseKind::Down(MouseButton::Left), x, y), &Some(4)),
-                EventResult::Emit(Msg::Focus(None)),
+                d.event(mouse(MouseKind::Down(MouseButton::Left), x, y), &open(4)),
+                EventResult::Emit(Msg::Open(false)),
                 "a press there is outside the menu"
             );
-            d.event(mouse(MouseKind::Up(MouseButton::Left), x, y), &None);
-            d.render(&Some(4), draw);
+            d.event(
+                mouse(MouseKind::Up(MouseButton::Left), x, y),
+                &(false, Some(4)),
+            );
+            d.render(&open(4), draw);
         }
         // A press in a nested column is still inside the menu.
         assert_eq!(
-            d.event(mouse(MouseKind::Down(MouseButton::Left), 35, 4), &Some(4)),
+            d.event(mouse(MouseKind::Down(MouseButton::Left), 35, 4), &open(4)),
             EventResult::Consumed
         );
         assert_eq!(
-            d.event(mouse(MouseKind::Up(MouseButton::Left), 35, 4), &Some(4)),
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 35, 4), &open(4)),
             EventResult::Emit(Msg::Run(4))
         );
     }
@@ -1221,18 +1591,16 @@ mod tests {
         for theme in [Theme::default_dark(), light, Theme::terminal()] {
             let select = crate::SelectStyle::from_theme(&theme);
             let mut d = Driver::new(40, 8);
-            d.render(&Some(3), |c| {
+            d.render(&open(3), |c| {
                 let style = MenuStyle::from_theme(&theme);
-                let menu = Menu::new("More", items.clone())
-                    .item_focus(|s: &Option<u8>| *s, Msg::Focus)
-                    .on_select(Msg::Run)
-                    .style(move |_| style);
+                let menu = bind(Menu::new("More", items.clone())).style(move |_| style);
                 c.component("menu", menu, Rect::new(1, 1, 8, 1));
             });
             let name = theme.name;
             // Focus stays on the trigger while open: it and the panel read as
             // one surface, exactly as an open select does.
             assert_eq!(d.cell(2, 1).bg, select.panel_background, "{name} trigger");
+            assert_eq!(d.cell(7, 1).symbol(), INDICATOR_OPEN, "{name} indicator");
             assert_eq!(d.cell(1, 2).bg, select.panel_background, "{name} border");
             let print = d.cell(3, 4);
             assert_eq!(print.bg, select.panel_background, "{name} option");
@@ -1262,104 +1630,117 @@ mod tests {
     #[test]
     fn menu_measures_cells_and_decorations_never_receive_focus() {
         let mut d = Driver::new(40, 8);
-        d.render(&None, |c| {
-            let menu = Menu::new(
+        d.render(&(true, None), |c| {
+            let menu = bind(Menu::new(
                 "工具",
                 [
                     MenuItem::heading("Tasks"),
                     MenuItem::separator(),
                     MenuItem::new(1, "Go").checked(true),
                 ],
-            )
-            .item_focus(|s: &Option<u8>| *s, Msg::Focus)
-            .on_select(Msg::Run);
+            ));
             assert_eq!(menu.measure(), Size::new(8, 1));
             c.component("menu", menu, Rect::new(0, 0, 8, 1));
         });
         assert_eq!(
-            d.event(key(KeyCode::Enter), &None),
-            EventResult::Emit(Msg::Focus(Some(1)))
+            d.event(key(KeyCode::Enter), &(true, None)),
+            EventResult::Emit(Msg::Run(1)),
+            "the active item starts past the heading and separator"
         );
     }
 
     #[test]
     fn rapid_keys_follow_the_live_path_and_never_run_a_branch() {
         let mut d = Driver::new(46, 8);
-        d.render(&None, draw);
+        d.render(&(false, None), draw);
         for (start, code, end) in [
-            (None, KeyCode::Enter, Some(1)),
-            (Some(1), KeyCode::Down, Some(6)),
-            (Some(1), KeyCode::Right, Some(3)),
-            (Some(3), KeyCode::Enter, Some(4)),
-            (Some(4), KeyCode::Esc, None),
-            (Some(3), KeyCode::Left, Some(1)),
-            (Some(1), KeyCode::Esc, None),
-            (Some(4), KeyCode::Tab, None),
+            (open(1), KeyCode::Down, Msg::Focus(6)),
+            (open(1), KeyCode::Right, Msg::Focus(3)),
+            (open(3), KeyCode::Enter, Msg::Focus(4)),
+            (open(4), KeyCode::Esc, Msg::Open(false)),
+            (open(3), KeyCode::Left, Msg::Focus(1)),
+            (open(1), KeyCode::Left, Msg::Open(false)),
+            (open(1), KeyCode::Esc, Msg::Open(false)),
+            (open(4), KeyCode::Tab, Msg::Open(false)),
+            (open(4), KeyCode::Enter, Msg::Run(4)),
+            // No active item: the first enabled one, File, takes the key.
+            ((true, None), KeyCode::Right, Msg::Focus(3)),
+            // A disabled one is stale in the same way.
+            (open(2), KeyCode::Enter, Msg::Focus(3)),
         ] {
             assert_eq!(
                 d.event(key(code), &start),
-                EventResult::Emit(Msg::Focus(end))
+                EventResult::Emit(end),
+                "{start:?} {code:?}"
             );
         }
         assert_eq!(
-            d.event(key(KeyCode::Enter), &Some(4)),
-            EventResult::Emit(Msg::Run(4))
+            d.event(key(KeyCode::Right), &open(6)),
+            EventResult::Consumed
         );
         assert_eq!(
-            d.event(key(KeyCode::Enter), &Some(2)),
-            EventResult::Emit(Msg::Focus(Some(1)))
+            d.event(key(KeyCode::Char('x')), &open(6)),
+            EventResult::Ignored
         );
     }
+
     #[test]
     fn narrow_popup_shows_deepest_panel_and_clickable_way_back() {
         let mut d = Driver::new(16, 7);
-        d.render(&Some(4), draw);
+        d.render(&open(4), draw);
         assert!(d.row(2).contains("Share"));
         assert!(d.row(3).contains("Email"));
-        for (row, msg) in [(2, Msg::Focus(Some(3))), (3, Msg::Run(4))] {
-            d.event(mouse(MouseKind::Down(MouseButton::Left), 5, row), &Some(4));
+        for (row, msg) in [(2, Msg::Focus(3)), (3, Msg::Run(4))] {
+            d.event(mouse(MouseKind::Down(MouseButton::Left), 5, row), &open(4));
             assert_eq!(
-                d.event(mouse(MouseKind::Up(MouseButton::Left), 5, row), &Some(4)),
+                d.event(mouse(MouseKind::Up(MouseButton::Left), 5, row), &open(4)),
                 EventResult::Emit(msg)
             );
         }
     }
+
     #[test]
-    fn outside_press_dismisses_and_a_stale_panel_cannot_commit() {
+    fn outside_press_dismisses_and_a_closed_panel_cannot_commit() {
         let mut d = Driver::new(44, 8);
-        d.render(&Some(1), draw);
+        d.render(&open(1), draw);
         assert_eq!(
-            d.event(mouse(MouseKind::Down(MouseButton::Left), 30, 4), &Some(1)),
-            EventResult::Emit(Msg::Focus(None))
+            d.event(mouse(MouseKind::Down(MouseButton::Left), 30, 4), &open(1)),
+            EventResult::Emit(Msg::Open(false))
         );
-        d.event(mouse(MouseKind::Down(MouseButton::Left), 4, 5), &None);
+        let closed = (false, Some(1));
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 4, 5), &closed);
         assert!(!matches!(
-            d.event(mouse(MouseKind::Up(MouseButton::Left), 4, 5), &None),
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 4, 5), &closed),
             EventResult::Emit(_)
         ));
     }
+
     #[test]
     fn press_cannot_slide_to_another_action() {
         let mut d = Driver::new(44, 8);
-        d.render(&Some(1), draw);
-        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 3), &Some(1));
-        d.render(&Some(6), draw);
+        d.render(&open(1), draw);
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 3), &open(1));
+        d.render(&open(6), draw);
         assert!(!matches!(
-            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 5), &Some(6)),
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 5), &open(6)),
             EventResult::Emit(_)
         ));
     }
+
     #[test]
     fn clicking_the_open_trigger_dismisses_without_reopening_on_release() {
         let mut d = Driver::new(42, 8);
-        d.render(&Some(3), draw);
+        d.render(&open(3), draw);
         assert_eq!(
-            d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 1), &Some(3)),
-            EventResult::Emit(Msg::Focus(None))
+            d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 1), &open(3)),
+            EventResult::Emit(Msg::Open(false))
         );
-        d.render(&None, draw);
+        d.render(&(false, Some(3)), draw);
         assert!(!matches!(
-            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 1), &None),
+            d.event(
+                mouse(MouseKind::Up(MouseButton::Left), 5, 1),
+                &(false, Some(3))
+            ),
             EventResult::Emit(_)
         ));
     }
@@ -1367,12 +1748,12 @@ mod tests {
     #[test]
     fn overflow_and_offsets_keep_every_painted_action_on_its_own_hit_target() {
         let entries = entries();
-        let widget = MenuWidget::new(&entries, &4);
+        let panel = MenuPanel::new(&entries, Some(&4));
         for width in 3..=48 {
             for height in 4..=9 {
                 let bounds = Rect::new(4, 2, width, height);
                 let trigger = Rect::new(bounds.right() - 2, bounds.bottom() - 1, 2, 1);
-                let columns = widget.columns(trigger, bounds);
+                let columns = panel.columns(trigger, bounds);
                 assert!(!columns.is_empty(), "space above");
                 for col in &columns {
                     assert_eq!(bounds.intersection(col.area), col.area);
@@ -1396,40 +1777,63 @@ mod tests {
     #[test]
     fn no_invisible_activation_after_resize() {
         let mut d = Driver::new(16, 3);
-        d.render(&Some(6), draw);
-        assert_eq!(d.event(key(KeyCode::Enter), &Some(6)), EventResult::Ignored);
+        d.render(&open(6), draw);
+        assert_eq!(d.event(key(KeyCode::Enter), &open(6)), EventResult::Ignored);
         assert_eq!(
-            d.event(key(KeyCode::Esc), &Some(6)),
-            EventResult::Emit(Msg::Focus(None))
+            d.event(key(KeyCode::Esc), &open(6)),
+            EventResult::Emit(Msg::Open(false))
         );
     }
 
     #[test]
     fn a_long_back_link_fits_without_resizing_the_parent() {
         let items = [MenuItem::new(1, "Engineering").submenu([MenuItem::new(2, "Sam")])];
-        let bounds = Rect::new(0, 0, 50, 6);
+        let bounds = Rect::new(0, 0, 50, 7);
         let anchor = Rect::new(0, 0, 0, 0);
-        let top = MenuWidget::new(&items, &1);
-        let nested = MenuWidget::new(&items, &2);
+        let top = MenuPanel::new(&items, Some(&1));
+        let nested = MenuPanel::new(&items, Some(&2));
         assert_eq!(
             top.columns(anchor, bounds)[0].area,
             nested.columns(anchor, bounds)[0].area
         );
+        // The standalone widget paints its trigger, then the columns below.
         let mut buf = Buffer::empty(bounds);
-        nested.render(bounds, &mut buf);
-        let titles: String = buf.content[..50]
-            .iter()
-            .map(ratatui::buffer::Cell::symbol)
-            .collect();
-        assert!(titles.contains("< Engineering "));
+        MenuWidget::new("Team", &items)
+            .open(true)
+            .focused_item(Some(&2))
+            .render(bounds, &mut buf);
+        let row = |y: u16| -> String { (0..50u16).map(|x| buf[(x, y)].symbol()).collect() };
+        assert!(row(0).starts_with(" Team ∧ "), "{:?}", row(0));
+        assert!(row(1).contains("< Engineering "), "{:?}", row(1));
+    }
+
+    #[test]
+    fn standalone_widget_paints_its_trigger_states_and_no_panel_when_closed() {
+        let items = entries();
+        let style = MenuStyle::fallback();
+        let paint = |widget: MenuWidget<'_, u8>| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 40, 6));
+            widget.render(buf.area, &mut buf);
+            buf
+        };
+        let closed = paint(MenuWidget::new("More", &items).focused_item(Some(&4)));
+        assert_eq!(closed[(6, 0)].symbol(), INDICATOR_CLOSED);
+        assert_eq!(closed[(8, 0)].symbol(), " ", "as wide as its label");
+        assert!((0..40).all(|x| closed[(x, 1)].symbol() == " "), "no panel");
+        let hovered = paint(MenuWidget::new("More", &items).hovered(true).focused(true));
+        assert_eq!(hovered[(0, 0)].bg, style.hovered_trigger_background);
+        let disabled = paint(MenuWidget::new("More", &items).open(true).disabled(true));
+        assert_eq!(disabled[(1, 0)].fg, style.disabled_foreground);
+        assert_eq!(disabled[(6, 0)].symbol(), INDICATOR_CLOSED);
+        assert!((0..40).all(|x| disabled[(x, 1)].symbol() == " "));
     }
 
     #[test]
     fn standalone_panel_fits_above_trigger_and_opens_leftward_at_the_edge() {
         let items = entries();
-        let widget = MenuWidget::new(&items, &4);
+        let panel = MenuPanel::new(&items, Some(&4));
         let bounds = Rect::new(5, 2, 43, 9);
-        let columns = widget.columns(Rect::new(35, 10, 10, 1), bounds);
+        let columns = panel.columns(Rect::new(35, 10, 10, 1), bounds);
         let [file, share, email] = [0, 1, 2].map(|i| columns[i].area);
         assert_eq!(file.bottom(), 10);
         assert_eq!(file.right(), bounds.right());
@@ -1452,9 +1856,8 @@ mod tests {
 
     #[test]
     fn fallback_title_and_open_row_stay_readable() {
-        let mut buf = Buffer::empty(Rect::new(0, 0, 60, 6));
         let items = entries();
-        MenuWidget::new(&items, &4).render(buf.area, &mut buf);
+        let buf = columns(&items, 4, Rect::new(0, 0, 60, 6));
         let unreadable = |c: &ratatui::buffer::Cell| {
             c.fg == Color::Black && matches!(c.bg, Color::Reset | Color::Black | Color::DarkGray)
         };
@@ -1471,6 +1874,37 @@ mod tests {
     }
 
     #[test]
+    fn a_destructive_item_is_red_at_rest_and_reads_like_any_other_under_the_cursor() {
+        // No red reads on cyan, the fallback cursor, nor on every theme's
+        // cursor and open fills.
+        let items = [
+            MenuItem::new(1, "Delete").destructive(true),
+            MenuItem::new(2, "Purge")
+                .destructive(true)
+                .submenu([MenuItem::new(3, "All")]),
+        ];
+        for style in [
+            MenuStyle::fallback(),
+            MenuStyle::from_theme(&Theme::default_dark()),
+        ] {
+            let paint = |key| {
+                let mut buf = Buffer::empty(Rect::new(0, 0, 40, 4));
+                let anchor = Rect::new(0, 0, 0, 0);
+                for col in MenuPanel::new(&items, Some(&key)).columns(anchor, buf.area) {
+                    col.render(style, &mut buf);
+                }
+                buf
+            };
+            let cursor = paint(1);
+            assert_eq!(cursor[(2, 1)].fg, style.focused_option_foreground);
+            assert_eq!(cursor[(2, 2)].fg, style.destructive, "at rest");
+            let open = paint(3);
+            assert_eq!(open[(2, 2)].bg, style.open_option_background);
+            assert_eq!(open[(2, 2)].fg, style.focused_option_foreground);
+        }
+    }
+
+    #[test]
     fn upward_panel_keeps_the_root_on_the_trigger_and_hover_opens_a_taller_submenu() {
         let items = [
             MenuItem::new(1, "Edit"),
@@ -1478,28 +1912,22 @@ mod tests {
                 .submenu((10..16).map(|id| MenuItem::new(id, format!("Item {id}")))),
         ];
         let trigger = Rect::new(2, 11, 10, 1);
-        let draw = |c: &mut DeclareCtx<'_, Option<u8>, Msg>| {
-            c.component(
-                "menu",
-                Menu::new("More", items.clone())
-                    .item_focus(|s: &Option<u8>| *s, Msg::Focus)
-                    .on_select(Msg::Run),
-                trigger,
-            );
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+            c.component("menu", bind(Menu::new("More", items.clone())), trigger);
         };
         let mut d = Driver::new(48, 12);
         // Open the submenu: the root column's bottom border sits on row 10.
-        d.render(&Some(10), draw);
+        d.render(&open(10), draw);
         assert!(d.row(10).starts_with("  ╰"), "{:?}", d.row(10));
         assert!(d.row(9).contains("More"));
         assert!(d.row(8).contains("Edit"));
         // With only the root open, hovering More opens the taller submenu
         // because the root column does not move.
-        d.render(&Some(1), draw);
+        d.render(&open(1), draw);
         assert!(d.row(9).contains("More"));
         assert_eq!(
-            d.event(mouse(MouseKind::Moved, 5, 9), &Some(1)),
-            EventResult::Emit(Msg::Focus(Some(10)))
+            d.event(mouse(MouseKind::Moved, 5, 9), &open(1)),
+            EventResult::Emit(Msg::Focus(10))
         );
     }
 
@@ -1520,8 +1948,8 @@ mod tests {
         let anchor = Rect::new(2, 1, 10, 1);
         // Email opens from Share, the second row of File's submenu.
         let areas = |items, key| {
-            let widget = MenuWidget::new(items, key);
-            let columns = widget.columns(anchor, bounds);
+            let panel = MenuPanel::new(items, Some(key));
+            let columns = panel.columns(anchor, bounds);
             columns.iter().map(|c| c.area).collect::<Vec<_>>()
         };
         let [file, share, email] = [0, 1, 2].map(|i| areas(&items, &4)[i]);
@@ -1532,11 +1960,10 @@ mod tests {
         assert_eq!(email.x, share.right() - 1);
         // Move is the third row, below a heading.
         let items = third();
-        let columns = areas(&items, &10);
-        assert_eq!(columns[1].y + 1, columns[0].y + 3);
+        let columns_at = areas(&items, &10);
+        assert_eq!(columns_at[1].y + 1, columns_at[0].y + 3);
         // The submenu paints its own border over the shared column.
-        let mut buf = Buffer::empty(bounds);
-        MenuWidget::new(&items, &10).render(bounds, &mut buf);
+        let buf = columns(&items, 10, bounds);
         let row = |y| -> String { (0..30u16).map(|x| buf[(x, y)].symbol()).collect() };
         assert!(row(3).starts_with("│ Move     > │ Item 10"), "{:?}", row(3));
         assert!(row(2).starts_with("│ More       ╭ < Move"), "{:?}", row(2));
@@ -1547,16 +1974,16 @@ mod tests {
     #[test]
     fn a_submenu_shifts_up_to_stay_on_screen_but_never_above_it() {
         let items = third();
-        let widget = MenuWidget::new(&items, &10);
+        let panel = MenuPanel::new(&items, Some(&10));
         let anchor = Rect::new(2, 1, 10, 1);
         // Move's row is 5; its 8-row column would end at 12.
         let bounds = Rect::new(0, 0, 40, 10);
-        let columns = widget.columns(anchor, bounds);
+        let columns = panel.columns(anchor, bounds);
         assert_eq!(columns[1].area, Rect::new(15, 2, 14, 8));
         // Shorter than the column: it fills the area from the top, scrolled
         // to its cursor.
         let bounds = Rect::new(0, 0, 40, 7);
-        let columns = widget.columns(anchor, bounds);
+        let columns = panel.columns(anchor, bounds);
         assert_eq!(columns[1].area, Rect::new(15, 0, 14, 7));
         assert_eq!(columns[1].offset, 0);
     }
@@ -1564,35 +1991,33 @@ mod tests {
     #[test]
     fn hover_opens_a_submenu_from_a_lower_row_and_its_overlap_cell_is_on_top() {
         let items = third();
-        let draw = |c: &mut DeclareCtx<'_, Option<u8>, Msg>| {
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
             c.component(
                 "menu",
-                Menu::new("More", items.clone())
-                    .item_focus(|s: &Option<u8>| *s, Msg::Focus)
-                    .on_select(Msg::Run),
+                bind(Menu::new("More", items.clone())),
                 Rect::new(2, 1, 10, 1),
             );
         };
         let mut d = Driver::new(40, 12);
-        d.render(&Some(1), draw);
+        d.render(&open(1), draw);
         assert_eq!(
-            d.event(mouse(MouseKind::Moved, 5, 5), &Some(1)),
-            EventResult::Emit(Msg::Focus(Some(10)))
+            d.event(mouse(MouseKind::Moved, 5, 5), &open(1)),
+            EventResult::Emit(Msg::Focus(10))
         );
-        d.render(&Some(10), draw);
+        d.render(&open(10), draw);
         assert!(d.row(5).contains("Move     > │ Item 10"), "{:?}", d.row(5));
         // (15, 4) is the root's right border under the submenu's back link: the
         // press belongs to the submenu.
         assert_eq!(d.cell(15, 4).symbol(), "╭");
-        d.event(mouse(MouseKind::Down(MouseButton::Left), 15, 4), &Some(10));
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 15, 4), &open(10));
         assert_eq!(
-            d.event(mouse(MouseKind::Up(MouseButton::Left), 15, 4), &Some(10)),
-            EventResult::Emit(Msg::Focus(Some(2)))
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 15, 4), &open(10)),
+            EventResult::Emit(Msg::Focus(2))
         );
         // Beside the overlap, the parent still answers.
-        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 3), &Some(10));
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 3), &open(10));
         assert_eq!(
-            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 3), &Some(10)),
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 3), &open(10)),
             EventResult::Emit(Msg::Run(1))
         );
     }

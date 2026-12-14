@@ -1023,7 +1023,7 @@ mod tests {
     use super::*;
     use crate::{
         ButtonStyle, ButtonVariant, CommandPaletteStyle, DialogStyle, InputStyle, ListStyle,
-        SelectStyle, SliderStyle, TableStyle, TabsStyle, ToasterStyle, TreeStyle,
+        MenuStyle, SelectStyle, SliderStyle, TableStyle, TabsStyle, ToasterStyle, TreeStyle,
     };
 
     /// A backdrop the crate cannot measure scores a ratio no floor accepts, so
@@ -1103,8 +1103,11 @@ mod tests {
         check_fill_states_stay_on_the_page(theme);
         check_control_fills(theme);
         check_select_tracks_the_list(theme);
+        check_menu_tracks_the_select(theme);
         check_table_tracks_the_list(theme);
-        check_action_controls(theme);
+        check_tree_tracks_the_list(theme);
+        check_palette_tracks_the_list(theme);
+        check_slider_tracks_the_list(theme);
         check_muted_recedes(theme);
         check_accents_are_distinct(theme);
         check_cursor_is_visible(theme);
@@ -1673,8 +1676,29 @@ mod tests {
         let mut pairs = surface_text_pairs(theme);
         pairs.append(&mut well_text_pairs(theme));
         pairs.append(&mut table_text_pairs(theme));
+        pairs.append(&mut menu_text_pairs(theme));
         pairs.append(&mut control_text_pairs(theme));
         pairs
+    }
+
+    /// The pairs a menu paints under the cursor and on the open row it adds
+    /// between the panel and the cursor. A destructive item takes these too:
+    /// its own color marks it only at rest. Everything else a menu paints is
+    /// the select's, pinned by `check_menu_tracks_the_select`.
+    fn menu_text_pairs(theme: &Theme) -> Vec<(String, Color, Color)> {
+        let menu = MenuStyle::from_theme(theme);
+        vec![
+            (
+                "menu cursor row".to_owned(),
+                menu.focused_option_foreground,
+                menu.focused_option_background,
+            ),
+            (
+                "menu open row".to_owned(),
+                menu.focused_option_foreground,
+                menu.open_option_background,
+            ),
+        ]
     }
 
     /// The pairs only a table paints: the rungs it adds between the hovered
@@ -2046,60 +2070,213 @@ mod tests {
         }
     }
 
-    // The tree and palette can sit alongside a list in the same form. (Menu
-    // follows Select's ladder; menu.rs tests that.)
-    // They inherit its contrast guarantees only while their rungs match.
-    fn check_action_controls(theme: &Theme) {
+    /// A tree is a list whose rows fold: it paints every role the list does,
+    /// so it inherits the list's contrast guarantees only while each matches.
+    fn check_tree_tracks_the_list(theme: &Theme) {
         let list = ListStyle::from_theme(theme);
         let tree = TreeStyle::from_theme(theme);
-        let palette = CommandPaletteStyle::from_theme(theme);
-        for (name, colors) in [
+        for (role, left, right) in [
+            ("row text", tree.foreground, list.foreground),
+            ("well at rest", tree.background, list.background),
             (
-                "tree",
-                [
-                    tree.background,
-                    tree.focused_background,
-                    tree.hovered_background,
-                    tree.focused_row_background,
-                    tree.disabled_background,
-                    tree.disabled_foreground,
-                ],
+                "focused well",
+                tree.focused_background,
+                list.focused_background,
             ),
             (
-                "palette",
-                [
-                    palette.background,
-                    palette.focused_background,
-                    palette.hovered_background,
-                    palette.focused_row_background,
-                    palette.disabled_background,
-                    palette.disabled_foreground,
-                ],
+                "hovered well",
+                tree.hovered_background,
+                list.hovered_background,
+            ),
+            (
+                "selected text",
+                tree.selected_foreground,
+                list.selected_foreground,
+            ),
+            (
+                "cursor text",
+                tree.focused_foreground,
+                list.focused_foreground,
+            ),
+            (
+                "cursor row",
+                tree.focused_row_background,
+                list.focused_row_background,
+            ),
+            (
+                "selected cursor text",
+                tree.selected_focused_foreground,
+                list.selected_focused_foreground,
+            ),
+            (
+                "selected cursor row",
+                tree.selected_focused_background,
+                list.selected_focused_background,
+            ),
+            (
+                "selected marker",
+                tree.selected_marker,
+                list.selected_marker,
+            ),
+            (
+                "unselected marker",
+                tree.unselected_marker,
+                list.unselected_marker,
+            ),
+            (
+                "disabled well",
+                tree.disabled_background,
+                list.disabled_background,
+            ),
+            (
+                "disabled text",
+                tree.disabled_foreground,
+                list.disabled_foreground,
             ),
         ] {
             assert_eq!(
-                colors,
-                [
-                    list.background,
-                    list.focused_background,
-                    list.hovered_background,
-                    list.focused_row_background,
-                    list.disabled_background,
-                    list.disabled_foreground
-                ],
-                "{}: {name} differs from List",
+                left, right,
+                "{}: a tree's {role} is not the list's",
                 theme.name
             );
         }
+    }
+
+    /// An open menu beside an open select reads as one family: every role the
+    /// two share is the same color.
+    fn check_menu_tracks_the_select(theme: &Theme) {
+        let select = SelectStyle::from_theme(theme);
+        let menu = MenuStyle::from_theme(theme);
+        for (role, left, right) in [
+            (
+                "trigger text",
+                menu.trigger_foreground,
+                select.value_foreground,
+            ),
+            (
+                "well at rest",
+                menu.trigger_background,
+                select.trigger_background,
+            ),
+            (
+                "focused well",
+                menu.focused_trigger_background,
+                select.focused_trigger_background,
+            ),
+            (
+                "hovered well",
+                menu.hovered_trigger_background,
+                select.hovered_trigger_background,
+            ),
+            ("indicator", menu.indicator, select.indicator),
+            ("border", menu.border, select.border),
+            ("panel", menu.panel_background, select.panel_background),
+            (
+                "option text",
+                menu.option_foreground,
+                select.option_foreground,
+            ),
+            (
+                "cursor text",
+                menu.focused_option_foreground,
+                select.focused_option_foreground,
+            ),
+            (
+                "cursor row",
+                menu.focused_option_background,
+                select.focused_option_background,
+            ),
+            (
+                "checked marker",
+                menu.selected_marker,
+                select.selected_marker,
+            ),
+            (
+                "unchecked marker",
+                menu.unselected_marker,
+                select.unselected_marker,
+            ),
+            (
+                "disabled well",
+                menu.disabled_background,
+                select.disabled_background,
+            ),
+            (
+                "disabled text",
+                menu.disabled_foreground,
+                select.disabled_foreground,
+            ),
+        ] {
+            assert_eq!(
+                left, right,
+                "{}: a menu's {role} is not the select's",
+                theme.name
+            );
+        }
+    }
+
+    /// A palette's results are a list and its prompt is an input: every role
+    /// it shares with either is the same color.
+    fn check_palette_tracks_the_list(theme: &Theme) {
+        let list = ListStyle::from_theme(theme);
         let input = InputStyle::from_theme(theme);
-        assert_eq!(palette.cursor_background, input.cursor_background);
-        assert_eq!(palette.cursor_foreground, input.cursor_foreground);
-        assert_eq!(palette.selection_foreground, input.selection_foreground);
-        assert_eq!(palette.selection_background, input.selection_background);
-        assert_eq!(palette.border, input.border);
+        let palette = CommandPaletteStyle::from_theme(theme);
+        for (role, left, right) in [
+            ("well at rest", palette.background, list.background),
+            (
+                "focused well",
+                palette.focused_background,
+                list.focused_background,
+            ),
+            (
+                "hovered well",
+                palette.hovered_background,
+                list.hovered_background,
+            ),
+            (
+                "cursor row",
+                palette.focused_row_background,
+                list.focused_row_background,
+            ),
+            (
+                "disabled well",
+                palette.disabled_background,
+                list.disabled_background,
+            ),
+            (
+                "disabled text",
+                palette.disabled_foreground,
+                list.disabled_foreground,
+            ),
+            ("caret", palette.cursor_background, input.cursor_background),
+            (
+                "caret text",
+                palette.cursor_foreground,
+                input.cursor_foreground,
+            ),
+            (
+                "selected text",
+                palette.selection_foreground,
+                input.selection_foreground,
+            ),
+            (
+                "selection",
+                palette.selection_background,
+                input.selection_background,
+            ),
+            ("border", palette.border, input.border),
+        ] {
+            assert_eq!(left, right, "{}: a palette's {role} differs", theme.name);
+        }
+    }
+
+    /// A disabled slider fades like a disabled list row.
+    fn check_slider_tracks_the_list(theme: &Theme) {
         assert_eq!(
-            SliderStyle::from_theme(theme).disabled,
-            list.disabled_foreground
+            SliderStyle::from_theme(theme).disabled_foreground,
+            ListStyle::from_theme(theme).disabled_foreground,
+            "{}: a disabled slider is not a disabled list row",
+            theme.name
         );
     }
 

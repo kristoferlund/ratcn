@@ -1,4 +1,19 @@
-//! A bounded integer control with keyboard steps and pointer capture.
+//! A bounded whole-number control: a horizontal track with a thumb at the
+//! current value. Left and Right step, Page Up and Page Down jump, Home and
+//! End reach the ends, and a click or drag sets the value under the pointer.
+//!
+//! ```text
+//! ━━━━━━━━━○──────────────
+//! ```
+//!
+//! The track fills the row it is given. Before the thumb it is a heavy line
+//! in the theme's primary; after it, a thin line in the border color, so the
+//! value stays legible without color. The thumb rests hollow and fills in
+//! while focused or under the pointer, brightening further for hover and
+//! drag; disabled mutes the whole track.
+//!
+//! Values are `i32` only. A decimal setting slides over a scaled range, such
+//! as cents or `0..=100`, and converts in the app.
 
 use std::{fmt, ops::RangeInclusive};
 
@@ -21,25 +36,32 @@ use crate::{
     theme::resolve_style,
 };
 
-/// Track and thumb colors. The unfilled track is a thin line, the filled
-/// track a heavy one, so the value remains legible without color.
+/// A slider's colors.
+///
+/// The filled track before the thumb is a heavy line in
+/// [`fill`](Self::fill), the track after it a thin line in
+/// [`track`](Self::track), so the value remains legible without color. The
+/// thumb has one color per state, with hover beating focus. Disabled mutes
+/// the whole control and wins over both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SliderStyle {
     /// Track after the thumb.
     pub track: Color,
     /// Track before the thumb.
     pub fill: Color,
-    /// Resting thumb.
+    /// Thumb at rest.
     pub thumb: Color,
     /// Thumb while focused.
     pub focused_thumb: Color,
-    /// Thumb under the pointer or during a drag.
+    /// Thumb while hovered or dragged.
     pub hovered_thumb: Color,
-    /// Unavailable control.
-    pub disabled: Color,
+    /// Track and thumb color while disabled.
+    pub disabled_foreground: Color,
 }
+
 impl SliderStyle {
-    /// Plain ANSI colors for a track without a theme.
+    /// The no-theme starting point: plain ANSI colors that render on any
+    /// terminal.
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
@@ -48,35 +70,60 @@ impl SliderStyle {
             thumb: Color::Reset,
             focused_thumb: Color::LightCyan,
             hovered_thumb: Color::Yellow,
-            disabled: Color::DarkGray,
+            disabled_foreground: Color::DarkGray,
         }
     }
-    /// Use the theme's primary color for the fill and thumb.
+
+    /// Colors derived from a theme: the theme's primary for the fill, its
+    /// border for the track, and the primary shifted away from the background
+    /// for the focused thumb and further for the hovered one.
     #[must_use]
-    pub fn from_theme(t: &Theme) -> Self {
-        let away = away_from(t.background);
+    pub fn from_theme(theme: &Theme) -> Self {
+        let away = away_from(theme.background);
         Self {
-            track: t.border,
-            fill: t.primary,
-            thumb: t.foreground,
-            focused_thumb: dim(t.primary, away, FOCUS_SHIFT),
-            hovered_thumb: dim(t.primary, away, HOVER_SHIFT),
-            disabled: dim(
-                t.muted_foreground,
-                blendable(t.background, t.surface),
+            track: theme.border,
+            fill: theme.primary,
+            thumb: theme.foreground,
+            focused_thumb: dim(theme.primary, away, FOCUS_SHIFT),
+            hovered_thumb: dim(theme.primary, away, HOVER_SHIFT),
+            disabled_foreground: dim(
+                theme.muted_foreground,
+                blendable(theme.background, theme.surface),
                 DISABLED_DIM,
             ),
         }
     }
-    const fn resolve_thumb(self, focused: bool, hovered: bool) -> Color {
-        if hovered {
+
+    /// One paint pass's colors (see [`Self::from_theme`]). Disabled wins over
+    /// hover, which wins over focus, which wins over rest.
+    const fn resolve(self, focused: bool, hovered: bool, disabled: bool) -> ResolvedSliderStyle {
+        if disabled {
+            return ResolvedSliderStyle {
+                track: self.disabled_foreground,
+                fill: self.disabled_foreground,
+                thumb: self.disabled_foreground,
+            };
+        }
+        let thumb = if hovered {
             self.hovered_thumb
         } else if focused {
             self.focused_thumb
         } else {
             self.thumb
+        };
+        ResolvedSliderStyle {
+            track: self.track,
+            fill: self.fill,
+            thumb,
         }
     }
+}
+
+/// The three colors one paint pass uses.
+struct ResolvedSliderStyle {
+    track: Color,
+    fill: Color,
+    thumb: Color,
 }
 
 // Differences can span the whole signed range, and products include a cell
@@ -87,6 +134,7 @@ struct Scale {
     max: i64,
     step: i64,
 }
+
 impl Scale {
     fn new(range: RangeInclusive<i32>) -> Self {
         let (min, max) = range.into_inner();
@@ -96,12 +144,14 @@ impl Scale {
             step: 1,
         }
     }
+
     fn position(self, value: i32, width: u16) -> u16 {
         let value = i64::from(value).clamp(self.min, self.max);
         let span = (self.max - self.min).max(1);
         let last = i64::from(width.saturating_sub(1));
         u16::try_from(((value - self.min) * last + span / 2) / span).expect("position fits track")
     }
+
     fn at(self, x: u16, width: u16) -> i64 {
         let last = i64::from(width.saturating_sub(1)).max(1);
         // Compare the two adjacent stops in scaled units: rounding the raw
@@ -116,6 +166,7 @@ impl Scale {
                 upper
             }
     }
+
     fn advance(self, value: i32, step: Step, count: i64) -> i64 {
         let relative = i64::from(value).clamp(self.min, self.max) - self.min;
         let index = match step {
@@ -141,6 +192,7 @@ pub struct SliderWidget {
     disabled: bool,
     style: SliderStyle,
 }
+
 impl SliderWidget {
     /// Fill the available width with the track.
     pub fn new(range: RangeInclusive<i32>, value: i32) -> Self {
@@ -153,31 +205,37 @@ impl SliderWidget {
             style: SliderStyle::fallback(),
         }
     }
+
     /// Use the focused thumb.
     pub const fn focused(mut self, focused: bool) -> Self {
         self.focused = focused;
         self
     }
+
     /// Highlight a pointer over the track.
     pub const fn hovered(mut self, hovered: bool) -> Self {
         self.hovered = hovered;
         self
     }
+
     /// Dim the control.
     pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
+
     /// Take track and thumb colors from a theme.
     pub fn themed(self, theme: &Theme) -> Self {
         self.style(SliderStyle::from_theme(theme))
     }
+
     /// Supply exact colors.
     pub const fn style(mut self, style: SliderStyle) -> Self {
         self.style = style;
         self
     }
 }
+
 impl Widget for SliderWidget {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let track = fixed_height(area, 1);
@@ -186,22 +244,17 @@ impl Widget for SliderWidget {
         }
         let thumb = self.scale.position(self.value, track.width);
         let disabled = self.disabled || self.scale.min == self.scale.max;
+        let colors = self.style.resolve(self.focused, self.hovered, disabled);
+        let active = !disabled && (self.focused || self.hovered);
         for x in 0..track.width {
             let (symbol, color) = match x.cmp(&thumb) {
-                std::cmp::Ordering::Less => ("━", self.style.fill),
-                std::cmp::Ordering::Greater => ("─", self.style.track),
-                std::cmp::Ordering::Equal if !disabled && (self.focused || self.hovered) => {
-                    ("●", self.style.resolve_thumb(self.focused, self.hovered))
-                }
-                std::cmp::Ordering::Equal => ("○", self.style.thumb),
+                std::cmp::Ordering::Less => ("━", colors.fill),
+                std::cmp::Ordering::Greater => ("─", colors.track),
+                std::cmp::Ordering::Equal => (if active { "●" } else { "○" }, colors.thumb),
             };
             if let Some(cell) = buf.cell_mut((track.x.saturating_add(x), track.y)) {
                 cell.set_symbol(symbol)
-                    .set_style(Style::default().fg(if disabled {
-                        self.style.disabled
-                    } else {
-                        color
-                    }));
+                    .set_style(Style::default().fg(color));
             }
         }
     }
@@ -212,15 +265,24 @@ type StyleFn = Box<dyn Fn(&Theme) -> SliderStyle>;
 
 /// A controlled whole-number slider; there are no fractional values. For a
 /// decimal setting, use a scaled range such as cents or `0..=100`.
-/// Left/Right step, Page Up/Down add/subtract ten steps by default, Home/End reach
-/// the endpoints. Click to set or drag to scrub, even beyond the track.
+///
+/// <kbd>Left</kbd>/<kbd>h</kbd> and <kbd>Right</kbd>/<kbd>l</kbd> step, as do
+/// <kbd>Ctrl+P</kbd> and <kbd>Ctrl+N</kbd>. <kbd>Page Up</kbd> and
+/// <kbd>Page Down</kbd> move ten steps by default, and <kbd>Home</kbd> and
+/// <kbd>End</kbd> reach the endpoints. A click sets the nearest stop; a drag
+/// scrubs, even beyond the track. Up and Down belong to the app.
+///
+/// The value lives in app state and arrives through [`value`](Self::value);
+/// without that binding the Slider paints at its minimum but is not focusable
+/// and answers no events.
 ///
 /// ```
 /// use ratcn::Slider;
-/// # struct State { discount: i32 }
-/// # enum Msg { Discount(i32) }
-/// let slider = Slider::new(0..=50).step(5)
-///     .value(|s: &State| s.discount, Msg::Discount);
+/// # struct State { volume: i32 }
+/// # enum Msg { Volume(i32) }
+/// let slider = Slider::new(0..=100)
+///     .step(5)
+///     .value(|state: &State| state.volume, Msg::Volume);
 /// ```
 pub struct Slider<S, M> {
     range: RangeInclusive<i32>,
@@ -230,6 +292,7 @@ pub struct Slider<S, M> {
     style: Option<StyleFn>,
     disabled: bool,
 }
+
 impl<S, M> fmt::Debug for Slider<S, M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Slider")
@@ -240,6 +303,7 @@ impl<S, M> fmt::Debug for Slider<S, M> {
             .finish_non_exhaustive()
     }
 }
+
 impl<S, M> Slider<S, M> {
     /// An unbound slider rests at its minimum and takes no input.
     #[must_use]
@@ -253,6 +317,7 @@ impl<S, M> Slider<S, M> {
             disabled: false,
         }
     }
+
     /// Bind the current value and message emitted for each change.
     #[must_use]
     pub fn value(
@@ -263,6 +328,7 @@ impl<S, M> Slider<S, M> {
         self.binding = Some((Box::new(read), Box::new(on_change)));
         self
     }
+
     /// Snap to multiples of this distance from the minimum. Zero means one.
     /// The maximum remains reachable even when the last step is shorter.
     #[must_use]
@@ -270,6 +336,7 @@ impl<S, M> Slider<S, M> {
         self.step = step.max(1);
         self
     }
+
     /// Number of ordinary steps per Page Up or Page Down (default ten).
     /// Zero means one. The final short step still counts as a step.
     #[must_use]
@@ -277,30 +344,37 @@ impl<S, M> Slider<S, M> {
         self.page_step = steps.max(1);
         self
     }
+
     /// Skip traversal and ignore events.
     #[must_use]
     pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
+
     /// Resolve colors at paint time.
     #[must_use]
     pub fn style(mut self, style: impl Fn(&Theme) -> SliderStyle + 'static) -> Self {
         self.style = Some(Box::new(style));
         self
     }
+
     fn active(&self) -> bool {
         !self.disabled && self.binding.is_some() && self.range.start() < self.range.end()
     }
 }
+
 impl<S, M> Component<S, M> for Slider<S, M> {
     fn scope_options(&self, _: &S) -> ScopeOptions {
         ScopeOptions::default().focusable(self.active())
     }
+
     fn interaction_area(&self, area: Rect, _: &S) -> Rect {
         fixed_height(area, 1)
     }
+
     fn declare(&mut self, _: &mut DeclareCtx<'_, S, M>) {}
+
     fn paint(&mut self, ctx: &mut PaintCtx<'_, S>) {
         let area = ctx.area();
         let value = self
@@ -325,6 +399,7 @@ impl<S, M> Component<S, M> for Slider<S, M> {
         }
         ctx.widget(widget, area);
     }
+
     fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
         if !self.active() {
             return EventResult::Ignored;
@@ -390,9 +465,10 @@ impl<S, M> Component<S, M> for Slider<S, M> {
 mod tests {
     use super::*;
     use crate::{
-        runtime::{Modifiers, MouseButton, MouseKind},
+        runtime::{FocusState, Modifiers, MouseButton, MouseKind, Ratcn},
         test_support::{Driver, key, key_with, mouse},
     };
+
     fn draw(c: &mut DeclareCtx<'_, i32, i32>) {
         c.component(
             "s",
@@ -400,6 +476,7 @@ mod tests {
             Rect::new(3, 1, 12, 2),
         );
     }
+
     #[test]
     fn paging_counts_stops_including_the_short_last_one_and_cannot_overflow() {
         let mut d = Driver::new(16, 1);
@@ -442,7 +519,7 @@ mod tests {
         widget.hovered(true).render(area, &mut buf);
         assert_eq!(buf[(0, 0)].fg, style.hovered_thumb);
         widget.hovered(true).disabled(true).render(area, &mut buf);
-        assert_eq!(buf[(0, 0)].fg, style.disabled);
+        assert_eq!(buf[(0, 0)].fg, style.disabled_foreground);
         let theme = Theme::nord();
         assert_eq!(widget.themed(&theme).style, SliderStyle::from_theme(&theme));
     }
@@ -476,6 +553,7 @@ mod tests {
             EventResult::Ignored
         );
     }
+
     #[test]
     fn captured_drag_clamps_outside_and_ends_on_release() {
         let mut d = Driver::new(20, 4);
@@ -499,6 +577,7 @@ mod tests {
             "motion after release must not change the value"
         );
     }
+
     #[test]
     fn clicks_snap_only_inside_the_track() {
         let mut d = Driver::new(20, 4);
@@ -516,6 +595,7 @@ mod tests {
             );
         }
     }
+
     #[test]
     fn all_stops_survive_a_round_trip_when_there_are_enough_cells() {
         for step in 1..=15 {
@@ -531,6 +611,7 @@ mod tests {
         assert_eq!(full.at(u16::MAX - 1, u16::MAX), i64::from(i32::MAX));
         assert_eq!(full.position(i32::MAX, u16::MAX), u16::MAX - 1);
     }
+
     #[test]
     fn narrow_track_preserves_fine_edits_but_dragging_past_it_reaches_the_limit() {
         let mut d = Driver::new(8, 3);
@@ -584,6 +665,7 @@ mod tests {
         });
         assert_eq!(d.event(key(KeyCode::Right), &7), EventResult::Ignored);
     }
+
     #[test]
     fn widget_marks_the_exact_endpoints_even_in_small_allocations() {
         let mut buf = Buffer::empty(Rect::new(0, 0, 7, 3));
@@ -597,5 +679,122 @@ mod tests {
         }
         assert_eq!(buf[(1, 2)].symbol(), " ");
         assert_eq!(buf[(6, 1)].symbol(), " ");
+    }
+
+    #[derive(Default)]
+    struct State {
+        focus: FocusState,
+        value: i32,
+        disabled: bool,
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    enum Msg {
+        Focus(FocusState),
+        Value(i32),
+    }
+
+    fn focus_driver() -> Driver<State, Msg> {
+        Driver::with(
+            Ratcn::new().focus(|state: &State| &state.focus, Msg::Focus),
+            20,
+            4,
+        )
+    }
+
+    /// Disabled is the loudest state: no events, no traversal.
+    #[test]
+    fn a_disabled_slider_is_inert() {
+        let mut driver = focus_driver();
+        let state = State::default();
+        driver.render(&state, |ctx| {
+            ctx.component(
+                "volume",
+                Slider::new(0..=10)
+                    .disabled(true)
+                    .value(|s: &State| s.value, Msg::Value),
+                Rect::new(2, 1, 12, 1),
+            );
+        });
+
+        for event in [
+            key(KeyCode::Right),
+            key(KeyCode::End),
+            mouse(MouseKind::Down(MouseButton::Left), 10, 1),
+            mouse(MouseKind::Up(MouseButton::Left), 10, 1),
+            key(KeyCode::Tab),
+        ] {
+            assert_eq!(driver.event(event, &state), EventResult::Ignored);
+        }
+    }
+
+    /// Tab and Shift+Tab walk past a disabled slider in both directions, so a
+    /// settings column with one locked row still traverses as one list.
+    #[test]
+    fn traversal_skips_a_disabled_slider_both_ways() {
+        let mut driver = focus_driver();
+        let mut state = State {
+            disabled: true,
+            ..State::default()
+        };
+        let render = |driver: &mut Driver<State, Msg>, state: &State| {
+            driver.render(state, |ctx| {
+                for (id, row) in [("a", 0), ("b", 1), ("c", 2)] {
+                    ctx.component(
+                        id,
+                        Slider::new(0..=10)
+                            .disabled(id == "b" && state.disabled)
+                            .value(|s: &State| s.value, Msg::Value),
+                        Rect::new(0, row, 12, 1),
+                    );
+                }
+            });
+        };
+
+        state.focus = FocusState::intent(["a"]);
+        render(&mut driver, &state);
+        assert_eq!(
+            driver.event(key(KeyCode::Tab), &state),
+            EventResult::Emit(Msg::Focus(FocusState::intent(["c"])))
+        );
+        state.focus = FocusState::intent(["c"]);
+        render(&mut driver, &state);
+        assert_eq!(
+            driver.event(key(KeyCode::BackTab), &state),
+            EventResult::Emit(Msg::Focus(FocusState::intent(["a"])))
+        );
+    }
+
+    /// Up and Down are not the slider's keys: they bubble to the app, which
+    /// may use them to move between rows.
+    #[test]
+    fn vertical_keys_pass_through() {
+        let mut driver = focus_driver();
+        let state = State {
+            focus: FocusState::intent(["volume"]),
+            value: 5,
+            ..State::default()
+        };
+        driver.render(&state, |ctx| {
+            ctx.component(
+                "volume",
+                Slider::new(0..=10).value(|s: &State| s.value, Msg::Value),
+                Rect::new(2, 1, 12, 1),
+            );
+        });
+
+        for code in [
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Char('j'),
+            KeyCode::Char('k'),
+        ] {
+            assert_eq!(driver.event(key(code), &state), EventResult::Ignored);
+        }
+        assert_eq!(
+            driver.event(key(KeyCode::Right), &state),
+            EventResult::Emit(Msg::Value(6)),
+            "the slider is focused, so the ignored keys were its to refuse"
+        );
     }
 }
