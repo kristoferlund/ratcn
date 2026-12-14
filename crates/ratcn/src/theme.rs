@@ -1023,7 +1023,7 @@ mod tests {
     use super::*;
     use crate::{
         ButtonStyle, ButtonVariant, DialogStyle, ListStyle, MenuStyle, SelectStyle, TableStyle,
-        TabsStyle, ToasterStyle,
+        TabsStyle, ToasterStyle, TreeStyle,
     };
 
     /// A backdrop the crate cannot measure scores a ratio no floor accepts, so
@@ -1105,6 +1105,7 @@ mod tests {
         check_select_tracks_the_list(theme);
         check_menu_tracks_the_select(theme);
         check_table_tracks_the_list(theme);
+        check_tree_tracks_the_list(theme);
         check_muted_recedes(theme);
         check_accents_are_distinct(theme);
         check_cursor_is_visible(theme);
@@ -2062,6 +2063,78 @@ mod tests {
             assert_eq!(
                 left, right,
                 "{}: a select's {role} is not the list's",
+                theme.name
+            );
+        }
+    }
+
+    /// A tree is a list whose rows fold: it paints every role the list does,
+    /// so it inherits the list's contrast guarantees only while each matches.
+    fn check_tree_tracks_the_list(theme: &Theme) {
+        let list = ListStyle::from_theme(theme);
+        let tree = TreeStyle::from_theme(theme);
+        for (role, left, right) in [
+            ("row text", tree.foreground, list.foreground),
+            ("well at rest", tree.background, list.background),
+            (
+                "focused well",
+                tree.focused_background,
+                list.focused_background,
+            ),
+            (
+                "hovered well",
+                tree.hovered_background,
+                list.hovered_background,
+            ),
+            (
+                "selected text",
+                tree.selected_foreground,
+                list.selected_foreground,
+            ),
+            (
+                "cursor text",
+                tree.focused_foreground,
+                list.focused_foreground,
+            ),
+            (
+                "cursor row",
+                tree.focused_row_background,
+                list.focused_row_background,
+            ),
+            (
+                "selected cursor text",
+                tree.selected_focused_foreground,
+                list.selected_focused_foreground,
+            ),
+            (
+                "selected cursor row",
+                tree.selected_focused_background,
+                list.selected_focused_background,
+            ),
+            (
+                "selected marker",
+                tree.selected_marker,
+                list.selected_marker,
+            ),
+            (
+                "unselected marker",
+                tree.unselected_marker,
+                list.unselected_marker,
+            ),
+            (
+                "disabled well",
+                tree.disabled_background,
+                list.disabled_background,
+            ),
+            (
+                "disabled text",
+                tree.disabled_foreground,
+                list.disabled_foreground,
+            ),
+        ] {
+            assert_eq!(
+                left, right,
+                "{}: a tree's {role} is not the list's",
                 theme.name
             );
         }
