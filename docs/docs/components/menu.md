@@ -1,11 +1,12 @@
 ---
-description: "Route a support ticket through nested action menus in a Ratatui application."
+description: "A menu button for Ratatui apps: actions in cascading columns that open in popup layers, with submenus, checked items, shortcut hints, and destructive actions."
 ---
 
 # Menu
 
-Offer related actions from one button. Try **Assign → Engineering → Noor**
-in this support queue. The ticket stays visible when the menu closes.
+A button that opens related actions on demand. Submenus cascade into further
+columns, each opening in a popup layer, so the menu overlays surrounding
+content and also works inside dialogs.
 
 <div class="ratcn-preview-window" style="--ratcn-preview-height: 370px">
   <div class="ratcn-preview-chrome" aria-hidden="true">
@@ -15,7 +16,7 @@ in this support queue. The ticket stays visible when the menu closes.
     <span class="ratcn-preview-url">cargo run -p menu</span>
   </div>
   <div class="ratcn-preview-body">
-    <iframe class="ratcn-component-preview-frame" src="../../../demos/menu-demo/index.html" title="Nested menu demo: assign a support ticket"></iframe>
+    <iframe class="ratcn-component-preview-frame" src="../../../demos/menu-demo/index.html" title="ratcn menu demo"></iframe>
   </div>
 </div>
 
@@ -29,77 +30,156 @@ let menu = Menu::new("Actions", [
     ]),
     MenuItem::new(Action::Close, "Close").hint("C"),
 ])
-.item_focus(|s: &State| s.menu, Msg::Menu)
+.open(|s: &AppState| s.open, Msg::OpenChanged)
+.item_focus(|s: &AppState| s.cursor, Msg::Focused)
 .on_select(Msg::Run);
-ctx.component("actions", menu, button_row);
+
+ctx.component("actions", menu, area);
 ```
 
-## One key describes the whole menu
+Items are keyed by value, so reordering them does not change what Enter
+runs. The values must be unique across every level of one `Menu`; a debug
+build panics on duplicates. `submenu` is Menu's word for nested items, the
+ones [Tree](./tree) calls `children`. An item with a submenu opens another
+column instead of running, so only actions reach `on_select`.
 
-Store `Option<Action>` in your app. `None` closes the menu. `Some(Action::Noor)`
-opens **Assign** and highlights **Noor**. Use unique keys across all levels.
-Keep shortcuts in the app; `hint` only prints the hint.
+## State
+
+The app owns two values: whether the menu is open, and its active item. The
+active item alone says which submenus show: `Some(Action::Noor)` opens
+**Assign** and puts the cursor on **Noor**. With no active item, an open menu
+starts at its first enabled one. A selection update should run the action and
+close the menu in one message:
 
 ```rust
-Msg::Menu(key) => state.menu = key,
+Msg::OpenChanged(open) => {
+    state.open = open;
+    if !open {
+        state.cursor = None;
+    }
+}
+Msg::Focused(action) => state.cursor = Some(action),
 Msg::Run(action) => {
-    state.menu = None;
+    state.open = false;
+    state.cursor = None;
     state.apply(action);
 }
 ```
 
-Branch and leaf keys share one type so a single binding can express any
-path. Only leaves reach `on_select`. `MenuItem::heading("Export")` and
-`MenuItem::separator()` need no key. `.checked(is_current)` shows a choice;
-your handler decides which other choices to clear.
+Clearing the cursor on close makes the menu reopen at its first item; keep it
+to reopen where the user left off. Interaction needs all three bindings:
+`open`, `item_focus`, and `on_select`. Without them the `Menu` paints its
+trigger only and is not a focus stop.
 
-When columns no longer fit, the deepest ones stay visible. Click a submenu's
-title to go back even when its parent is off screen. Empty submenus and
-branches with no enabled action are skipped. A submenu opens level with the
-row that opened it, over its parent's border. It shifts up to stay on screen
-and opens to the left when the right has no room. Each column covers only its
-own rows: the app shows through around it, and a press there closes the menu
-like any outside press. Allow room for the button and
-at least three rows above or below it.
+## Items
+
+`MenuItem::heading("Export")` labels a group and `MenuItem::separator()`
+divides one; neither needs a value or takes the cursor. `.checked(is_current)`
+shows a marker for an app-owned toggle or choice; your update decides which
+other choices to clear. `.hint("Ctrl+S")` prints a shortcut on the right, and
+the app handles the shortcut itself. `.destructive(true)` colors an action's
+text at rest; under the cursor it reads like any other item.
+
+`MenuItem::disabled(true)` dims an item and skips it, with its submenu, for
+keys and clicks. A submenu with no enabled item is skipped the same way.
+`.disabled(true)` disables the whole Menu and removes it from Tab traversal.
+
+## The panel
+
+The first column opens below the trigger, or above it when only that side has
+room. Each submenu opens level with the item that opened it, its border over
+its parent's, shifting up to stay inside the frame and opening to the left
+when the right has no room. When the frame is too narrow for every column, the
+deepest ones stay; click a column's title to go back even when its parent is
+off screen. Allow room for the trigger and at least three rows above or below
+it.
+
+Each column covers only its own rows, so the app shows through around it. Esc,
+Tab, Left at the first column, and a press outside the columns all close the
+menu through the `open` binding as `on_open_change(false)`, so one message
+handles every way of dismissing it.
 
 ## Styling
 
-Size the one-line trigger with `menu.width()`. `MenuStyle` follows
-[Select](./select)'s tint ladder: the open panel continues the focused
-trigger's fill, the highlighted action steps one rung further, and rows with
-an open submenu sit between. Actions use muted text until highlighted, and a
-checked marker uses the theme's primary color. Use `.destructive(true)` for
-destructive actions and `.style(|theme| MenuStyle::from_theme(theme))` to
-customize the palette.
+The trigger's default, focus, and hover backdrops and the panel's colors match
+[Select's](./select#styling), so an open menu and an open select share one tint
+ladder. The panel continues the focused trigger's fill, the cursor steps one
+rung further, and an item with an open submenu sits between. `MenuStyle` adds
+the open row, hints, headings and separators, and destructive text.
+
+Override one `Menu` with `.style(...)`. The closure receives the active theme
+each render, so a derived style follows theme switches:
+
+```rust
+use ratcn::MenuStyle;
+
+Menu::new("Actions", items).style(|theme| {
+    let mut style = MenuStyle::from_theme(theme);
+    style.selected_marker = theme.accent;
+    style
+})
+```
+
+`MenuStyle::fallback()` is the no-theme starting point: plain ANSI colors that
+render on any terminal.
 
 ## Paint-only widget
 
-`MenuWidget` paints the open columns in the rectangle you give it:
+`MenuWidget` paints a menu without focus or events. It is an ordinary Ratatui
+widget, so it works in a plain Ratatui app with no `Ratcn` runtime. Its
+trigger is as wide as its label, and its open columns paint below it, inside
+the area you give the widget, rather than in popup layers:
 
 ```rust
-frame.render_widget(MenuWidget::new(&items, &Action::Noor)
-    .themed(&theme), panel);
+use ratcn::MenuWidget;
+
+frame.render_widget(
+    MenuWidget::new("Actions", &items)
+        .open(true)
+        .focused_item(Some(&Action::Noor))
+        .focused(menu_has_focus)
+        .hovered(pointer_is_over_menu)
+        .disabled(menu_is_disabled)
+        .themed(&theme),
+    area,
+);
 ```
+
+Replace `.themed(...)` with `.style(...)` to supply exact colors.
 
 ## Keyboard and mouse
 
 | Input | Does |
 |---|---|
-| Enter, Space, click | Open the [popup](../concepts/layers-and-modals), enter a branch or run a leaf |
-| Up/Down, `k`/`j`, Ctrl+P/N | Open or move within a column |
-| Home/End, Page Up/Down, Ctrl+U/D | Jump to an end, page or half-page |
-| Right or `l` / Left or `h` | Enter a branch / go back |
-| Hover | Move the cursor; open a branch when the parent can stay in place |
-| Wheel | Scroll the column under the pointer without changing the cursor |
-| Esc, Tab, Shift+Tab, outside press | Close the entire menu |
+| `Enter` `Space` | Open the menu; enter a submenu or run the action while open |
+| `↑` `↓` &nbsp;`k` `j` &nbsp;`Ctrl+P` `Ctrl+N` | Open the menu; move the cursor while open |
+| `Home` `End` `Page Up` `Page Down` &nbsp;`Ctrl+U` `Ctrl+D` | Move the cursor while open |
+| `→` `l` | Enter a submenu |
+| `←` `h` | Return to the parent column; close at the first column |
+| `Esc` | Close the menu |
+| `Tab` `Shift+Tab` | Close the menu; the next press moves focus |
+| Click the trigger | Open or close the menu |
+| Pointer motion | Move the cursor; open a submenu when the columns can stay in place |
+| Click | Enter the submenu or run the action under the pointer |
+| Click a column's title | Return to its parent |
+| Wheel | Scroll the column under the pointer, leaving the cursor |
 
-## Limits
+Keyboard focus stays on the trigger while the menu is open. Other letters,
+other modified keys, and pastes bubble to your app: `Menu` has no typeahead.
+See [Keyboard](../concepts/keyboard) for the rules every component shares.
 
-Keyboard focus stays on the button. The first Tab closes the popup; the next
-moves focus. The trigger anchors the popup, not the mouse position. There is
-no typeahead. Labels and hints occupy one line. The standalone widget uses
-`MenuStyle::fallback()` unless you pass a theme or exact colors.
+Mouse input needs capture enabled in the host. See [Mouse input](../concepts/mouse).
 
 ## Full API
 
-[Menu](https://docs.rs/ratcn/latest/ratcn/struct.Menu.html) · [MenuWidget](https://docs.rs/ratcn/latest/ratcn/struct.MenuWidget.html) · [Demo source](https://github.com/kristoferlund/ratcn/tree/main/demos/menu)
+See
+[`Menu`](https://docs.rs/ratcn/latest/ratcn/struct.Menu.html),
+[`MenuItem`](https://docs.rs/ratcn/latest/ratcn/struct.MenuItem.html),
+[`MenuWidget`](https://docs.rs/ratcn/latest/ratcn/struct.MenuWidget.html),
+and [`MenuStyle`](https://docs.rs/ratcn/latest/ratcn/struct.MenuStyle.html)
+on docs.rs for the full API.
+
+## See also
+
+Use [Select](./select) when the user chooses a value rather than runs an
+action.

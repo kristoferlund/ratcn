@@ -9,8 +9,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- `Menu` opens nested action panels with shortcut hints and a compact
-  layout for narrow terminals. `MenuWidget` paints the panel on its own.
+- `Menu`: a button that opens actions in cascading submenus, with checked
+  items, shortcut hints, and destructive actions. The app binds its open
+  state and active item as it does a `Select`'s. `MenuWidget` paints without
+  the runtime. Try `cargo run -p menu`.
 - `Tree` and `TreeWidget` show hierarchical data with keyed expansion,
   navigation, selection and List's colors. `paint_item` draws rows with icons,
   such as open and closed folders.

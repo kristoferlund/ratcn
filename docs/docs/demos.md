@@ -123,7 +123,7 @@ the previews embedded on the [component pages](./components/button).
 | [Checkbox](./components/checkbox) | `checkbox`: one component as checkbox, ASCII checklist, and switch |
 | [Cycle](./components/cycle) | `cycle`: settings rows with the value cycling in place |
 | [Tree](./components/tree) | `tree`: browse a chart of accounts and inspect balances |
-| [Menu](./components/menu) | `menu`: route a support ticket through nested action menus |
+| [Menu](./components/menu) | `menu`: a ticket's actions in nested submenus, with checked and disabled items |
 | [Progress](./components/progress) | `progress`: a bare bar, a downloading label-and-percentage pair, and a finished one |
 | [BarChart](./components/barchart) | `barchart`, `barchart-horizontal`: a paint-only widget, no runtime needed |
 
