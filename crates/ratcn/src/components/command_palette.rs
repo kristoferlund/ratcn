@@ -1,4 +1,22 @@
-//! Search a set of named actions without committing the highlighted result.
+//! A searchable list of commands: a prompt over ranked results, inline or as
+//! a modal.
+//!
+//! ```text
+//! ┌──────────────────────┐
+//! │> inv                 │
+//! │──────────────────────│
+//! │ Invoices             │
+//! │  New invoice  Ctrl+N │
+//! │  Export invoices     │
+//! └──────────────────────┘
+//! ```
+//!
+//! The query and the highlighted command are app-owned: the palette reads an
+//! [`InputState`] and a command key from app state and emits a message for
+//! each edit or move. Enter or a click emits the chosen command; the app runs
+//! it and closes the palette. Text editing is shared with
+//! [`Input`](crate::Input) through the same editor; what lives in this module
+//! is ranking, headings, the result rows, and modal dismissal.
 
 use std::{borrow::Cow, fmt, sync::Arc};
 
@@ -86,7 +104,17 @@ impl<T> CommandPaletteItem<T> {
     }
 }
 
-/// Colors for the prompt and result rows.
+/// Every color a command palette paints.
+///
+/// The panel fill responds to the palette's state: `disabled_*` wins over
+/// `hovered_background`, which wins over `focused_background`, which wins over
+/// `background` at rest. A modal palette does not take the hover fill. The
+/// highlighted command fills with `focused_row_background`; a disabled
+/// command keeps the disabled colors.
+///
+/// [`from_theme`](Self::from_theme) derives all of this from a [`Theme`] with
+/// the same rungs as [`List`](crate::List) and the editing colors of
+/// [`Input`](crate::Input).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommandPaletteStyle {
     /// Prompt text and highlighted command label.
@@ -101,8 +129,8 @@ pub struct CommandPaletteStyle {
     pub hovered_background: Color,
     /// Highlighted result fill.
     pub focused_row_background: Color,
-    /// Search prompt and border.
-    pub accent: Color,
+    /// Panel border.
+    pub border: Color,
     /// Text under the prompt caret.
     pub cursor_foreground: Color,
     /// Prompt caret fill.
@@ -127,7 +155,7 @@ impl CommandPaletteStyle {
             focused_background: Color::Reset,
             hovered_background: Color::DarkGray,
             focused_row_background: Color::Blue,
-            accent: Color::Cyan,
+            border: Color::DarkGray,
             cursor_foreground: Color::Black,
             cursor_background: Color::Gray,
             selection_foreground: Color::Black,
@@ -149,7 +177,7 @@ impl CommandPaletteStyle {
             focused_background,
             hovered_background: dim(t.field, away, FIELD_HOVER_SHIFT),
             focused_row_background: dim(focused_background, away, ROW_FOCUS_SHIFT),
-            accent: t.primary,
+            border: t.border,
             cursor_foreground: t.background,
             cursor_background: t.cursor,
             selection_foreground: t.primary_foreground,
@@ -243,8 +271,8 @@ fn matches<T>(items: &[CommandPaletteItem<T>], query: &str, filter: bool) -> Vec
 
 // Only visible rows need spans. Keep original graphemes intact even when
 // lowercasing expands a character, and prefer the same substring as ranking.
-fn result_line<'a>(marker: &'static str, label: &'a str, query: &str) -> Line<'a> {
-    let mut spans = vec![Span::raw(marker)];
+fn result_line<'a>(label: &'a str, query: &str) -> Line<'a> {
+    let mut spans = vec![Span::raw("  ")];
     if query.is_empty() {
         spans.push(Span::raw(label));
         return Line::from(spans);
@@ -353,9 +381,16 @@ fn parts(area: Rect) -> (Rect, Rect) {
     (field, rows)
 }
 
-/// Paint a single-line prompt and its ranked results. Unless the focused key
-/// is an enabled match, the first enabled match is highlighted, just as Enter
-/// would choose it.
+/// A command palette that only draws, with no focus, events, or app state.
+///
+/// **Usable in any ratatui app.** Nothing here depends on
+/// [`Ratcn`](crate::runtime::Ratcn) or the component layer: render it directly
+/// and keep driving the query and highlight however you already do.
+///
+/// It paints a single-line prompt and the ranked results below it. Unless the
+/// focused key is an enabled match, the first enabled match is highlighted,
+/// just as Enter would choose it. Without [`first_item`](Self::first_item)
+/// the results scroll just far enough to show the highlight.
 #[derive(Debug)]
 #[must_use]
 #[allow(
@@ -373,7 +408,7 @@ pub struct CommandPaletteWidget<'a, T> {
     placeholder: &'a str,
     empty_message: &'a str,
     disabled: bool,
-    offset: Option<usize>,
+    first_item: Option<usize>,
     style: CommandPaletteStyle,
 }
 impl<'a, T> CommandPaletteWidget<'a, T> {
@@ -390,7 +425,7 @@ impl<'a, T> CommandPaletteWidget<'a, T> {
             placeholder: PLACEHOLDER,
             empty_message: EMPTY,
             disabled: false,
-            offset: None,
+            first_item: None,
             style: CommandPaletteStyle::fallback(),
         }
     }
@@ -398,6 +433,18 @@ impl<'a, T> CommandPaletteWidget<'a, T> {
     /// show `items` exactly as given, such as results your app searched.
     pub const fn filter(mut self, filter: bool) -> Self {
         self.filter = filter;
+        self
+    }
+    /// Set the index of the first visible result row, headings included.
+    /// Without it the view scrolls just far enough to show the highlight.
+    pub const fn first_item(mut self, first: usize) -> Self {
+        self.first_item = Some(first);
+        self
+    }
+    // The component's matches for the declared query, so paint need not
+    // rank the commands again.
+    fn hits(mut self, hits: Arc<[usize]>) -> Self {
+        self.hits = Some(hits);
         self
     }
     /// Choose a result by key, not rank.
@@ -457,11 +504,6 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
         } else {
             panel.fg(style.muted_foreground)
         };
-        let accent = if self.disabled {
-            panel
-        } else {
-            panel.fg(style.accent)
-        };
         let caret = Style::default()
             .fg(style.cursor_foreground)
             .bg(style.cursor_background);
@@ -470,12 +512,12 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
             .bg(style.selection_background);
         Block::bordered()
             .style(panel)
-            .border_style(accent)
+            .border_style(panel.fg(style.border))
             .render(area, buf);
         if field.is_empty() {
             return None;
         }
-        buf.set_string(field.x - 2, field.y, "> ", accent);
+        buf.set_string(field.x - 2, field.y, "> ", muted);
         let mut editor = self.query.editor().clone();
         editor.set_wrap_mode(WrapMode::None);
         editor.clear_mask_char();
@@ -505,7 +547,7 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
             return Some(editor);
         }
         let current = cursor(self.items, &hits, self.focused_item);
-        let start = self.offset.unwrap_or_else(|| {
+        let start = self.first_item.unwrap_or_else(|| {
             let height = usize::from(rows.height);
             let offset = linear_nav::cursor_visible_offset(hits.len(), height, 0, current);
             heading_offset(self.items, &hits, current, offset, height)
@@ -523,9 +565,7 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
             let color = if self.disabled || item.disabled {
                 style.resolve_panel(false, false, true)
             } else if selected {
-                panel
-                    .bg(style.focused_row_background)
-                    .add_modifier(Modifier::BOLD)
+                panel.bg(style.focused_row_background)
             } else {
                 muted
             };
@@ -539,8 +579,7 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
             // Underline only what the label shows: a keyword match or an
             // app's own results may not match the label at all.
             let shown = self.filter && score(&item.label, &query, &mut ascii).is_some();
-            let marker = if selected { "> " } else { "  " };
-            result_line(marker, &item.label, if shown { &query } else { "" }).render(label, buf);
+            result_line(&item.label, if shown { &query } else { "" }).render(label, buf);
         }
         Some(editor)
     }
@@ -717,6 +756,10 @@ impl<T, S, M> CommandPalette<T, S, M> {
         self.style = Some(Box::new(style));
         self
     }
+    // Like Dialog's box, a modal panel keeps its fill under the pointer.
+    fn modal(&self) -> bool {
+        self.dismiss_on_backdrop && self.dismiss.is_some()
+    }
     fn active(&self) -> bool {
         !self.disabled && self.query.is_some() && self.focus.is_some() && self.select.is_some()
     }
@@ -837,11 +880,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
     fn interaction_area(&self, area: Rect, _: &S) -> Rect {
         // A modal must still receive Escape after a resize. Guard invisible
         // edits and actions separately rather than dropping the focus target.
-        if self.dismiss_on_backdrop && self.dismiss.is_some() {
-            area
-        } else {
-            self.panel(area)
-        }
+        if self.modal() { area } else { self.panel(area) }
     }
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
         #[cfg(debug_assertions)]
@@ -884,11 +923,13 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
         let area = self.panel(ctx.area());
         let (field, rows) = parts(area);
         let hover = ctx.hover_position().filter(|p| area.contains(*p));
-        let mut widget = CommandPaletteWidget::new(&self.items, query)
+        let widget = CommandPaletteWidget::new(&self.items, query)
+            .hits(Arc::clone(&self.hits))
+            .first_item(self.viewport.painted_offset())
             .filter(self.filter)
             .focused_item(value.as_ref())
             .focused(ctx.focused())
-            .hovered(self.active() && hover.is_some())
+            .hovered(self.active() && !self.modal() && hover.is_some())
             .placeholder(&self.placeholder)
             .empty_message(&self.empty_message)
             .disabled(self.disabled)
@@ -897,8 +938,6 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
                 ctx.theme,
                 CommandPaletteStyle::from_theme,
             ));
-        widget.hits = Some(Arc::clone(&self.hits));
-        widget.offset = Some(self.viewport.painted_offset());
         if self.disabled {
             ctx.set_pointer_shape(PointerShape::NotAllowed);
         } else if self.active() && !field.is_empty() {
@@ -1025,6 +1064,11 @@ mod tests {
         Run(u8),
         Close,
     }
+    // The cursor row shows by its fill, as in List and Select.
+    fn highlighted<S, M>(d: &Driver<S, M>, row: u16) -> bool {
+        let style = CommandPaletteStyle::from_theme(&Theme::default_dark());
+        d.cell(2, row).bg == style.focused_row_background
+    }
     fn palette() -> CommandPalette<u8, State, Msg> {
         CommandPalette::new([
             CommandPaletteItem::new(1, "New client"),
@@ -1105,7 +1149,7 @@ mod tests {
             };
             d.render(&s, draw);
             // What the user sees is what Enter runs: "Invoice report".
-            assert!(d.row(4).starts_with("│> Invoice report"));
+            assert!(d.row(4).starts_with("│  Invoice report") && highlighted(&d, 4));
             assert!(matches!(
                 d.event(key(KeyCode::Enter), &s),
                 EventResult::Emit(Msg::Run(4))
@@ -1195,6 +1239,29 @@ mod tests {
             d.event(mouse(MouseKind::Up(left), 1, 1), &s),
             EventResult::Emit(Msg::Close)
         ));
+    }
+
+    #[test]
+    fn a_modal_panel_keeps_its_fill_under_the_pointer() {
+        let style = CommandPaletteStyle::from_theme(&Theme::default_dark());
+        let s = State::default();
+        for modal in [false, true] {
+            let mut d = Driver::new(36, 12);
+            let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+                let palette = palette().outer_width(20).outer_height(8);
+                let palette = if modal {
+                    palette.dismiss_on_backdrop()
+                } else {
+                    palette
+                };
+                c.modal("p", palette, c.area());
+            };
+            d.render(&s, draw);
+            d.event(mouse(MouseKind::Moved, 20, 3), &s);
+            d.render(&s, draw);
+            let hovered = d.cell(26, 3).bg == style.hovered_background;
+            assert_eq!(hovered, !modal, "modal: {modal}");
+        }
     }
 
     #[test]
@@ -1385,8 +1452,20 @@ mod tests {
                 .render(Rect::new(3, 1, size, size), &mut buf);
         }
         assert_eq!(buf[(3, 4)].symbol(), "│");
-        assert_eq!(buf[(4, 4)].symbol(), ">");
+        assert_eq!(buf[(6, 4)].symbol(), "E");
         assert_eq!(buf[(10, 4)], ratatui::buffer::Cell::default());
+    }
+
+    #[test]
+    fn the_widget_starts_at_first_item() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 6));
+        let query = InputState::default();
+        let items = [1, 2, 3].map(|i| CommandPaletteItem::new(i, format!("Run {i}")));
+        CommandPaletteWidget::new(&items, &query)
+            .first_item(1)
+            .render(buf.area, &mut buf);
+        assert_eq!(buf[(3, 3)].symbol(), "R");
+        assert_eq!(buf[(7, 3)].symbol(), "2");
     }
 
     fn grouped() -> Vec<CommandPaletteItem<u8>> {
@@ -1514,7 +1593,7 @@ mod tests {
             s.focus = Some(id);
             d.render(&s, draw);
         }
-        assert!(d.row(5).contains("> Invoice report"));
+        assert!(d.row(5).contains("Invoice report") && highlighted(&d, 5));
         assert!(!d.row(3).contains("Invoices"));
         for _ in 0..3 {
             let EventResult::Emit(Msg::Focus(id)) = d.event(key(KeyCode::Up), &s) else {
@@ -1524,7 +1603,7 @@ mod tests {
             d.render(&s, draw);
         }
         assert!(d.row(3).contains("Invoices"));
-        assert!(d.row(4).contains("> New invoice"));
+        assert!(d.row(4).contains("New invoice") && highlighted(&d, 4));
         // Moving down again does not scroll the heading away early.
         let EventResult::Emit(Msg::Focus(id)) = d.event(key(KeyCode::Down), &s) else {
             panic!("focus");
@@ -1532,7 +1611,7 @@ mod tests {
         s.focus = Some(id);
         d.render(&s, draw);
         assert!(d.row(3).contains("Invoices"));
-        assert!(d.row(5).contains("> Export invoices"));
+        assert!(d.row(5).contains("Export invoices") && highlighted(&d, 5));
     }
 
     #[test]

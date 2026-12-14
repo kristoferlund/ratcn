@@ -2096,6 +2096,7 @@ mod tests {
         assert_eq!(palette.cursor_foreground, input.cursor_foreground);
         assert_eq!(palette.selection_foreground, input.selection_foreground);
         assert_eq!(palette.selection_background, input.selection_background);
+        assert_eq!(palette.border, input.border);
         assert_eq!(
             SliderStyle::from_theme(theme).disabled,
             list.disabled_foreground
