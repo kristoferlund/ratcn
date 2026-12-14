@@ -125,7 +125,7 @@ the previews embedded on the [component pages](./components/button).
 | [Tree](./components/tree) | `tree`: browse a chart of accounts and inspect balances |
 | [Menu](./components/menu) | `menu`: route a support ticket through nested action menus |
 | [Slider](./components/slider) | `slider`: adjust seat counts and discounts in a live quote |
-| [CommandPalette](./components/command-palette) | `command-palette`: search and run commands in a project workspace |
+| [CommandPalette](./components/command-palette) | `command-palette`: filter and sort a release queue from a command search |
 | [Progress](./components/progress) | `progress`: a bare bar, a downloading label-and-percentage pair, and a finished one |
 | [BarChart](./components/barchart) | `barchart`, `barchart-horizontal`: a paint-only widget, no runtime needed |
 
