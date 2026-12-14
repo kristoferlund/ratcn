@@ -62,7 +62,8 @@ Use this when adding a built-in or reviewing one. Start with the
 
 The existing repository is the standard. For each part you add (component,
 widget, style, tests, docs page, demo, changelog entry), open its closest
-existing counterpart and compare the two side by side: event and message
+existing counterpart on `main` (never unmerged work) and compare the two
+side by side: event and message
 handling, state bindings, style derivation and colours, borders and spacing,
 naming, structure and size. Name the references in the PR, list the
 differences, and keep only those you can justify. A part reviewed on its own

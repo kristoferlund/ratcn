@@ -62,8 +62,9 @@ name its closest existing counterpart: code, style, tests, docs page, demo,
 changelog entry. When done, put each part beside its counterpart and list
 every difference: structure, event and message handling, state bindings,
 style derivation and colours, borders and spacing, naming, size. Keep a
-difference only if you can say why; otherwise conform. Reviews make the same
-comparison. Work judged on its own looks fine; work compared shows what doesn't fit.
+difference only if you can say why; otherwise conform. Counterparts come from `main`,
+never from unmerged branches: a stack of new work must not become its own
+standard. Reviews make the same comparison. Work judged on its own looks fine; work compared shows what doesn't fit.
 
 ## Adding or reviewing a ratcn component
 
