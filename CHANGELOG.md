@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Slider` and `SliderWidget` provide a horizontal integer track with
+  configurable steps, keyboard adjustment and captured drags.
 - `Menu`: a button that opens actions in cascading submenus, with checked
   items, shortcut hints, and destructive actions. The app binds its open
   state and active item as it does a `Select`'s. `MenuWidget` paints without

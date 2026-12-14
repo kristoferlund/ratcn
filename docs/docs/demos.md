@@ -124,6 +124,7 @@ the previews embedded on the [component pages](./components/button).
 | [Cycle](./components/cycle) | `cycle`: settings rows with the value cycling in place |
 | [Tree](./components/tree) | `tree`: a file browser that keeps the opened file selected while folders fold |
 | [Menu](./components/menu) | `menu`: a ticket's actions in nested submenus, with checked and disabled items |
+| [Slider](./components/slider) | `slider`: settings rows with a whole-number value on a track |
 | [Progress](./components/progress) | `progress`: a bare bar, a downloading label-and-percentage pair, and a finished one |
 | [BarChart](./components/barchart) | `barchart`, `barchart-horizontal`: a paint-only widget, no runtime needed |
 

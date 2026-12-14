@@ -190,6 +190,10 @@ pub static ENTRIES: &[Entry] = &[
         open: || Box::new(select::App::new()),
     },
     Entry {
+        name: "slider",
+        open: || Box::new(slider::App::new()),
+    },
+    Entry {
         name: "table",
         open: || Box::new(table::App::new()),
     },
