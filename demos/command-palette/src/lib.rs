@@ -1,7 +1,6 @@
 //! A release queue filtered and sorted from a [`CommandPalette`].
 //!
-//! The palette opens as a modal on start, from `/`, or from the Commands
-//! button. Commands are grouped under headings; `stuck` and `clear` are
+//! The palette opens as a modal on start and again from `/`. Commands are grouped under headings; `stuck` and `clear` are
 //! keywords that find commands by another name, and Reset is disabled while
 //! there is nothing to reset. The query and highlighted command live in app
 //! state, and running a command closes the modal.
@@ -14,7 +13,7 @@ use ratatui::{
     widgets::Block,
 };
 use ratcn::{
-    Button, ButtonSize, CommandPalette, CommandPaletteItem, InputState, Theme,
+    CommandPalette, CommandPaletteItem, InputState, Theme,
     runtime::{Event, EventResult, FocusState, KeyCode, ModalState, PointerShape, Ratcn},
 };
 
@@ -161,14 +160,12 @@ impl demo_shared::Demo for App {
     fn draw(&mut self, buffer: &mut Buffer, area: Rect, theme: &Theme) {
         buffer.set_style(area, Style::default().bg(theme.background));
         let state = &self.state;
-        let [header, table, help] = Layout::vertical([
-            Constraint::Length(ButtonSize::Small.height()),
+        let [title, table, help] = Layout::vertical([
+            Constraint::Length(1),
             Constraint::Min(1),
             Constraint::Length(1),
         ])
         .areas(area.centered(Constraint::Length(48), Constraint::Length(14)));
-        let [title, trigger] =
-            Layout::horizontal([Constraint::Min(1), Constraint::Length(14)]).areas(header);
 
         let mut tasks: Vec<_> = TASKS
             .into_iter()
@@ -184,10 +181,7 @@ impl demo_shared::Demo for App {
 
         self.ratcn.render_into(buffer, area, state, theme, |ctx| {
             let text = Style::default().fg(theme.foreground);
-            ctx.paint_widget(
-                Line::from("Release queue").style(text).bold(),
-                title.centered_vertically(Constraint::Length(1)),
-            );
+            ctx.paint_widget(Line::from("Release queue").style(text).bold(), title);
             let block = Block::bordered().border_style(Style::default().fg(theme.border));
             let rows = block.inner(table);
             ctx.paint_widget(block, table);
@@ -202,11 +196,6 @@ impl demo_shared::Demo for App {
                 help,
             );
 
-            ctx.component(
-                "open",
-                Button::new("Commands").on_press(|| Msg::Open),
-                trigger,
-            );
             if state.modals.is_open("palette") {
                 ctx.modal(
                     "palette",
