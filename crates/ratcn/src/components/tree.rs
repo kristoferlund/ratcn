@@ -122,7 +122,7 @@ impl TreeStyle {
             background: Color::Reset,
             focused_background: Color::Reset,
             hovered_background: Color::DarkGray,
-            selected_foreground: Color::Black,
+            selected_foreground: Color::Reset,
             focused_foreground: Color::Reset,
             focused_row_background: Color::Cyan,
             selected_focused_foreground: Color::Black,
