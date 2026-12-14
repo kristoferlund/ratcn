@@ -1,9 +1,17 @@
+//! A release queue filtered and sorted from a [`CommandPalette`].
+//!
+//! The palette opens as a modal on start, from `/`, or from the Commands
+//! button. Commands are grouped under headings; `stuck` and `clear` are
+//! keywords that find commands by another name, and Reset is disabled while
+//! there is nothing to reset. The query and highlighted command live in app
+//! state, and running a command closes the modal.
+
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint::*, Layout, Rect},
+    layout::{Constraint, Layout, Rect},
     style::{Style, Stylize},
     text::Line,
-    widgets::{Block, Widget},
+    widgets::Block,
 };
 use ratcn::{
     Button, ButtonSize, CommandPalette, CommandPaletteItem, InputState, Theme,
@@ -34,7 +42,7 @@ enum Command {
     Reset,
 }
 #[derive(Default)]
-struct State {
+struct AppState {
     focus: FocusState,
     modals: ModalState,
     query: InputState,
@@ -52,16 +60,16 @@ enum Msg {
     Run(Command),
 }
 pub struct App {
-    state: State,
-    ratcn: Ratcn<State, Msg>,
+    state: AppState,
+    ratcn: Ratcn<AppState, Msg>,
 }
 impl App {
     pub fn new() -> Self {
         let mut app = Self {
-            state: State::default(),
+            state: AppState::default(),
             ratcn: Ratcn::new()
-                .focus(|s: &State| &s.focus, Msg::Focus)
-                .modals(|s| &s.modals),
+                .focus(|s: &AppState| &s.focus, Msg::Focus)
+                .modals(|s: &AppState| &s.modals),
         };
         app.update(Msg::Open);
         app
@@ -69,7 +77,7 @@ impl App {
     fn update(&mut self, msg: Msg) {
         let s = &mut self.state;
         match msg {
-            Msg::Focus(f) => s.focus = f,
+            Msg::Focus(focus) => s.focus = focus,
             Msg::Open => {
                 s.query = InputState::default();
                 s.cursor = None;
@@ -95,7 +103,7 @@ impl App {
     }
 }
 
-fn palette(s: &State) -> CommandPalette<Command, State, Msg> {
+fn palette(s: &AppState) -> CommandPalette<Command, AppState, Msg> {
     use Command::*;
     // The active filter stays runnable and is marked with a hint. Only a
     // reset with nothing to reset is disabled.
@@ -118,8 +126,8 @@ fn palette(s: &State) -> CommandPalette<Command, State, Msg> {
             .keywords(["clear"])
             .disabled(s.filter == Filter::All && !s.by_owner),
     ])
-    .query(|s: &State| &s.query, Msg::Query)
-    .item_focus(|s| s.cursor, Msg::Cursor)
+    .query(|s: &AppState| &s.query, Msg::Query)
+    .item_focus(|s: &AppState| s.cursor, Msg::Cursor)
     .on_select(Msg::Run)
     .on_dismiss(|| Msg::Close)
 }
@@ -150,49 +158,59 @@ impl demo_shared::Demo for App {
     fn take_clipboard(&mut self) -> Option<String> {
         self.ratcn.take_clipboard()
     }
-    fn draw(&mut self, buf: &mut Buffer, area: Rect, t: &Theme) {
-        let s = &self.state;
-        buf.set_style(area, Style::default().bg(t.background).fg(t.foreground));
-        let [header, table, help] =
-            Layout::vertical([Length(ButtonSize::Small.height()), Min(1), Length(1)])
-                .areas(area.centered(Length(48), Length(14)));
-        let [title, trigger] = Layout::horizontal([Min(1), Length(14)]).areas(header);
-        Line::from("Release queue")
-            .bold()
-            .render(title.centered_vertically(Length(1)), buf);
+    fn draw(&mut self, buffer: &mut Buffer, area: Rect, theme: &Theme) {
+        buffer.set_style(area, Style::default().bg(theme.background));
+        let state = &self.state;
+        let [header, table, help] = Layout::vertical([
+            Constraint::Length(ButtonSize::Small.height()),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .areas(area.centered(Constraint::Length(48), Constraint::Length(14)));
+        let [title, trigger] =
+            Layout::horizontal([Constraint::Min(1), Constraint::Length(14)]).areas(header);
 
         let mut tasks: Vec<_> = TASKS
             .into_iter()
-            .filter(|&(_, owner, blocked)| match s.filter {
+            .filter(|&(_, owner, blocked)| match state.filter {
                 Filter::All => true,
                 Filter::Mine => owner == "You",
                 Filter::Blocked => blocked,
             })
             .collect();
-        if s.by_owner {
+        if state.by_owner {
             tasks.sort_by_key(|&(_, owner, _)| owner);
         }
-        let block = Block::bordered().border_style(Style::default().fg(t.border));
-        let rows = block.inner(table);
-        block.render(table, buf);
-        for (row, (task, owner, blocked)) in rows.rows().zip(tasks) {
-            let status = if blocked { "Blocked" } else { "" };
-            Line::from(format!(" {task:<26}{owner:<6}{status}")).render(row, buf);
-        }
 
-        Line::from("/ open   Type to filter   Enter run   Esc close")
-            .fg(t.muted_foreground)
-            .render(help, buf);
-        self.ratcn.render_into(buf, area, s, t, |ctx| {
+        self.ratcn.render_into(buffer, area, state, theme, |ctx| {
+            let text = Style::default().fg(theme.foreground);
+            ctx.paint_widget(
+                Line::from("Release queue").style(text).bold(),
+                title.centered_vertically(Constraint::Length(1)),
+            );
+            let block = Block::bordered().border_style(Style::default().fg(theme.border));
+            let rows = block.inner(table);
+            ctx.paint_widget(block, table);
+            for (row, &(task, owner, blocked)) in rows.rows().zip(&tasks) {
+                let status = if blocked { "Blocked" } else { "" };
+                let line = Line::from(format!(" {task:<26}{owner:<6}{status}")).style(text);
+                ctx.paint_widget(line, row);
+            }
+            ctx.paint_widget(
+                Line::from("/ open   Type to filter   Enter run   Esc close")
+                    .style(Style::default().fg(theme.muted_foreground)),
+                help,
+            );
+
             ctx.component(
                 "open",
                 Button::new("Commands").on_press(|| Msg::Open),
                 trigger,
             );
-            if s.modals.is_open("palette") {
+            if state.modals.is_open("palette") {
                 ctx.modal(
                     "palette",
-                    palette(s)
+                    palette(state)
                         .outer_width(38)
                         .outer_height(12)
                         .dismiss_on_backdrop(),

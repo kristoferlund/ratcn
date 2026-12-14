@@ -1,12 +1,12 @@
 ---
-description: "Search and run commands in a project workspace in a Ratatui application."
+description: "A command palette for Ratatui apps: type to rank commands with headings, hints, and keywords, then run one with Enter, inline or in a modal."
 ---
 
 # CommandPalette
 
-Find an action by typing part of its name. Try `blocked`, press Enter, then
-press `/` to open the palette again and type `owner`. The demo filters the
-release queue and then sorts the remaining tasks.
+A search prompt over a list of commands. Typing ranks and filters the
+commands, the highlight follows the best match, and Enter runs it. Show it
+inline, or declare it as a modal and close it when a command runs.
 
 <div class="ratcn-preview-window" style="--ratcn-preview-height: 370px">
   <div class="ratcn-preview-chrome" aria-hidden="true">
@@ -86,7 +86,9 @@ Your app decides the shortcut and whether to keep the last query.
 
 Use `.placeholder("Find a task")` and `.empty_message("No tasks")` to change
 the prompt and no-results text. The caret and selection follow [Input](./input);
-the rows use [List](./list) colors. Override colors with `.style(|theme| …)`.
+the rows and panel use [List](./list) colors, and the border follows
+[Select](./select). A modal palette keeps its fill under the pointer.
+Override colors with `.style(|theme| …)`.
 
 ## Paint-only widget
 
@@ -99,18 +101,28 @@ frame.render_widget(CommandPaletteWidget::new(&items, &state.query)
     .themed(&theme), area);
 ```
 
+`CommandPaletteWidget` is an ordinary Ratatui widget, so it works in a plain
+Ratatui app with no `Ratcn` runtime. It scrolls just far enough to show the
+highlight; `.first_item(...)` sets the first visible result row yourself.
+
 ## Keyboard and mouse
 
 | Input | Does |
 |---|---|
-| Printable keys and Space | Edit the query, including `j` and `k` |
-| Left/Right, Home/End | Move the caret |
+| Printable keys and `Space` | Edit the query, including `j` and `k` |
+| `←` `→` &nbsp;`Home` `End` | Move the caret |
+| `Ctrl+C` `Ctrl+X`, paste | Copy or cut a selection; paste as one line |
+| `↑` `↓` &nbsp;`Ctrl+P` `Ctrl+N` &nbsp;`Page Up` `Page Down` | Move the highlight, skipping headings and disabled commands |
+| `Enter` | Run the highlighted command |
+| `Esc` | Emit `.on_dismiss(...)` |
 | Click or drag in the prompt | Place the caret or select text |
-| Ctrl+C/X, paste | Copy or cut a selection, paste as one line |
-| Up/Down, Ctrl+P/N, Page Up/Down | Move the highlight, skipping headings |
-| Hover a result / wheel | Move the highlight / scroll the view |
-| Enter or result click | Invoke an enabled command |
-| Esc | Request dismissal if bound |
+| Pointer motion | Move the highlight |
+| Click a result | Run that command |
+| Click the backdrop | Emit `.on_dismiss(...)`, with `.dismiss_on_backdrop()` |
+| Wheel | Scroll the results, leaving the highlight |
+
+See [Keyboard](../concepts/keyboard) for the rules every component shares.
+Mouse input needs capture enabled in the host. See [Mouse input](../concepts/mouse).
 
 ## Limits
 
@@ -122,4 +134,16 @@ owner**; use `.filter(false)` for other matching. The widget defaults to
 
 ## Full API
 
-[CommandPalette](https://docs.rs/ratcn/latest/ratcn/struct.CommandPalette.html) · [CommandPaletteItem](https://docs.rs/ratcn/latest/ratcn/struct.CommandPaletteItem.html) · [CommandPaletteWidget](https://docs.rs/ratcn/latest/ratcn/struct.CommandPaletteWidget.html) · [Demo source](https://github.com/kristoferlund/ratcn/tree/main/demos/command-palette)
+See
+[`CommandPalette`](https://docs.rs/ratcn/latest/ratcn/struct.CommandPalette.html),
+[`CommandPaletteItem`](https://docs.rs/ratcn/latest/ratcn/struct.CommandPaletteItem.html),
+[`CommandPaletteWidget`](https://docs.rs/ratcn/latest/ratcn/struct.CommandPaletteWidget.html),
+[`CommandPaletteStyle`](https://docs.rs/ratcn/latest/ratcn/struct.CommandPaletteStyle.html),
+and [`InputState`](https://docs.rs/ratcn/latest/ratcn/struct.InputState.html)
+on docs.rs for the full API.
+
+## See also
+
+Use [Select](./select) to choose one value rather than run a command, and
+[Input](./input) for a plain text field. The modal mechanics are in
+[Layers and modals](../concepts/layers-and-modals).
