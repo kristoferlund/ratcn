@@ -14,8 +14,8 @@
 //!
 //! [`Button`], [`Input`], [`TextArea`], [`List`], [`Select`], [`Table`],
 //! [`Tabs`], [`Dialog`], [`Toaster`](ToasterWidget), [`BarChartWidget`],
-//! [`Tooltip`], [`ScrollArea`], [`Checkbox`], [`Cycle`], [`Canvas`], and
-//! [`ProgressWidget`].
+//! [`Tooltip`], [`ScrollArea`], [`Checkbox`], [`Cycle`], [`Canvas`],
+//! [`Tree`], and [`ProgressWidget`].
 //! `cargo ratcn add` copies any of them into your project when you want to own
 //! its source.
 //!
@@ -182,6 +182,7 @@ pub use components::{
     textarea::{TextArea, TextAreaStyle, TextAreaWidget},
     toast::{ToastPosition, ToasterStyle, ToasterWidget},
     tooltip::{Tooltip, TooltipSide, TooltipStyle, TooltipWidget},
+    tree::{Tree, TreeItem, TreeItemState, TreeStyle, TreeWidget},
 };
 #[doc(inline)]
 pub use list_core::{ListItem, ListItemState};

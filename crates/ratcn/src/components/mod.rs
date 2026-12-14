@@ -27,3 +27,4 @@ pub(crate) mod tabs;
 pub(crate) mod textarea;
 pub(crate) mod toast;
 pub(crate) mod tooltip;
+pub(crate) mod tree;

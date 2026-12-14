@@ -30,7 +30,7 @@ Tab/Shift+Tab, not arrows or Vim letters, to move focus.
 
 ### Navigation inside a component
 
-Vertical controls are [List](../components/list), [Table](../components/table),
+Vertical controls are [List](../components/list), [Tree](../components/tree), [Table](../components/table),
 and an open [Select](../components/select):
 
 | Keys | Moves the cursor |
@@ -60,6 +60,10 @@ its first navigation key establishes one on the first enabled item. With
 columns; when the header has a sortable heading, stepping up from the first row
 climbs onto the header so `Enter` or `Space` can sort its column. A key set
 with Table's `sort_key` sorts the cursor's column from the rows too.
+
+In a Tree, Right or `l` opens a branch or enters it; Left or `h` folds it
+or goes to the parent. Enter/Space toggles a branch or selects a leaf.
+With `select_branches(true)`, Enter selects a branch and Space toggles it.
 
 A closed Select opens on Enter/Space or a vertical step key (Up/Down, `k`/`j`,
 Ctrl+P/N). While open, the first Tab or Shift+Tab closes its panel without moving

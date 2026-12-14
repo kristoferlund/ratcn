@@ -122,6 +122,7 @@ the previews embedded on the [component pages](./components/button).
 | [Canvas](./components/canvas) | `canvas`: fireworks, a plasma shader, and fire, drawn in pixels under a toolbar of ordinary controls |
 | [Checkbox](./components/checkbox) | `checkbox`: one component as checkbox, ASCII checklist, and switch |
 | [Cycle](./components/cycle) | `cycle`: settings rows with the value cycling in place |
+| [Tree](./components/tree) | `tree`: a file browser that keeps the opened file selected while folders fold |
 | [Progress](./components/progress) | `progress`: a bare bar, a downloading label-and-percentage pair, and a finished one |
 | [BarChart](./components/barchart) | `barchart`, `barchart-horizontal`: a paint-only widget, no runtime needed |
 

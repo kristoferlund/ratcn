@@ -218,7 +218,8 @@ export default defineConfig({
             { text: 'Tabs', link: '/docs/components/tabs' },
             { text: 'TextArea', link: '/docs/components/textarea' },
             { text: 'Toast', link: '/docs/components/toast' },
-            { text: 'Tooltip', link: '/docs/components/tooltip' }
+            { text: 'Tooltip', link: '/docs/components/tooltip' },
+            { text: 'Tree', link: '/docs/components/tree' }
           ]
         }
       ]
