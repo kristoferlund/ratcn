@@ -15,6 +15,7 @@ pub(crate) mod barchart;
 pub(crate) mod button;
 pub(crate) mod canvas;
 pub(crate) mod checkbox;
+pub(crate) mod command_palette;
 pub(crate) mod cycle;
 pub(crate) mod dialog;
 pub(crate) mod input;

@@ -18,6 +18,7 @@ button-large = { path = "../../demos/button-large" }
 button-small = { path = "../../demos/button-small" }
 canvas = { path = "../../demos/canvas" }
 checkbox = { path = "../../demos/checkbox" }
+command-palette = { path = "../../demos/command-palette" }
 cycle = { path = "../../demos/cycle" }
 dialog = { path = "../../demos/dialog" }
 drag = { path = "../../demos/drag" }

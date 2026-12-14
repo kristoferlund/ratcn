@@ -122,6 +122,10 @@ pub static ENTRIES: &[Entry] = &[
         open: || Box::new(checkbox::App::new()),
     },
     Entry {
+        name: "command-palette",
+        open: || Box::new(command_palette::App::new()),
+    },
+    Entry {
         name: "cycle",
         open: || Box::new(cycle::App::new()),
     },

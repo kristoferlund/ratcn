@@ -12,7 +12,8 @@
 //! editor types a component needs, so a component copied into your project
 //! depends on `ratcn` and `ratatui` alone, and holds the mechanics both fields
 //! share: the key conversion, the editor's binding table, the mapping from a
-//! pointer to a place in the text, and the selection a drag makes.
+//! pointer to a place in the text, the selection a drag makes, and
+//! [`single_line_event`], the whole event policy of a one-line field.
 //!
 //! Undo history is switched off: a state is replaced on every keystroke, which
 //! is the wrong place to keep a stack of past states. An app that wants undo
@@ -30,7 +31,9 @@ pub use ratatui_textarea::{
 
 use ratatui::layout::{Alignment, Position, Rect};
 
-use crate::runtime::{KeyCode, KeyEvent, Modifiers};
+use crate::runtime::{
+    Event, EventCtx, EventResult, KeyCode, KeyEvent, Modifiers, MouseButton, MouseKind,
+};
 
 /// A version no other state holds: drawn on every construction and every edit.
 fn next_version() -> u64 {
@@ -65,17 +68,7 @@ impl InputState {
     /// tab; every other control character is dropped, as in a paste.
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
-        let value = value
-            .into()
-            .replace("\r\n", "\n")
-            .chars()
-            .filter_map(|char| match char {
-                '\n' | '\r' | '\t' => Some(' '),
-                char if char.is_control() => None,
-                char => Some(char),
-            })
-            .collect();
-        let mut editor = Editor::new(vec![value]);
+        let mut editor = Editor::new(vec![single_line(&value.into())]);
         editor.move_cursor(CursorMove::End);
         Self::from_editor(editor)
     }
@@ -423,6 +416,217 @@ pub fn select_dragged(editor: &mut Editor<'_>, anchor: CursorMove, pointer: Curs
     editor.move_cursor(pointer);
     if editor.cursor() == anchored {
         editor.cancel_selection();
+    }
+}
+
+/// Apply `event` to a one-line field: the editing rules
+/// [`Input`](crate::Input) and the [`CommandPalette`](crate::CommandPalette)
+/// prompt share, answered as the state the field should emit.
+///
+/// `editor` is the one the field last painted while the app still holds the
+/// state it was painted from, since only it knows how far the view is
+/// scrolled, and otherwise the state's own. `text` is where it was painted.
+/// `well` is the field around it; a press there beside the text means that
+/// end of the text, however it is scrolled. Pass `text` twice when nothing
+/// flanks it.
+///
+/// - **Keys.** Enter, Tab, `BackTab`, Esc, the function keys, the vertical
+///   keys, and the chords the editor binds to vertical moves or line breaks
+///   are ignored: they belong to the caller, focus traversal or the app.
+///   Ctrl+C and Ctrl+X act as [`Event::Copy`] and [`Event::Cut`]. Of the
+///   rest, a key the editor binds is the field's even where it changes
+///   nothing, and any other key is ignored so app shortcuts pass through.
+/// - **Copy and cut** put the selection on the clipboard, and on the yank
+///   buffer so Ctrl+Y pastes it back. A copy keeps the selection. Without a
+///   selection the request is ignored, so an app's Ctrl+C still reaches it.
+/// - **Paste** inserts the text as one line, as [`InputState::new`] does.
+/// - **Mouse.** A primary press in `well` captures the pointer, remembers
+///   where it landed, and is otherwise ignored so the runtime can focus the
+///   field. A click puts the cursor there; a drag selects from it.
+pub fn single_line_event(
+    editor: &Editor<'static>,
+    event: &Event,
+    well: Rect,
+    text: Rect,
+    ctx: &mut EventCtx<'_>,
+) -> EventResult<InputState> {
+    let mut next = editor.clone();
+    match event {
+        Event::Key(key) if !key.modifiers.ctrl || key.modifiers.alt => {
+            return single_line_key(editor, *key);
+        }
+        Event::Key(KeyEvent {
+            code: KeyCode::Char('c' | 'C'),
+            ..
+        })
+        | Event::Copy => {
+            if !has_selection(editor) {
+                return EventResult::Ignored;
+            }
+            // Upstream's copy ends the selection, and a copy should not: a
+            // second Ctrl+C would no longer find one, and bubble.
+            let mut copied = editor.clone();
+            copied.copy();
+            next.set_yank_text(copied.yank_text());
+            ctx.set_clipboard(next.yank_text());
+        }
+        Event::Key(KeyEvent {
+            code: KeyCode::Char('x' | 'X'),
+            ..
+        })
+        | Event::Cut => {
+            if !has_selection(editor) {
+                return EventResult::Ignored;
+            }
+            next.cut();
+            ctx.set_clipboard(next.yank_text());
+        }
+        Event::Key(key) => return single_line_key(editor, *key),
+        Event::Paste(pasted) => {
+            let pasted = single_line(pasted);
+            if pasted.is_empty() {
+                return EventResult::Ignored;
+            }
+            next.insert_str(pasted);
+        }
+        Event::Mouse(mouse) => {
+            let pointer = Position::new(mouse.column, mouse.row);
+            let press = |editor: &Editor<'_>| {
+                if well.contains(pointer) && pointer.x < text.x {
+                    CursorMove::Head
+                } else if well.contains(pointer) && pointer.x >= text.right() {
+                    CursorMove::End
+                } else {
+                    cursor_at(editor, text, pointer)
+                }
+            };
+            match mouse.kind {
+                MouseKind::Down(MouseButton::Left) if well.contains(pointer) => {
+                    ctx.capture_pointer(MouseButton::Left);
+                    *ctx.transient() = DragAnchor(press(editor));
+                    return EventResult::Ignored;
+                }
+                MouseKind::Click(MouseButton::Left) if ctx.pointer_captured() => {
+                    next.cancel_selection();
+                    next.move_cursor(press(editor));
+                }
+                MouseKind::Drag(MouseButton::Left) if ctx.pointer_captured() => {
+                    let DragAnchor(anchor) = *ctx.transient();
+                    select_dragged(&mut next, anchor, cursor_at(editor, text, pointer));
+                }
+                _ => return EventResult::Ignored,
+            }
+            if (editor.cursor(), editor.selection_range())
+                == (next.cursor(), next.selection_range())
+            {
+                return EventResult::Consumed;
+            }
+        }
+        _ => return EventResult::Ignored,
+    }
+    EventResult::Emit(InputState::from_editor(next))
+}
+
+/// A key a one-line field takes: emitted when it edits, moves or selects,
+/// consumed when the editor binds it but nothing changes — Left at the start
+/// of the text must not walk out into the enclosing component — and ignored
+/// otherwise.
+fn single_line_key(editor: &Editor<'static>, key: KeyEvent) -> EventResult<InputState> {
+    if bubbles(key) {
+        return EventResult::Ignored;
+    }
+    let Some(input) = editor_input(&key).filter(is_editor_binding) else {
+        return EventResult::Ignored;
+    };
+    let mut next = editor.clone();
+    // The yank buffer changes only with the text, or on a copy, which ends
+    // the selection: neither goes unseen here.
+    let before = (next.cursor(), next.selection_range());
+    if next.input(input) || before != (next.cursor(), next.selection_range()) {
+        EventResult::Emit(InputState::from_editor(next))
+    } else {
+        EventResult::Consumed
+    }
+}
+
+/// The keys a one-line field leaves alone, whatever the editor binds them
+/// to. Enter is the caller's to submit or run. Tab and `BackTab` belong to
+/// focus traversal, Esc and the function keys to enclosing components and
+/// the app. One line has no vertical movement to make, so the vertical keys
+/// go too, with the chords the editor binds to the same moves. Ctrl+M and a
+/// raw line break would insert a newline, and Ctrl+J — a line feed, as a
+/// terminal reports it — would delete back to the start of the line.
+fn bubbles(key: KeyEvent) -> bool {
+    let Modifiers { ctrl, alt, .. } = key.modifiers;
+    match key.code {
+        KeyCode::Enter
+        | KeyCode::Tab
+        | KeyCode::BackTab
+        | KeyCode::Esc
+        | KeyCode::F(_)
+        | KeyCode::Up
+        | KeyCode::Down
+        | KeyCode::PageUp
+        | KeyCode::PageDown
+        // A raw line break, under any modifiers.
+        | KeyCode::Char('\n' | '\r') => true,
+        KeyCode::Char(char) => match (ctrl, alt) {
+            (false, false) => false,
+            (true, false) => matches!(char.to_ascii_lowercase(), 'j' | 'm' | 'n' | 'p' | 'v'),
+            (false, true) => matches!(
+                char.to_ascii_lowercase(),
+                'n' | 'p' | 'v' | '<' | '>' | '[' | ']'
+            ),
+            (true, true) => matches!(char.to_ascii_lowercase(), 'n' | 'p'),
+        },
+        _ => false,
+    }
+}
+
+/// Whether `event` asks a field to copy or cut: [`Event::Copy`],
+/// [`Event::Cut`], Ctrl+C or Ctrl+X. A field holding a secret refuses these
+/// before [`single_line_event`] sees them, as a browser's password field does.
+#[must_use]
+pub fn is_clipboard_request(event: &Event) -> bool {
+    match event {
+        Event::Copy | Event::Cut => true,
+        Event::Key(key) => {
+            key.modifiers.ctrl
+                && !key.modifiers.alt
+                && matches!(key.code, KeyCode::Char('c' | 'C' | 'x' | 'X'))
+        }
+        _ => false,
+    }
+}
+
+fn has_selection(editor: &Editor<'_>) -> bool {
+    editor
+        .selection_range()
+        .is_some_and(|(from, to)| from != to)
+}
+
+/// Text as one line: each line break and each tab becomes a space, and every
+/// other control character is dropped.
+fn single_line(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .filter_map(|char| match char {
+            '\n' | '\r' | '\t' => Some(' '),
+            char if char.is_control() => None,
+            char => Some(char),
+        })
+        .collect()
+}
+
+/// The character a press landed on, kept at the field's identity while the
+/// button is held: where the selection a drag makes begins. It is a position
+/// in the text, not on screen, so it holds while the drag scrolls the view.
+#[derive(Clone, Copy)]
+struct DragAnchor(CursorMove);
+
+impl Default for DragAnchor {
+    fn default() -> Self {
+        Self(CursorMove::Jump(0, 0))
     }
 }
 

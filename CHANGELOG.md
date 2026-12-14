@@ -9,6 +9,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `CommandPalette` and `CommandPaletteWidget` rank `CommandPaletteItem`s
+  with hints, headings and keywords as you type, inline or in a modal.
+  `text_edit::single_line_event` shares Input's editing rules with them.
+- `list_core::WheelHold::reveal` scrolls a settled view to show context
+  beside the cursor, such as the heading above a group's first command.
 - `Slider` and `SliderWidget` provide a horizontal integer track with
   configurable steps, keyboard adjustment and captured drags.
 - `Menu`: a button that opens actions in cascading submenus, with checked

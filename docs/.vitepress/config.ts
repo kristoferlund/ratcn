@@ -207,6 +207,7 @@ export default defineConfig({
             { text: 'Button', link: '/docs/components/button' },
             { text: 'Canvas', link: '/docs/components/canvas' },
             { text: 'Checkbox', link: '/docs/components/checkbox' },
+            { text: 'CommandPalette', link: '/docs/components/command-palette' },
             { text: 'Cycle', link: '/docs/components/cycle' },
             { text: 'Dialog', link: '/docs/components/dialog' },
             { text: 'Input', link: '/docs/components/input' },

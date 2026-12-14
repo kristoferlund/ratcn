@@ -108,6 +108,9 @@ wherever the cursor is.
   than the keys. Every other `Cmd` or `Super` chord is dropped there, so the
   Mac's `Cmd` editing chords do nothing in a field.
 
+[CommandPalette](../components/command-palette) edits its query by the same
+rules as Input. Up/Down, Ctrl+P/N, and Page Up/Down move between results.
+
 Each component page lists its editing keys.
 
 ### Commit and dismiss
@@ -115,14 +118,14 @@ Each component page lists its editing keys.
 | Key | Does |
 |---|---|
 | `Enter` &nbsp;`Space` | Press a [Button](../components/button), toggle a [Checkbox](../components/checkbox), advance a Cycle, or commit the cursor in List, Select, or Tabs |
-| `Enter` | Submit an Input |
+| `Enter` | Submit an Input, or run the highlighted CommandPalette command |
 | `Ctrl+Enter` &nbsp;`Ctrl+J` | Submit a TextArea, where Enter is a line break |
-| `Esc` | Request dismissal of a [Dialog](../components/dialog), an open Select, or a [Tooltip](../components/tooltip) with an open-change binding |
+| `Esc` | Request dismissal of a [Dialog](../components/dialog), an open Select, a CommandPalette with `on_dismiss`, or a [Tooltip](../components/tooltip) with an open-change binding |
 
 `Dialog`'s dismiss key is rebindable with
 [`dismiss_key`](../components/dialog), which takes any `KeyChord`. Chord matching
 ignores Shift, so its default also accepts Shift+Esc; Ctrl/Alt must match.
-Select and Tooltip require plain Esc, so inside a Dialog, Shift+Esc passes an
+Select, CommandPalette, and Tooltip require plain Esc, so inside a Dialog, Shift+Esc passes an
 open Select or Tooltip by and dismisses the Dialog itself. A read-only Tooltip
 (`open_when`) leaves Esc to its ancestors or the app. Components require their
 action bindings to emit these changes; disabled controls do not activate.
