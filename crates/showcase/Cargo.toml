@@ -30,6 +30,7 @@ ledger93 = { path = "../../demos/ledger93" }
 list = { path = "../../demos/list" }
 list-multi = { path = "../../demos/list-multi" }
 list-people = { path = "../../demos/list-people" }
+menu = { path = "../../demos/menu" }
 panels = { path = "../../demos/panels" }
 program-status = { path = "../../demos/program-status" }
 progress = { path = "../../demos/progress" }

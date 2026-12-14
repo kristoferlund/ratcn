@@ -69,6 +69,12 @@ A closed Select opens on Enter/Space or a vertical step key (Up/Down, `k`/`j`,
 Ctrl+P/N). While open, the first Tab or Shift+Tab closes its panel without moving
 component focus; the next traversal key moves focus normally.
 
+A closed [Menu](../components/menu) opens the same way, and an open one moves
+its cursor within a column like a Select. Right or `l` enters a submenu; Left or
+`h` returns to the parent column and closes the menu at the first. Enter/Space
+enters a submenu or runs an action. Esc, or the first Tab or Shift+Tab, closes
+the whole menu without moving component focus.
+
 ### Scrolling content
 
 [ScrollArea](../components/scroll-area) uses PageUp/PageDown to scroll one
