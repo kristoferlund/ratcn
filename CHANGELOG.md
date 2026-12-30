@@ -7,6 +7,28 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `CommandPalette` and `CommandPaletteWidget` rank `CommandPaletteItem`s
+  with hints, headings and keywords as you type, inline or in a modal.
+  `text_edit::single_line_event` shares Input's editing rules with them.
+- `list_core::WheelHold::reveal` scrolls a settled view to show context
+  beside the cursor, such as the heading above a group's first command.
+- `Slider` and `SliderWidget` provide a horizontal integer track with
+  configurable steps, keyboard adjustment and captured drags.
+- `Menu`: a button that opens actions in cascading submenus, with checked
+  items, shortcut hints, and destructive actions. The app binds its open
+  state and active item as it does a `Select`'s. `MenuWidget` paints without
+  the runtime. Try `cargo run -p menu`.
+- `Tree` and `TreeWidget` show hierarchical data with keyed expansion,
+  navigation, selection and List's colors. `paint_item` draws rows with icons,
+  such as open and closed folders.
+
+### Fixed
+
+- An unthemed `ListWidget` paints selected rows in the terminal's foreground
+  rather than black, which was unreadable on dark terminals.
+
 ## [0.2.0] - 2026-12-12
 
 Pixel drawing and key releases, for games, visualizations, and anything held

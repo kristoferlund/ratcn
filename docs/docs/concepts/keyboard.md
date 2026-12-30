@@ -30,7 +30,7 @@ Tab/Shift+Tab, not arrows or Vim letters, to move focus.
 
 ### Navigation inside a component
 
-Vertical controls are [List](../components/list), [Table](../components/table),
+Vertical controls are [List](../components/list), [Tree](../components/tree), [Table](../components/table),
 and an open [Select](../components/select):
 
 | Keys | Moves the cursor |
@@ -52,6 +52,10 @@ Horizontal controls are [Tabs](../components/tabs):
 [Cycle](../components/cycle) uses the same horizontal step keys to change its
 value, but wraps at both ends. It has no Home/End or paging behavior.
 
+[Slider](../components/slider) uses horizontal steps and clamps at the ends.
+Home and End reach the minimum and maximum. Page Up adds a page; Page Down
+subtracts one. `page_step` sets the number of steps per page (default ten).
+
 List, Select, Table, and Tabs skip disabled items and clamp at the ends. They
 consume navigation keys even at a boundary: pressing `j` at the last List item
 does not move to the next component. If a List or Table has no item cursor yet,
@@ -61,9 +65,19 @@ columns; when the header has a sortable heading, stepping up from the first row
 climbs onto the header so `Enter` or `Space` can sort its column. A key set
 with Table's `sort_key` sorts the cursor's column from the rows too.
 
+In a Tree, Right or `l` opens a branch or enters it; Left or `h` folds it
+or goes to the parent. Enter/Space toggles a branch or selects a leaf.
+With `select_branches(true)`, Enter selects a branch and Space toggles it.
+
 A closed Select opens on Enter/Space or a vertical step key (Up/Down, `k`/`j`,
 Ctrl+P/N). While open, the first Tab or Shift+Tab closes its panel without moving
 component focus; the next traversal key moves focus normally.
+
+A closed [Menu](../components/menu) opens the same way, and an open one moves
+its cursor within a column like a Select. Right or `l` enters a submenu; Left or
+`h` returns to the parent column and closes the menu at the first. Enter/Space
+enters a submenu or runs an action. Esc, or the first Tab or Shift+Tab, closes
+the whole menu without moving component focus.
 
 ### Scrolling content
 
@@ -94,6 +108,9 @@ wherever the cursor is.
   than the keys. Every other `Cmd` or `Super` chord is dropped there, so the
   Mac's `Cmd` editing chords do nothing in a field.
 
+[CommandPalette](../components/command-palette) edits its query by the same
+rules as Input. Up/Down, Ctrl+P/N, and Page Up/Down move between results.
+
 Each component page lists its editing keys.
 
 ### Commit and dismiss
@@ -101,14 +118,14 @@ Each component page lists its editing keys.
 | Key | Does |
 |---|---|
 | `Enter` &nbsp;`Space` | Press a [Button](../components/button), toggle a [Checkbox](../components/checkbox), advance a Cycle, or commit the cursor in List, Select, or Tabs |
-| `Enter` | Submit an Input |
+| `Enter` | Submit an Input, or run the highlighted CommandPalette command |
 | `Ctrl+Enter` &nbsp;`Ctrl+J` | Submit a TextArea, where Enter is a line break |
-| `Esc` | Request dismissal of a [Dialog](../components/dialog), an open Select, or a [Tooltip](../components/tooltip) with an open-change binding |
+| `Esc` | Request dismissal of a [Dialog](../components/dialog), an open Select, a CommandPalette with `on_dismiss`, or a [Tooltip](../components/tooltip) with an open-change binding |
 
 `Dialog`'s dismiss key is rebindable with
 [`dismiss_key`](../components/dialog), which takes any `KeyChord`. Chord matching
 ignores Shift, so its default also accepts Shift+Esc; Ctrl/Alt must match.
-Select and Tooltip require plain Esc, so inside a Dialog, Shift+Esc passes an
+Select, CommandPalette, and Tooltip require plain Esc, so inside a Dialog, Shift+Esc passes an
 open Select or Tooltip by and dismisses the Dialog itself. A read-only Tooltip
 (`open_when`) leaves Esc to its ancestors or the app. Components require their
 action bindings to emit these changes; disabled controls do not activate.
