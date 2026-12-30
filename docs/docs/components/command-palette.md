@@ -98,13 +98,13 @@ use ratcn::{BorderStyle, CommandPaletteStyle};
 
 palette.style(|theme| {
     let mut style = CommandPaletteStyle::from_theme(theme);
-    style.border_style = BorderStyle::Rounded;
+    style.border_style = BorderStyle::Double;
     style
 })
 ```
 
 `border_style` picks the line-drawing glyphs of the border and the line under
-the prompt: `BorderStyle::Single` by default, or `Rounded`, `Double`, or `Heavy`.
+the prompt: `BorderStyle::Rounded` by default, or `Single`, `Double`, or `Heavy`.
 
 ## Paint-only widget
 

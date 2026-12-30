@@ -2,13 +2,13 @@
 //! a modal.
 //!
 //! ```text
-//! ┌──────────────────────┐
+//! ╭──────────────────────╮
 //! │> inv                 │
 //! │──────────────────────│
 //! │ Invoices             │
 //! │  New invoice  Ctrl+N │
 //! │  Export invoices     │
-//! └──────────────────────┘
+//! ╰──────────────────────╯
 //! ```
 //!
 //! The query and the highlighted command are app-owned: the palette reads an
@@ -165,7 +165,7 @@ impl CommandPaletteStyle {
             selection_background: Color::Cyan,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
-            border_style: BorderStyle::Single,
+            border_style: BorderStyle::Rounded,
         }
     }
     /// Resolve panel and highlight from the host theme.
@@ -188,7 +188,7 @@ impl CommandPaletteStyle {
             selection_background: t.primary,
             disabled_foreground: dim(t.muted_foreground, backdrop, DISABLED_DIM),
             disabled_background: dim(t.field, backdrop, DISABLED_DIM),
-            border_style: BorderStyle::Single,
+            border_style: BorderStyle::Rounded,
         }
     }
     fn resolve_panel(self, focused: bool, hovered: bool, disabled: bool) -> Style {
@@ -1804,7 +1804,8 @@ mod tests {
 
     /// The style picks the glyphs of the border and of the line under the
     /// prompt, which meets it at both ends: a heavy box crossed by a thin line
-    /// would look broken. Left alone both stay single lines.
+    /// would look broken. Left alone the box is rounded, as everything that
+    /// floats above the content is.
     #[test]
     fn the_style_picks_the_border_and_prompt_line_glyphs() {
         fn assert_glyphs(buffer: &Buffer, style: BorderStyle) {
@@ -1820,14 +1821,17 @@ mod tests {
         let query = InputState::default();
         let items = [CommandPaletteItem::new(1, "Run")];
         for (style, border) in [
-            (CommandPaletteStyle::fallback(), BorderStyle::Single),
-            (CommandPaletteStyle::from_theme(&theme), BorderStyle::Single),
+            (CommandPaletteStyle::fallback(), BorderStyle::Rounded),
+            (
+                CommandPaletteStyle::from_theme(&theme),
+                BorderStyle::Rounded,
+            ),
             (
                 CommandPaletteStyle {
-                    border_style: BorderStyle::Rounded,
+                    border_style: BorderStyle::Single,
                     ..CommandPaletteStyle::fallback()
                 },
-                BorderStyle::Rounded,
+                BorderStyle::Single,
             ),
         ] {
             let mut buf = Buffer::empty(Rect::new(0, 0, 20, 6));
