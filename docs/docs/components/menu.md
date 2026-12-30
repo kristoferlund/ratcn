@@ -120,6 +120,9 @@ Menu::new("Actions", items).style(|theme| {
 })
 ```
 
+`MenuStyle::border_style` picks the line-drawing glyphs of the panel's border and
+separators, `BorderStyle::Rounded` by default.
+
 `MenuStyle::fallback()` is the no-theme starting point: plain ANSI colors that
 render on any terminal.
 

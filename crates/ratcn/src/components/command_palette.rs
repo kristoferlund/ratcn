@@ -21,7 +21,7 @@
 use std::{borrow::Cow, fmt, sync::Arc};
 
 use crate::{
-    InputState, ListItem, Theme,
+    BorderStyle, InputState, ListItem, Theme,
     color::{
         DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable,
         dim,
@@ -143,6 +143,9 @@ pub struct CommandPaletteStyle {
     pub disabled_foreground: Color,
     /// Unavailable command fill.
     pub disabled_background: Color,
+    /// Which line-drawing characters the border and the line under the prompt
+    /// use. See [`BorderStyle`].
+    pub border_style: BorderStyle,
 }
 impl CommandPaletteStyle {
     /// Plain ANSI colors for a widget without a theme.
@@ -162,6 +165,7 @@ impl CommandPaletteStyle {
             selection_background: Color::Cyan,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
+            border_style: BorderStyle::Single,
         }
     }
     /// Resolve panel and highlight from the host theme.
@@ -184,6 +188,7 @@ impl CommandPaletteStyle {
             selection_background: t.primary,
             disabled_foreground: dim(t.muted_foreground, backdrop, DISABLED_DIM),
             disabled_background: dim(t.field, backdrop, DISABLED_DIM),
+            border_style: BorderStyle::Single,
         }
     }
     fn resolve_panel(self, focused: bool, hovered: bool, disabled: bool) -> Style {
@@ -510,7 +515,9 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
         let selection = Style::default()
             .fg(style.selection_foreground)
             .bg(style.selection_background);
+        let set = style.border_style.to_border_set();
         Block::bordered()
+            .border_set(set)
             .style(panel)
             .border_style(panel.fg(style.border))
             .render(area, buf);
@@ -537,7 +544,7 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
             return Some(editor);
         }
         for x in rows.x..rows.right() {
-            buf.set_string(x, rows.y - 1, "─", muted);
+            buf.set_string(x, rows.y - 1, set.horizontal_top, muted);
         }
         let hits = self
             .hits
@@ -1106,7 +1113,7 @@ fn is_result_key(key: KeyEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{Driver, key, mouse};
+    use crate::test_support::{Driver, assert_border, key, mouse};
 
     #[derive(Debug, Default)]
     struct State {
@@ -1793,5 +1800,51 @@ mod tests {
             d.event(key(KeyCode::Enter), &s),
             EventResult::Emit(Msg::Run(1))
         ));
+    }
+
+    /// The style picks the glyphs of the border and of the line under the
+    /// prompt, which meets it at both ends: a heavy box crossed by a thin line
+    /// would look broken. Left alone both stay single lines.
+    #[test]
+    fn the_style_picks_the_border_and_prompt_line_glyphs() {
+        fn assert_glyphs(buffer: &Buffer, style: BorderStyle) {
+            assert_border(buffer, buffer.area, style);
+            for x in 1..buffer.area.width - 1 {
+                assert_eq!(
+                    buffer[(x, 2)].symbol(),
+                    style.to_border_set().horizontal_top
+                );
+            }
+        }
+        let theme = Theme::default_dark();
+        let query = InputState::default();
+        let items = [CommandPaletteItem::new(1, "Run")];
+        for (style, border) in [
+            (CommandPaletteStyle::fallback(), BorderStyle::Single),
+            (CommandPaletteStyle::from_theme(&theme), BorderStyle::Single),
+            (
+                CommandPaletteStyle {
+                    border_style: BorderStyle::Rounded,
+                    ..CommandPaletteStyle::fallback()
+                },
+                BorderStyle::Rounded,
+            ),
+        ] {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 20, 6));
+            CommandPaletteWidget::new(&items, &query)
+                .style(style)
+                .render(buf.area, &mut buf);
+            assert_glyphs(&buf, border);
+        }
+
+        let mut d = Driver::new(20, 6);
+        d.render(&State::default(), |c| {
+            let palette = palette().style(|theme| CommandPaletteStyle {
+                border_style: BorderStyle::Heavy,
+                ..CommandPaletteStyle::from_theme(theme)
+            });
+            c.modal("p", palette, c.area());
+        });
+        assert_glyphs(d.buffer(), BorderStyle::Heavy);
     }
 }

@@ -7,7 +7,6 @@ use ratatui::{
     widgets::{Block, Clear, Padding, Paragraph},
 };
 
-use crate::Theme;
 use crate::geometry::{is_border, wrapped_height};
 use crate::runtime::{
     CellOffset, ChildId, Component, DeclareCtx, DragOptions, DragPhase, Event, EventCtx,
@@ -16,6 +15,7 @@ use crate::runtime::{
 };
 use crate::text_width::{display_width_u16, wrap_to_width};
 use crate::theme::resolve_style;
+use crate::{BorderStyle, Theme};
 
 type OnOffsetChangeFn<M> = Box<dyn Fn(CellOffset) -> M>;
 type OnDismissFn<M> = Box<dyn Fn() -> M>;
@@ -43,6 +43,8 @@ pub struct DialogStyle {
     pub background: Color,
     /// Text color of the description paragraph.
     pub description_foreground: Color,
+    /// Which line-drawing characters the border uses. See [`BorderStyle`].
+    pub border_style: BorderStyle,
 }
 
 impl DialogStyle {
@@ -58,6 +60,7 @@ impl DialogStyle {
             title_foreground: theme.ring,
             background: theme.surface,
             description_foreground: theme.muted_foreground,
+            border_style: BorderStyle::Single,
         }
     }
 }
@@ -169,6 +172,7 @@ fn paint_dialog_box<S>(ctx: &mut PaintCtx<'_, S>, box_area: Rect, title: &str, s
     }
     ctx.widget(Clear, box_area);
     let mut block = Block::bordered()
+        .border_set(style.border_style.to_border_set())
         .border_style(Style::default().fg(style.border))
         .style(Style::default().bg(style.background))
         .padding(Padding::symmetric(PADDING, PADDING));
@@ -849,7 +853,7 @@ mod tests {
     use crate::runtime::{
         FocusState, KeyEvent, Modifiers, MouseButton, MouseKind, PopupOptions, Ratcn,
     };
-    use crate::test_support::{Driver, key_with, mouse};
+    use crate::test_support::{Driver, assert_border, key_with, mouse};
 
     #[derive(Default)]
     struct State {
@@ -1209,6 +1213,7 @@ mod tests {
             title_foreground: Color::Green,
             background: Color::Blue,
             description_foreground: Color::Yellow,
+            border_style: BorderStyle::Single,
         };
         let mut driver = Driver::<State, Msg>::new(60, 10);
         let area = driver.area();
@@ -2237,6 +2242,31 @@ mod tests {
                 driver.event(key(KeyCode::Esc), &form),
                 EventResult::Emit(Ev::Dismissed)
             );
+        }
+    }
+
+    /// The style picks the glyphs of the box. Left alone it stays a single
+    /// line.
+    #[test]
+    fn the_style_picks_the_border_glyphs() {
+        let state = State::default();
+        let mut driver = Driver::<State, Msg>::new(60, 10);
+        let area = driver.area();
+        // The 48x5 box is centered in 60x10.
+        let box_area = Rect::new(6, 3, 48, 5);
+
+        for border in [BorderStyle::Single, BorderStyle::Rounded] {
+            driver.render(&state, |ctx| {
+                let mut dialog = Dialog::new().title("Confirm").description("Description");
+                if border != BorderStyle::Single {
+                    dialog = dialog.style(move |theme| DialogStyle {
+                        border_style: border,
+                        ..DialogStyle::from_theme(theme)
+                    });
+                }
+                ctx.modal(ChildId::Static("dialog"), dialog, area);
+            });
+            assert_border(driver.buffer(), box_area, border);
         }
     }
 }

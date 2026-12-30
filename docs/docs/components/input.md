@@ -179,6 +179,9 @@ Input::new()
     })
 ```
 
+`InputStyle::border_style` picks the line-drawing glyphs of a titled field's
+border: `BorderStyle::Single` by default, or `Rounded`, `Double`, or `Heavy`.
+
 `InputStyle::fallback()` is the no-theme starting point: plain ANSI colors that
 render on any terminal.
 

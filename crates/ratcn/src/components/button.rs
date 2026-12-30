@@ -8,7 +8,6 @@ use ratatui::{
     widgets::{Block, Widget},
 };
 
-use crate::Theme;
 use crate::button_shape::{BOTTOM_CAP, TOP_CAP, cap_row, filled_middle, label_style, shape_width};
 use crate::color::{
     DISABLED_DIM, FOCUS_SHIFT, HOVER_SHIFT, away_from, dim, ghost_fills, nearest_to,
@@ -19,6 +18,7 @@ use crate::runtime::{
     MouseKind, PaintCtx, PointerShape, ScopeOptions,
 };
 use crate::theme::resolve_style;
+use crate::{BorderStyle, Theme};
 
 /// How tall a button is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -112,6 +112,9 @@ pub struct ButtonStyle {
     pub disabled_background: Color,
     /// Border color while disabled, or `None` to fill instead.
     pub disabled_border: Option<Color>,
+    /// Which line-drawing characters a border uses, in every state. See
+    /// [`BorderStyle`].
+    pub border_style: BorderStyle,
 }
 
 impl ButtonStyle {
@@ -136,6 +139,7 @@ impl ButtonStyle {
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
             disabled_border: Some(Color::DarkGray),
+            border_style: BorderStyle::Single,
         }
     }
 
@@ -192,6 +196,7 @@ impl ButtonStyle {
                 disabled_foreground: theme.muted_foreground,
                 disabled_background: Color::Reset,
                 disabled_border: Some(theme.border),
+                border_style: BorderStyle::Single,
             },
             ButtonVariant::Ghost => {
                 let (focused_background, hovered_background) =
@@ -209,6 +214,7 @@ impl ButtonStyle {
                     disabled_foreground: theme.muted_foreground,
                     disabled_background: Color::Reset,
                     disabled_border: None,
+                    border_style: BorderStyle::Single,
                 }
             }
         }
@@ -237,6 +243,7 @@ impl ButtonStyle {
             disabled_foreground: theme.muted_foreground,
             disabled_background,
             disabled_border: None,
+            border_style: BorderStyle::Single,
         }
     }
 
@@ -466,11 +473,12 @@ impl Widget for ButtonWidget<'_> {
         }
         let area = Rect { height, ..area };
 
-        let resolved = self
-            .resolved_style()
-            .resolve(self.focused, self.hovered, self.disabled);
+        let style = self.resolved_style();
+        let resolved = style.resolve(self.focused, self.hovered, self.disabled);
         match resolved.border {
-            Some(border) => self.paint_bordered(&resolved, border, area, buf),
+            Some(border) => {
+                self.paint_bordered(&resolved, border, style.border_style, area, buf);
+            }
             None => self.paint_filled(&resolved, area, buf),
         }
     }
@@ -502,13 +510,16 @@ impl ButtonWidget<'_> {
         self,
         resolved: &ResolvedButtonStyle,
         border: Color,
+        border_style: BorderStyle,
         area: Rect,
         buf: &mut Buffer,
     ) {
         let content_style = resolved.content_style();
 
         if self.size == ButtonSize::Large {
-            let block = Block::bordered().border_style(Style::default().fg(border));
+            let block = Block::bordered()
+                .border_set(border_style.to_border_set())
+                .border_style(Style::default().fg(border));
             let inner = block.inner(area);
             block.render(area, buf);
 
@@ -767,7 +778,7 @@ mod tests {
 
     use super::*;
     use crate::runtime::{ChildId, FocusState, Modifiers, MouseEvent, Ratcn};
-    use crate::test_support::{Driver, key, mouse};
+    use crate::test_support::{Driver, assert_border, key, mouse};
 
     /// The pointer shape after hovering a button with `disabled` set.
     fn hovered_shape(disabled: bool) -> PointerShape {
@@ -894,6 +905,7 @@ mod tests {
             disabled_foreground: Color::Yellow,
             disabled_background: Color::Blue,
             disabled_border: Some(Color::Red),
+            border_style: BorderStyle::Single,
         };
         let area = Rect::new(0, 0, 6, ButtonSize::Large.height());
         let mut buffer = Buffer::empty(area);
@@ -928,6 +940,7 @@ mod tests {
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
             disabled_border: None,
+            border_style: BorderStyle::Single,
         };
         let area = Rect::new(0, 0, 6, ButtonSize::Small.height());
         let mut buffer = Buffer::empty(area);
@@ -1441,5 +1454,55 @@ mod tests {
             driver.event(mouse(MouseKind::Up(MouseButton::Left), 0), &state),
             EventResult::Emit(Msg::Pressed)
         );
+    }
+
+    /// The style picks the glyphs of an outline's border in every state, drawn
+    /// by the widget and the component alike. Left alone it stays a single
+    /// line.
+    #[test]
+    fn the_style_picks_the_border_glyphs() {
+        let theme = Theme::default_dark();
+        let area = Rect::new(0, 0, 8, ButtonSize::Large.height());
+        let outline = ButtonStyle::from_theme(&theme, ButtonVariant::Outline);
+        for (style, border) in [
+            (ButtonStyle::fallback(), BorderStyle::Single),
+            (outline, BorderStyle::Single),
+            (
+                ButtonStyle {
+                    border_style: BorderStyle::Rounded,
+                    ..outline
+                },
+                BorderStyle::Rounded,
+            ),
+        ] {
+            for (focused, hovered, disabled) in [
+                (false, false, false),
+                (true, false, false),
+                (false, true, false),
+                (false, false, true),
+            ] {
+                let mut buffer = Buffer::empty(area);
+                ButtonWidget::new("Save")
+                    .size(ButtonSize::Large)
+                    .style(style)
+                    .focused(focused)
+                    .hovered(hovered)
+                    .disabled(disabled)
+                    .render(area, &mut buffer);
+                assert_border(&buffer, area, border);
+            }
+        }
+
+        let mut driver = Driver::<(), ()>::new(area.width, area.height);
+        driver.render(&(), |ctx| {
+            let button = Button::<()>::new("Save")
+                .size(ButtonSize::Large)
+                .style(|theme| ButtonStyle {
+                    border_style: BorderStyle::Double,
+                    ..ButtonStyle::from_theme(theme, ButtonVariant::Outline)
+                });
+            ctx.component("save", button, area);
+        });
+        assert_border(driver.buffer(), area, BorderStyle::Double);
     }
 }

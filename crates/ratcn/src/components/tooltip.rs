@@ -17,16 +17,16 @@ use ratatui::{
     layout::Rect,
     style::{Color, Style},
     text::Line,
-    widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget},
+    widgets::{Block, Borders, Clear, Paragraph, Widget},
 };
 
-use crate::Theme;
 use crate::geometry::wrapped_height;
 use crate::runtime::{
     Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, MouseKind, ScopeOptions,
 };
 use crate::text_width::{display_width_u16, wrap_to_width};
 use crate::theme::resolve_style;
+use crate::{BorderStyle, Theme};
 
 /// Cells of padding between the border and the text, left and right.
 const PADDING: u16 = 1;
@@ -79,7 +79,7 @@ impl TooltipSide {
 ///
 /// A tooltip has one surface — the bubble — and it does not vary with
 /// interaction: a tooltip is never focused, hovered, or disabled, so there is
-/// no state resolver here, only three flat colors.
+/// no state resolver here, only three flat colors and the border's line style.
 ///
 /// [`from_theme`](Self::from_theme) derives all of them from a [`Theme`];
 /// build one by hand only for colors the theme cannot express, and pass it via
@@ -92,6 +92,8 @@ pub struct TooltipStyle {
     pub background: Color,
     /// Border color around the bubble.
     pub border: Color,
+    /// Which line-drawing characters the border uses. See [`BorderStyle`].
+    pub border_style: BorderStyle,
 }
 
 impl TooltipStyle {
@@ -102,6 +104,7 @@ impl TooltipStyle {
             foreground: Color::White,
             background: Color::Reset,
             border: Color::DarkGray,
+            border_style: BorderStyle::Rounded,
         }
     }
 
@@ -116,6 +119,7 @@ impl TooltipStyle {
             foreground: theme.foreground,
             background: theme.surface,
             border: theme.border,
+            border_style: BorderStyle::Rounded,
         }
     }
 }
@@ -203,7 +207,7 @@ impl Widget for TooltipWidget<'_> {
         }
         let block = Block::new()
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
+            .border_set(self.style.border_style.to_border_set())
             .border_style(Style::new().fg(self.style.border).bg(self.style.background))
             .style(Style::new().bg(self.style.background));
         let inner = block.inner(area);
@@ -630,7 +634,7 @@ mod tests {
     use super::*;
     use crate::Button;
     use crate::runtime::{FocusState, KeyEvent, MouseButton, Ratcn};
-    use crate::test_support::{Driver, mouse};
+    use crate::test_support::{Driver, assert_border, mouse};
 
     const TIP: &str = "Save the file";
 
@@ -1108,5 +1112,44 @@ mod tests {
             assert_ne!(style.background, style.foreground, "{}", theme.name);
             assert_ne!(style.border, style.background, "{}", theme.name);
         }
+    }
+
+    /// The style picks the glyphs of the bubble's border, drawn by the widget
+    /// and by the component's hint layer alike. Left alone it stays rounded.
+    #[test]
+    fn the_style_picks_the_border_glyphs() {
+        let theme = Theme::default_dark();
+        let area = Rect::new(0, 0, 8, 3);
+        for (style, border) in [
+            (TooltipStyle::fallback(), BorderStyle::Rounded),
+            (TooltipStyle::from_theme(&theme), BorderStyle::Rounded),
+            (
+                TooltipStyle {
+                    border_style: BorderStyle::Single,
+                    ..TooltipStyle::fallback()
+                },
+                BorderStyle::Single,
+            ),
+        ] {
+            let mut buffer = Buffer::empty(area);
+            TooltipWidget::new("Save")
+                .style(style)
+                .render(area, &mut buffer);
+            assert_border(&buffer, area, border);
+        }
+
+        let mut driver = driver(17, 4);
+        let state = State {
+            open: true,
+            ..State::default()
+        };
+        driver.render(&state, |ctx| {
+            let tooltip = tooltip(TooltipSide::Bottom).style(|theme| TooltipStyle {
+                border_style: BorderStyle::Double,
+                ..TooltipStyle::from_theme(theme)
+            });
+            ctx.component("tip", tooltip, Rect::new(0, 0, 17, 1));
+        });
+        assert_border(driver.buffer(), Rect::new(0, 1, 17, 3), BorderStyle::Double);
     }
 }

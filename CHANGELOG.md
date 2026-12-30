@@ -7,6 +7,20 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `ButtonStyle`, `CommandPaletteStyle`, `DialogStyle`, `InputStyle`, `MenuStyle`,
+  `SelectStyle`, `TextAreaStyle` and `TooltipStyle` have a new `border_style`
+  field. One built field by field needs `border_style: BorderStyle::Single`
+  (`Rounded` for `MenuStyle`, `SelectStyle` and `TooltipStyle`) to look the same.
+
+### Added
+
+- Every component that draws a border lets its style pick the glyphs, as
+  `ToasterStyle` already does: set `border_style` to `BorderStyle::Single`,
+  `Rounded`, `Double` or `Heavy`, for example to round a `Dialog`. The defaults
+  look as before.
+
 ## [0.2.1] - 2026-12-30
 
 Four new components: Tree, Menu, Slider and CommandPalette.
