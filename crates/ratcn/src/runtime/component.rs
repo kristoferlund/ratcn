@@ -705,9 +705,15 @@ fn with_projected_buffer<R>(
 ) -> R {
     scratch.resize(area);
     scratch.reset();
+    let left = projection.clip().intersection(target.area).x;
     for (source, screen) in projection.projected_positions(area) {
         if let (Some(from), Some(to)) = (target.cell(screen), scratch.cell_mut(source)) {
             *to = from.clone();
+            // A wide glyph cut by the left edge starts one cell outside it and
+            // styles the half that shows, so that cell needs what is beneath.
+            if screen.x == left && source.x > area.x {
+                scratch[(source.x - 1, source.y)].set_style(from.style());
+            }
         }
     }
 

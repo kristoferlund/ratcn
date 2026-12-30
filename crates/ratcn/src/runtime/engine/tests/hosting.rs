@@ -1,7 +1,7 @@
 //! A hosted tree bounds floating layers without sandboxing base paint.
 
 use ratatui::{
-    style::Color,
+    style::{Color, Style},
     text::Line,
     widgets::{Block, Paragraph},
 };
@@ -57,7 +57,8 @@ fn overlapping_style_paint_preserves_a_complete_wide_glyph() {
 #[test]
 fn clipped_modal_wide_glyph_does_not_emit_over_host_chrome() {
     // A glyph the edge splits leaves a blank in its own style on the half
-    // that shows; whole glyphs at the edges survive.
+    // that shows, over the background an earlier paint gave the layer; whole
+    // glyphs at the edges survive.
     for (glyph_x, visible) in [(25, false), (24, true), (7, false), (8, true)] {
         let mut driver = Driver::<(), ()>::new(40, 18);
         driver
@@ -76,7 +77,11 @@ fn clipped_modal_wide_glyph_does_not_emit_over_host_chrome() {
                             ScopeOptions::default(),
                             |ctx| {
                                 ctx.paint_widget(
-                                    Line::from("\u{754c}").style((Color::Green, Color::Black)),
+                                    Block::new().style(Style::new().bg(Color::Black)),
+                                    ctx.area(),
+                                );
+                                ctx.paint_widget(
+                                    Line::from("\u{754c}").style(Color::Green),
                                     Rect::new(glyph_x, 7, 2, 1),
                                 );
                             },
@@ -117,6 +122,7 @@ fn clipped_modal_wide_glyph_does_not_emit_over_host_chrome() {
                     frame.buffer_mut()[(edge, 7)].symbol(),
                     if visible { "\u{754c}" } else { " " }
                 );
+                assert_eq!(frame.buffer_mut()[(edge, 7)].fg, Color::Green);
                 assert_eq!(frame.buffer_mut()[(edge, 7)].bg, Color::Black);
             })
             .expect("draw");
