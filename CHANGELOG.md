@@ -16,6 +16,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   focus reveals included, and the furthest it can scroll. Use it to align
   content painted outside the area, or to tell whether the view is at the end.
 
+### Fixed
+
+- `Debug` no longer prints the text of an `InputState` or `TextAreaState`, the
+  widgets that paint them, or a pending clipboard write, so a logged message or
+  state does not carry a password. Print `state.value()` to see the text.
+
 ## [0.2.1] - 2026-12-30
 
 Four new components: Tree, Menu, Slider and CommandPalette.

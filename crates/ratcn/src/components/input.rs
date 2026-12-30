@@ -268,7 +268,6 @@ fn paint_adornment(buf: &mut Buffer, area: Rect, line: &Line, style: Style, disa
 /// selection. Driving the editing is the caller's business, from the editor
 /// [`paint`](Self::paint) hands back; [`Input`] is the field that does it for
 /// you, and paints through this widget.
-#[derive(Debug)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "the four independent states a field paints; none combine into an enum"
@@ -285,6 +284,24 @@ pub struct InputWidget<'a> {
     disabled: bool,
     invalid: bool,
     style: InputStyle,
+}
+
+// The editor is left out: its own `Debug` prints the text.
+impl fmt::Debug for InputWidget<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InputWidget")
+            .field("placeholder", &self.placeholder)
+            .field("prefix", &self.prefix)
+            .field("suffix", &self.suffix)
+            .field("title", &self.title)
+            .field("mask_char", &self.mask_char)
+            .field("focused", &self.focused)
+            .field("hovered", &self.hovered)
+            .field("disabled", &self.disabled)
+            .field("invalid", &self.invalid)
+            .field("style", &self.style)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> InputWidget<'a> {
@@ -356,7 +373,9 @@ impl<'a> InputWidget<'a> {
 
     /// Paint every character as `mask_char`, for a secret. Only the paint
     /// changes: the state keeps the text as typed. A masked field never
-    /// copies or cuts, so the secret cannot leave it that way.
+    /// copies or cuts, so the secret cannot leave it that way. No
+    /// [`InputState`], masked or not, prints its text through `Debug`; the
+    /// [`Event`]s that typed or pasted it still do.
     #[must_use]
     pub const fn mask_char(mut self, mask_char: char) -> Self {
         self.mask_char = Some(mask_char);
@@ -703,7 +722,9 @@ impl<S, M> Input<S, M> {
     }
 
     /// Paint every character as `mask_char`, for a secret. Only the paint
-    /// changes: the state keeps the text as typed.
+    /// changes: the state keeps the text as typed. No [`InputState`], masked
+    /// or not, prints its text through `Debug`; the [`Event`]s that typed or
+    /// pasted it still do.
     #[must_use]
     pub const fn mask_char(mut self, mask_char: char) -> Self {
         self.mask_char = Some(mask_char);
@@ -1380,6 +1401,16 @@ mod tests {
         assert_eq!(state.name.value(), "secret");
         send(&mut driver, &mut state, Event::Paste("s".to_owned()));
         assert_eq!(state.name.value(), "s", "the paste replaced the selection");
+    }
+
+    /// The widget holds a copy of the state's editor, whose own debug output
+    /// prints the text.
+    #[test]
+    fn the_widgets_debug_leaves_the_text_out() {
+        let widget = InputWidget::new(&InputState::new("hunter2")).title("Password");
+        let debug = format!("{widget:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
+        assert!(debug.contains("Password"), "{debug}");
     }
 
     /// A paste can carry anything; the field holds one line.
