@@ -239,7 +239,7 @@ fn built_ins() -> Vec<(&'static str, DeclareBuiltIn)> {
                     .children([TreeItem::new(format!("{name} leaf"), "A deep leaf")])
             };
             let tree = Tree::new([branch("Branch one"), branch("Branch two")])
-                .item_focus(|_| None, |item| item)
+                .item_focus(|_| None, |item, _| item)
                 .expanded(|_, _| true, |item, open| format!("{item} {open}"))
                 .selection(|_| None, |item| item);
             ctx.component("it", tree, ctx.area());
