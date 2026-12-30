@@ -28,6 +28,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   destructive buttons and the selected tab look as before.
 - **Breaking:** `SelectStyle` has new `invalid_foreground` and
   `trigger_border_style` fields, and `CheckboxStyle` a new `invalid_foreground`.
+- **Breaking:** `Tree::item_focus` passes its message the value and the
+  resulting scroll offset, as List and Table do. Write `|value, _| ...` to keep
+  ignoring it.
 
 ### Added
 
@@ -44,6 +47,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Select` takes `title` and `invalid`, and `Checkbox` takes `invalid`, as
   `Input` and `TextArea` do. A titled Select is three rows tall, which
   `Select::height` reports, and matches a titled Input beside it.
+- `Tree::scroll` binds the scroll offset to app state, as `List::scroll` does.
 
 ### Fixed
 

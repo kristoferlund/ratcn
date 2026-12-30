@@ -135,7 +135,10 @@ impl demo_shared::Demo for App {
         self.ratcn.render_into(buffer, area, state, theme, |ctx| {
             let muted = ctx.theme.muted_foreground;
             let tree = Tree::new(files())
-                .item_focus(|state: &AppState| state.focused_file, Msg::FileFocusChanged)
+                .item_focus(
+                    |state: &AppState| state.focused_file,
+                    |path, _| Msg::FileFocusChanged(path),
+                )
                 .expanded(
                     |state: &AppState, path| state.open_folders.contains(path),
                     Msg::FolderToggled,
