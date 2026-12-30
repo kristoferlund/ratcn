@@ -16,10 +16,22 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `Ratcn::resolved_focus` returns the focus the last render resolved, so an app
+  can tell which pane or control has focus while its stored `FocusState` is
+  empty: at start-up and after `ModalState::open`.
+- `Ratcn::scroll_info` reports the offset a `ScrollArea` was last painted at,
+  focus reveals included, and the furthest it can scroll. Use it to align
+  content painted outside the area, or to tell whether the view is at the end.
 - Every component that draws a border lets its style pick the glyphs, as
   `ToasterStyle` already does: set `border_style` to `BorderStyle::Single`,
   `Rounded`, `Double` or `Heavy`, for example to round a `Dialog`. The defaults
   look as before.
+
+### Fixed
+
+- `Debug` no longer prints the text of an `InputState` or `TextAreaState`, the
+  widgets that paint them, or a pending clipboard write, so a logged message or
+  state does not carry a password. Print `state.value()` to see the text.
 
 ## [0.2.1] - 2026-12-30
 

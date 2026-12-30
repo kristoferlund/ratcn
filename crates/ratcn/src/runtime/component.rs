@@ -1179,7 +1179,7 @@ impl fmt::Debug for EventCtx<'_> {
                 &self.pointer.claim.as_ref().map(|(button, _)| *button),
             )
             .field("screen_mouse", &self.pointer.screen_mouse)
-            .field("clipboard", &self.clipboard)
+            .field("clipboard", &self.clipboard.is_some())
             .finish()
     }
 }

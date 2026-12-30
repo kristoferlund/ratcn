@@ -961,6 +961,64 @@ fn focus_that_stayed_put_is_not_revealed_again() {
     );
 }
 
+/// `scroll_info` answers for what the last good frame painted, and only for
+/// the component that opened the viewport: a guess for any other path would
+/// have the app align content to a view that is not there.
+#[test]
+fn scroll_info_reports_the_painted_viewport_of_the_component_that_opened_it() {
+    let log = RevealLog::default();
+    let mut driver = reveal_driver();
+    let state = RevealState {
+        offset: 99,
+        ..RevealState::default()
+    };
+    let area = ["area".into()];
+    assert_eq!(
+        driver.ratcn.scroll_info(&area),
+        None,
+        "nothing rendered yet"
+    );
+
+    render_reveal(&mut driver, &state, &log);
+    let painted = Some(ScrollInfo {
+        offset: 3,
+        max_offset: 3,
+    });
+    assert_eq!(
+        driver.ratcn.scroll_info(&area),
+        painted,
+        "six rows in a three-row view: the offset painted, not the one asked for"
+    );
+    assert_eq!(
+        driver.ratcn.scroll_info(&["area".into(), "top".into()]),
+        None,
+        "a descendant is not the viewport's owner"
+    );
+    assert_eq!(driver.ratcn.scroll_info(&["missing".into()]), None);
+
+    let rejected = catch_unwind(AssertUnwindSafe(|| {
+        driver.render(&state, |_| panic!("rejected"));
+    }));
+    assert!(rejected.is_err());
+    assert_eq!(
+        driver.ratcn.scroll_info(&area),
+        painted,
+        "a rejected frame leaves the painted one on screen, and its answer"
+    );
+
+    driver.render(&state, |ctx| {
+        ctx.viewport(Rect::new(0, 0, 4, 1), 6, 2, |ctx| {
+            ctx.component("top", RevealLeaf, Rect::new(0, 0, 4, 1));
+        });
+    });
+    assert_eq!(driver.ratcn.scroll_info(&area), None, "no longer declared");
+    assert_eq!(
+        driver.ratcn.scroll_info(&[]),
+        None,
+        "a viewport the root closure opened has no component to name"
+    );
+}
+
 /// A focus the app is already holding when the first frame declares its target
 /// is revealed by that frame: the reveal answers against the tree just
 /// declared, not the surface the frame opened with.
