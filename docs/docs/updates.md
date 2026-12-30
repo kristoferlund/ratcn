@@ -7,6 +7,21 @@ description: "What is new in ratcn, release by release: the highlights of each v
 The highlights of each ratcn release, newest first. For every API change and
 fix, see the [changelog](https://github.com/kristoferlund/ratcn/blob/main/CHANGELOG.md).
 
+## 0.2.1 — December 30, 2026
+
+**Four new components, for browsing, acting, adjusting, and finding.**
+
+- [Tree](/docs/components/tree): nested items that fold and unfold, for file
+  browsers and other hierarchies. Your app owns which branches are open.
+- [Menu](/docs/components/menu): a button that opens actions in cascading
+  submenus, with checked items, shortcut hints, and destructive actions.
+- [Slider](/docs/components/slider): a whole number on a track, stepped with
+  the keyboard or dragged with the mouse.
+- [CommandPalette](/docs/components/command-palette): type to rank commands,
+  then run one with Enter, inline or in a modal.
+- A [List](/docs/components/list) painted without a theme keeps selected rows
+  readable on dark terminals.
+
 ## 0.2.0 — December 12, 2026
 
 **Draw pixels, and know when a key is let go.**
