@@ -732,35 +732,37 @@ impl<T, S, M> Tree<T, S, M> {
             .as_ref()
             .is_some_and(|(read, _)| read(state, value))
     }
-    /// Whether a click on `row` does anything beyond moving the cursor:
-    /// toggle a branch, or select a row.
-    fn acts_on(&self, row: &Row<T>) -> bool {
-        (row.branch && self.expansion.is_some())
-            || ((!row.branch || self.select_branches) && self.selection.is_some())
+    fn toggles(&self, row: &Row<T>, disclosure: bool) -> bool {
+        row.branch && (disclosure || !self.select_branches || self.selection.is_none())
     }
-    fn active(&self) -> bool {
-        !self.disabled
-            && self.items.iter().any(|node| !node.disabled)
-            && (self.cursor.is_some() || self.selection.is_some() || self.expansion.is_some())
+
+    fn toggles_at(&self, row: &Row<T>, area: Rect, column: u16) -> bool {
+        self.toggles(
+            row,
+            column == area.x.saturating_add(indent(row.depth, area.width)),
+        )
+    }
+
+    fn acts_on(&self, toggle: bool) -> bool {
+        if toggle {
+            self.expansion.is_some()
+        } else {
+            self.selection.is_some()
+        }
     }
 }
 
 impl<T: Clone + PartialEq + 'static, S, M> Tree<T, S, M> {
-    fn activate(&self, row: &Row<T>, disclosure: bool, state: &S) -> EventResult<M> {
+    fn activate(&self, row: &Row<T>, toggle: bool, state: &S) -> EventResult<M> {
         let value = row.value.as_ref();
-        if row.branch && (disclosure || !self.select_branches || self.selection.is_none()) {
+        if toggle {
             if let Some((_, emit)) = &self.expansion {
                 return EventResult::Emit(emit(value.clone(), !self.open(state, value)));
             }
         } else if let Some((_, emit)) = &self.selection {
             return EventResult::Emit(emit(value.clone()));
         }
-        match &self.cursor {
-            Some((read, emit)) if read(state).as_ref() != Some(value) => {
-                EventResult::Emit(emit(value.clone()))
-            }
-            _ => EventResult::Consumed,
-        }
+        EventResult::Ignored
     }
 
     /// Move the cursor onto `value`, if it is bound and not there already.
@@ -782,7 +784,9 @@ impl<T: Clone + PartialEq + 'static, S, M> Tree<T, S, M> {
         let kind = mouse.kind;
         // The wheel addresses the view rather than a row, so it is answered
         // before the row decision is asked for.
-        if let MouseKind::Scroll(direction) = kind {
+        if let MouseKind::Scroll(direction) = kind
+            && !self.disabled
+        {
             return self.scroll_view(direction, cursor, ctx);
         }
         let area = ctx.area();
@@ -792,13 +796,26 @@ impl<T: Clone + PartialEq + 'static, S, M> Tree<T, S, M> {
         // A click acts only on the item its press landed on, even if a redraw
         // has since moved another one under it.
         let row = index.map(|i| &self.declared[i]);
-        let value = row.map(|row| &row.value);
-        if kind == MouseKind::Down(MouseButton::Left) {
-            let enabled = row.is_some_and(|row| !row.disabled);
-            PressedItem::press(ctx, value.filter(|_| enabled).cloned());
+        let toggle = row.is_some_and(|r| self.toggles_at(r, area, mouse.column));
+        let mut pressed_here = true;
+        if matches!(
+            kind,
+            MouseKind::Down(MouseButton::Left) | MouseKind::Click(MouseButton::Left)
+        ) {
+            // A selectable branch has two targets. Record misses too, even
+            // while empty or disabled, so a redraw cannot create a click.
+            let hit = row
+                .filter(|r| !self.disabled && !r.disabled)
+                .map(|r| (Arc::clone(&r.value), toggle));
+            if kind == MouseKind::Down(MouseButton::Left) {
+                PressedItem::press(ctx, hit);
+            } else {
+                pressed_here = PressedItem::releases_on(ctx, hit.as_ref());
+            }
         }
-        let pressed_here =
-            kind != MouseKind::Click(MouseButton::Left) || PressedItem::releases_on(ctx, value);
+        if self.disabled {
+            return EventResult::Ignored;
+        }
         let cursor_index = cursor.and_then(|v| visible_position(&self.items, &self.declared, v));
         // The decision List makes; only what a committed row does is the tree's.
         match list_core::row_intent(
@@ -806,19 +823,12 @@ impl<T: Clone + PartialEq + 'static, S, M> Tree<T, S, M> {
             &self.visible,
             index,
             cursor_index,
-            row.is_some_and(|row| self.acts_on(row)),
+            self.acts_on(toggle),
         ) {
             RowIntent::Focus(_) | RowIntent::Commit(_) if !pressed_here => EventResult::Consumed,
             RowIntent::BlockPress | RowIntent::Stay => EventResult::Consumed,
             RowIntent::Focus(i) => self.focus(cursor, &self.declared[i].value),
-            RowIntent::Commit(i) => {
-                // The disclosure marker always toggles a branch; the label
-                // may select it instead.
-                let row = &self.declared[i];
-                let disclosure = row.branch
-                    && mouse.column == area.x.saturating_add(indent(row.depth, area.width));
-                self.activate(row, disclosure, state)
-            }
+            RowIntent::Commit(i) => self.activate(&self.declared[i], toggle, state),
             RowIntent::Bubble => EventResult::Ignored,
         }
     }
@@ -861,7 +871,9 @@ fn assert_unique<T: PartialEq>(items: &[TreeItem<T>]) {
 
 impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
     fn scope_options(&self, _: &S) -> ScopeOptions {
-        ScopeOptions::default().focusable(self.active() && self.cursor.is_some())
+        ScopeOptions::default().focusable(
+            !self.disabled && self.cursor.is_some() && self.items.iter().any(|node| !node.disabled),
+        )
     }
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
         #[cfg(debug_assertions)]
@@ -911,25 +923,26 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
             widget = widget.paint_item(move |row| paint_item(state, row));
         }
         if !self.disabled
-            && ctx
-                .hover_position()
-                .and_then(|p| self.viewport.row_at(area, self.visible.len(), p.x, p.y))
-                .is_some_and(|i| !self.declared[i].disabled && self.acts_on(&self.declared[i]))
+            && ctx.hover_position().is_some_and(|p| {
+                self.viewport
+                    .row_at(area, self.visible.len(), p.x, p.y)
+                    .is_some_and(|i| {
+                        let row = &self.declared[i];
+                        !row.disabled && self.acts_on(self.toggles_at(row, area, p.x))
+                    })
+            })
         {
             ctx.set_pointer_shape(PointerShape::Pointer);
         }
         ctx.widget(widget, area);
     }
     fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
-        if !self.active() {
-            return EventResult::Ignored;
-        }
         let cursor = self.cursor.as_ref().and_then(|(read, _)| read(state));
         let focus = |v: &T| self.focus(cursor.as_ref(), v);
         let area = ctx.area();
         match event {
             Event::Mouse(mouse) => self.handle_mouse(*mouse, cursor.as_ref(), state, ctx),
-            Event::Key(key) if self.cursor.is_some() => {
+            Event::Key(key) if !self.disabled && self.cursor.is_some() => {
                 let rows = rows(&self.items, &|v| self.open(state, v));
                 let disabled = |i: usize| rows[i].disabled;
                 let current = cursor
@@ -957,8 +970,8 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
                 };
                 let row = &rows[i];
                 match key.code {
-                    KeyCode::Enter => self.activate(row, false, state),
-                    KeyCode::Char(' ') => self.activate(row, true, state),
+                    KeyCode::Enter => self.activate(row, self.toggles(row, false), state),
+                    KeyCode::Char(' ') => self.activate(row, row.branch, state),
                     KeyCode::Left | KeyCode::Char('h') if row.open => {
                         self.activate(row, true, state)
                     }
@@ -994,6 +1007,98 @@ mod tests {
         Pick(u8),
     }
     type State = (u8, bool);
+    #[test]
+    fn a_row_appearing_or_becoming_enabled_cannot_inherit_a_press() {
+        for (empty, disabled_row, disabled_tree) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
+            let mut d = Driver::new(12, 2);
+            let draw = |c: &mut DeclareCtx<'_, bool, Msg>| {
+                let ready = *c.state();
+                let row = TreeItem::new(1, "file").disabled(disabled_row && !ready);
+                let files = Tree::new((ready || !empty).then_some(row))
+                    .disabled(disabled_tree && !ready)
+                    .selection(|_| None, Msg::Pick);
+                c.component("t", files, c.area());
+            };
+            d.render(&false, draw);
+            d.event(mouse(MouseKind::Down(MouseButton::Left), 3, 0), &false);
+            d.render(&true, draw);
+            assert!(!matches!(
+                d.event(mouse(MouseKind::Up(MouseButton::Left), 3, 0), &true),
+                EventResult::Emit(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_press_cannot_switch_between_selecting_and_toggling_a_branch() {
+        let state = (1, false);
+        let mut d = Driver::new(16, 3);
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+            c.component("t", tree().select_branches(true), Rect::new(2, 1, 12, 2));
+        };
+        d.render(&state, draw);
+        for (down, up) in [(2, 4), (4, 2)] {
+            d.event(mouse(MouseKind::Down(MouseButton::Left), down, 1), &state);
+            d.render(&state, draw);
+            assert_eq!(
+                d.event(mouse(MouseKind::Up(MouseButton::Left), up, 1), &state),
+                EventResult::Consumed
+            );
+        }
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 4, 1), &state);
+        assert_eq!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 1), &state),
+            EventResult::Emit(Msg::Pick(1))
+        );
+    }
+
+    #[test]
+    fn commit_keys_bubble_without_a_bound_action() {
+        let mut d = Driver::new(12, 2);
+        d.render(&1, |c| {
+            let browse = Tree::new([
+                TreeItem::new(1, "file"),
+                TreeItem::new(2, "src").children([]),
+            ])
+            .item_focus(|s: &u8| Some(*s), Msg::Focus);
+            c.component("t", browse, c.area());
+        });
+        for cursor in [1, 2] {
+            for code in [KeyCode::Enter, KeyCode::Char(' ')] {
+                assert_eq!(d.event(key(code), &cursor), EventResult::Ignored);
+            }
+        }
+        assert_eq!(
+            d.event(mouse(MouseKind::Click(MouseButton::Left), 3, 1), &1),
+            EventResult::Emit(Msg::Focus(2))
+        );
+    }
+
+    #[test]
+    fn a_tree_without_bindings_still_scrolls_and_bubbles_at_the_end() {
+        let mut d = Driver::new(12, 2);
+        let draw = |c: &mut DeclareCtx<'_, (), Msg>| {
+            let rows = (0..4).map(|i| TreeItem::new(i, format!("file{i}")));
+            c.component("t", Tree::new(rows), c.area());
+        };
+        let wheel = || {
+            mouse(
+                MouseKind::Scroll(crate::runtime::ScrollDirection::Down),
+                2,
+                0,
+            )
+        };
+        d.render(&(), draw);
+        assert_eq!(d.event(wheel(), &()), EventResult::Consumed);
+        d.render(&(), draw);
+        assert!(d.row(1).contains("file3"));
+        assert_eq!(d.event(wheel(), &()), EventResult::Ignored);
+    }
+
     fn tree() -> Tree<u8, State, Msg> {
         Tree::new([
             TreeItem::new(1, "src").children([
