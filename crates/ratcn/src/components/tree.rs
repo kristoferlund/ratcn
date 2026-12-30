@@ -530,6 +530,8 @@ fn indent(depth: u16, width: u16) -> u16 {
 }
 
 type Binding<S, T, M> = (Box<dyn Fn(&S) -> Option<T>>, Box<dyn Fn(T) -> M>);
+type FocusBinding<S, T, M> = (Box<dyn Fn(&S) -> Option<T>>, Box<dyn Fn(T, usize) -> M>);
+type ScrollBinding<S, M> = (Box<dyn Fn(&S) -> usize>, Box<dyn Fn(usize) -> M>);
 type Expansion<S, T, M> = (Box<dyn Fn(&S, &T) -> bool>, Box<dyn Fn(T, bool) -> M>);
 type StyleFn = Box<dyn Fn(&Theme) -> TreeStyle>;
 type PaintItemFn<S, T> = Box<dyn for<'a> Fn(&S, TreeItemState<'a, T>) -> Line<'static>>;
@@ -567,6 +569,8 @@ type PaintItemFn<S, T> = Box<dyn for<'a> Fn(&S, TreeItemState<'a, T>) -> Line<'s
 /// - [`selection`](Self::selection) — single selection.
 /// - [`expanded`](Self::expanded) — which branches are open. Without it every
 ///   branch stays closed.
+/// - [`scroll`](Self::scroll) — the scroll offset, only if something outside the
+///   tree needs it.
 ///
 /// Disabled items are dimmed and skipped by both keyboard and mouse.
 ///
@@ -575,7 +579,7 @@ type PaintItemFn<S, T> = Box<dyn for<'a> Fn(&S, TreeItemState<'a, T>) -> Line<'s
 /// use ratcn::{Tree, TreeItem};
 ///
 /// # struct AppState { cursor: Option<&'static str>, opened: Option<&'static str>, open: HashSet<&'static str> }
-/// # enum Msg { Focused(&'static str), Opened(&'static str), Expanded(&'static str, bool) }
+/// # enum Msg { Focused(&'static str, usize), Opened(&'static str), Expanded(&'static str, bool) }
 /// let _tree = Tree::new([
 ///     TreeItem::new("src", "src").children([TreeItem::new("src/lib.rs", "lib.rs")]),
 ///     TreeItem::new("README.md", "README.md"),
@@ -586,9 +590,10 @@ type PaintItemFn<S, T> = Box<dyn for<'a> Fn(&S, TreeItemState<'a, T>) -> Line<'s
 /// ```
 pub struct Tree<T, S, M> {
     items: Arc<[TreeItem<T>]>,
-    cursor: Option<Binding<S, T, M>>,
+    cursor: Option<FocusBinding<S, T, M>>,
     selection: Option<Binding<S, T, M>>,
     expansion: Option<Expansion<S, T, M>>,
+    scroll: Option<ScrollBinding<S, M>>,
     select_branches: bool,
     disabled: bool,
     paint_item: Option<PaintItemFn<S, T>>,
@@ -626,6 +631,7 @@ impl<T, S, M> Tree<T, S, M> {
             cursor: None,
             selection: None,
             expansion: None,
+            scroll: None,
             select_branches: false,
             disabled: false,
             paint_item: None,
@@ -639,16 +645,19 @@ impl<T, S, M> Tree<T, S, M> {
     ///
     /// `read` returns the value of the item the cursor is on, or `None` when it
     /// is nowhere yet — in which case the first arrow key moves it onto the
-    /// first enabled row. `on_change` is called with the value moved to.
+    /// first enabled row. `on_change` is called with the value moved to and the
+    /// resulting top-row scroll offset. Store both in one update when
+    /// [`scroll`](Self::scroll) is bound; an unbound tree can ignore the offset.
     ///
     /// Moving the cursor commits nothing; see [`selection`](Self::selection).
-    /// Without this binding the tree remains available for painting and pointer
-    /// selection and expansion, but is not focusable and does not consume keys.
+    /// Without this binding the tree remains available for painting, bound
+    /// scrolling, and pointer selection and expansion, but is not focusable and
+    /// does not consume keys.
     #[must_use]
     pub fn item_focus(
         mut self,
         read: impl Fn(&S) -> Option<T> + 'static,
-        on_change: impl Fn(T) -> M + 'static,
+        on_change: impl Fn(T, usize) -> M + 'static,
     ) -> Self {
         self.cursor = Some((Box::new(read), Box::new(on_change)));
         self
@@ -698,6 +707,29 @@ impl<T, S, M> Tree<T, S, M> {
         on_select: impl Fn(T) -> M + 'static,
     ) -> Self {
         self.selection = Some((Box::new(read), Box::new(on_select)));
+        self
+    }
+    /// Bind the requested scroll offset — the visible row at the top, counting
+    /// from 0 as [`TreeItemState::index`] does.
+    ///
+    /// It works as [`List::scroll`](crate::List::scroll) does: before paint the
+    /// tree adjusts the requested value to keep the cursor visible, a cursor
+    /// move passes the resulting offset to [`item_focus`](Self::item_focus),
+    /// and the wheel emits the offset one notch away, leaving the cursor where
+    /// it is. Opening and folding branches changes how many rows there are but
+    /// emits no offset; an offset past the end is painted as the last one that
+    /// fills the view.
+    ///
+    /// Only needed when something outside the tree has to know or change where
+    /// it is scrolled to, such as a scrollbar drawn alongside it. Left unbound,
+    /// the tree owns the offset itself.
+    #[must_use]
+    pub fn scroll(
+        mut self,
+        read: impl Fn(&S) -> usize + 'static,
+        on_change: impl Fn(usize) -> M + 'static,
+    ) -> Self {
+        self.scroll = Some((Box::new(read), Box::new(on_change)));
         self
     }
     /// Dim the whole tree and stop it responding.
@@ -770,13 +802,27 @@ impl<T: Clone + PartialEq + 'static, S, M> Tree<T, S, M> {
         EventResult::Ignored
     }
 
-    /// Move the cursor onto `value`, if it is bound and not there already.
-    fn focus(&self, cursor: Option<&T>, value: &T) -> EventResult<M> {
-        match &self.cursor {
-            Some((_, emit)) if cursor != Some(value) => EventResult::Emit(emit(value.clone())),
-            Some(_) => EventResult::Consumed,
-            None => EventResult::Ignored,
+    /// Move the cursor onto `rows[index]`, if it is bound and not there already.
+    fn focus(
+        &mut self,
+        cursor: Option<&T>,
+        rows: &[Row<T>],
+        index: usize,
+        state: &S,
+        area: Rect,
+    ) -> EventResult<M> {
+        let value = rows[index].value.as_ref();
+        let Some((_, on_change)) = &self.cursor else {
+            return EventResult::Ignored;
+        };
+        if cursor == Some(value) {
+            return EventResult::Consumed;
         }
+        let requested = self.scroll.as_ref().map(|(read, _)| read(state));
+        let offset = self
+            .viewport
+            .scroll_to_cursor(area, rows.len(), requested, Some(index));
+        EventResult::Emit(on_change(value.clone(), offset))
     }
 
     fn handle_mouse(
@@ -792,7 +838,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Tree<T, S, M> {
         if let MouseKind::Scroll(direction) = kind
             && !self.disabled
         {
-            return self.scroll_view(direction, cursor, ctx);
+            return self.scroll_view(direction, cursor, state, ctx);
         }
         let area = ctx.area();
         let index = self
@@ -832,7 +878,10 @@ impl<T: Clone + PartialEq + 'static, S, M> Tree<T, S, M> {
         ) {
             RowIntent::Focus(_) | RowIntent::Commit(_) if !pressed_here => EventResult::Consumed,
             RowIntent::BlockPress | RowIntent::Stay => EventResult::Consumed,
-            RowIntent::Focus(i) => self.focus(cursor, &self.declared[i].value),
+            RowIntent::Focus(i) => {
+                let rows = Arc::clone(&self.declared);
+                self.focus(cursor, &rows, i, state, area)
+            }
             RowIntent::Commit(i) => self.activate(&self.declared[i], toggle, state),
             RowIntent::Bubble => EventResult::Ignored,
         }
@@ -842,17 +891,19 @@ impl<T: Clone + PartialEq + 'static, S, M> Tree<T, S, M> {
         &mut self,
         dir: crate::runtime::ScrollDirection,
         cursor: Option<&T>,
+        state: &S,
         ctx: &mut EventCtx<'_>,
     ) -> EventResult<M> {
         let index = cursor.and_then(|v| visible_position(&self.items, &self.declared, v));
-        if self
+        let Some(next) = self
             .viewport
             .wheel(dir, &self.visible, index, ctx.area(), ctx)
-            .is_some()
-        {
-            EventResult::Consumed
-        } else {
-            EventResult::Ignored
+        else {
+            return EventResult::Ignored;
+        };
+        match &self.scroll {
+            Some((read, on_change)) if read(state) != next => EventResult::Emit(on_change(next)),
+            _ => EventResult::Consumed,
         }
     }
 }
@@ -895,11 +946,12 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
             .as_ref()
             .and_then(|(read, _)| read(state))
             .and_then(|v| visible_position(&self.items, &self.declared, &v));
+        let requested = self.scroll.as_ref().map(|(read, _)| read(state));
         WheelHold::settle_in(
             ctx,
             &self.visible,
             cursor,
-            None,
+            requested,
             &mut self.viewport,
             ctx.area(),
         );
@@ -943,7 +995,6 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
     }
     fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
         let cursor = self.cursor.as_ref().and_then(|(read, _)| read(state));
-        let focus = |v: &T| self.focus(cursor.as_ref(), v);
         let area = ctx.area();
         match event {
             Event::Mouse(mouse) => self.handle_mouse(*mouse, cursor.as_ref(), state, ctx),
@@ -963,7 +1014,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
                 ) {
                     return match nav {
                         NavOutcome::Stay => EventResult::Consumed,
-                        NavOutcome::Move(i) => focus(&rows[i].value),
+                        NavOutcome::Move(i) => self.focus(cursor.as_ref(), &rows, i, state, area),
                     };
                 }
                 if key.modifiers.any() {
@@ -980,14 +1031,17 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
                     KeyCode::Left | KeyCode::Char('h') if row.open => {
                         self.activate(row, true, state)
                     }
-                    KeyCode::Left | KeyCode::Char('h') => row
-                        .parent
-                        .map_or(EventResult::Consumed, |p| focus(&rows[p].value)),
-                    KeyCode::Right | KeyCode::Char('l') if row.open => rows[i + 1..]
-                        .iter()
-                        .take_while(|r| r.parent == Some(i))
-                        .find(|r| !r.disabled)
-                        .map_or(EventResult::Consumed, |c| focus(&c.value)),
+                    KeyCode::Left | KeyCode::Char('h') => {
+                        row.parent.map_or(EventResult::Consumed, |p| {
+                            self.focus(cursor.as_ref(), &rows, p, state, area)
+                        })
+                    }
+                    KeyCode::Right | KeyCode::Char('l') if row.open => (i + 1..rows.len())
+                        .take_while(|&c| rows[c].parent == Some(i))
+                        .find(|&c| !rows[c].disabled)
+                        .map_or(EventResult::Consumed, |c| {
+                            self.focus(cursor.as_ref(), &rows, c, state, area)
+                        }),
                     KeyCode::Right | KeyCode::Char('l') if row.branch => {
                         self.activate(row, true, state)
                     }
@@ -1003,6 +1057,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::ScrollDirection;
     use crate::test_support::{Driver, key, mouse};
 
     #[derive(Debug, PartialEq, Clone)]
@@ -1069,7 +1124,7 @@ mod tests {
                 TreeItem::new(1, "file"),
                 TreeItem::new(2, "src").children([]),
             ])
-            .item_focus(|s: &u8| Some(*s), Msg::Focus);
+            .item_focus(|s: &u8| Some(*s), |v, _| Msg::Focus(v));
             c.component("t", browse, c.area());
         });
         for cursor in [1, 2] {
@@ -1117,7 +1172,7 @@ mod tests {
                     .children([TreeItem::new(i + 50, "in")])
             });
             let tree = Tree::new(rows)
-                .item_focus(|s: &u8| Some(*s), Msg::Focus)
+                .item_focus(|s: &u8| Some(*s), |v, _| Msg::Focus(v))
                 .expanded(|_, _| false, Msg::Open)
                 .selection(|_| None, Msg::Pick);
             c.component("t", tree, c.area());
@@ -1150,7 +1205,7 @@ mod tests {
             ]),
             TreeItem::new(4, "README.md"),
         ])
-        .item_focus(|s: &State| Some(s.0), Msg::Focus)
+        .item_focus(|s: &State| Some(s.0), |v, _| Msg::Focus(v))
         .expanded(|s, _| s.1, Msg::Open)
         .selection(|_| None, Msg::Pick)
     }
@@ -1162,7 +1217,7 @@ mod tests {
             c.component(
                 "t",
                 Tree::new([TreeItem::new(1, "src").children([])])
-                    .item_focus(|s: &State| Some(s.0), Msg::Focus)
+                    .item_focus(|s: &State| Some(s.0), |v, _| Msg::Focus(v))
                     .expanded(|s, _| s.1, Msg::Open)
                     .selection(|_| None, Msg::Pick)
                     .select_branches(true),
@@ -1448,7 +1503,8 @@ mod tests {
     #[test]
     fn leaves_show_radio_markers_only_when_selection_is_bound() {
         let browse = || {
-            Tree::new([TreeItem::new(1, "lib.rs")]).item_focus(|s: &State| Some(s.0), Msg::Focus)
+            Tree::new([TreeItem::new(1, "lib.rs")])
+                .item_focus(|s: &State| Some(s.0), |v, _| Msg::Focus(v))
         };
         let mut d = Driver::new(10, 1);
         d.render(&(1, false), |c| c.component("t", browse(), c.area()));
@@ -1502,5 +1558,58 @@ mod tests {
             .render(Rect::new(1, 1, 3, 1), &mut buf);
         assert_eq!(buf[(1, 1)].symbol(), "●");
         assert_eq!(buf[(4, 1)], ratatui::buffer::Cell::default());
+    }
+
+    /// Bound scroll works as List's does: a cursor move reports where the view
+    /// lands, so the app can store both at once, and the wheel reports a view
+    /// the cursor may have left.
+    #[test]
+    fn a_bound_offset_follows_the_cursor_and_the_wheel() {
+        #[derive(Debug, PartialEq)]
+        enum Moved {
+            Focus(u8, usize),
+            Scroll(usize),
+        }
+        // The cursor, whether the branch is open, and the offset.
+        type State = (u8, bool, usize);
+        let mut d = Driver::new(12, 3);
+        let draw = |c: &mut DeclareCtx<'_, State, Moved>| {
+            let files = Tree::new([
+                TreeItem::new(1, "src").children((2..=5).map(|n| TreeItem::new(n, "file"))),
+                TreeItem::new(6, "last"),
+            ])
+            .item_focus(|s: &State| Some(s.0), Moved::Focus)
+            .expanded(|s, _| s.1, |_, _| Moved::Scroll(99))
+            .scroll(|s| s.2, Moved::Scroll);
+            c.component("t", files, c.area());
+        };
+        let wheel = |direction| mouse(MouseKind::Scroll(direction), 2, 0);
+
+        d.render(&(3, true, 0), draw);
+        // Two keys before a redraw build on the offset the app stored.
+        assert_eq!(
+            d.event(key(KeyCode::Down), &(3, true, 0)),
+            EventResult::Emit(Moved::Focus(4, 1))
+        );
+        assert_eq!(
+            d.event(key(KeyCode::Down), &(4, true, 1)),
+            EventResult::Emit(Moved::Focus(5, 2))
+        );
+        // Left jumps to the parent, above the view.
+        d.render(&(5, true, 2), draw);
+        assert_eq!(
+            d.event(key(KeyCode::Left), &(5, true, 2)),
+            EventResult::Emit(Moved::Focus(1, 0))
+        );
+        assert_eq!(
+            d.event(wheel(ScrollDirection::Down), &(1, true, 0)),
+            EventResult::Emit(Moved::Scroll(3)),
+            "the wheel builds on the painted offset and stops at the end"
+        );
+
+        // A fold leaves the app's offset past the end; the tree still fills.
+        d.render(&(1, false, 3), draw);
+        assert!(d.row(0).contains("src"), "{}", d.row(0));
+        assert!(d.row(1).contains("last"), "{}", d.row(1));
     }
 }

@@ -32,7 +32,7 @@ let files = Tree::new([
     TreeItem::new("target", "target").disabled(true).children([]),
     file("README.md", "README.md"),
 ])
-.item_focus(|s: &AppState| s.focused_file, Msg::FileFocused)
+.item_focus(|s: &AppState| s.focused_file, |path, _offset| Msg::FileFocused(path))
 .expanded(|s: &AppState, path| s.open.contains(path), Msg::FolderToggled)
 .selection(|s: &AppState| s.opened_file, Msg::FileOpened);
 
@@ -105,6 +105,23 @@ Tree::new(files).paint_item(|_: &AppState, row| {
 `TreeItem::disabled(true)` dims one row and skips it for keys and clicks. A
 disabled branch hides its descendants. `.disabled(true)` on the tree disables
 the whole thing, and Tab skips it.
+
+## Scrolling
+
+The tree scrolls itself to keep the cursor visible, and the wheel scrolls it
+whether or not anything is bound. Bind `.scroll(...)` only when something
+outside needs the offset, such as a scrollbar alongside. The offset counts
+visible rows, so opening a branch above the view shifts what it names.
+
+```rust
+Tree::new(files)
+    .item_focus(|s: &AppState| s.focused_file, Msg::FileFocused)
+    .scroll(|s: &AppState| s.scroll, Msg::ScrollChanged)
+```
+
+As in a [List](./list#scrolling), `item_focus` hands its message both the item
+and the resulting offset. With scroll bound, store both in one update;
+otherwise ignore the offset.
 
 ## Long trees
 
