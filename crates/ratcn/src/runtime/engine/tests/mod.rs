@@ -399,3 +399,23 @@ fn the_host_takes_the_latest_clipboard_write_once() {
     assert_eq!(driver.ratcn.take_clipboard().as_deref(), Some("b"));
     assert_eq!(driver.ratcn.take_clipboard(), None);
 }
+
+/// A copy puts a field's text on the clipboard, and neither the context nor
+/// the runtime carrying it may put it in an app's log as well.
+#[test]
+fn clipboard_text_is_not_logged() {
+    let mut ctx = EventCtx::default();
+    ctx.set_clipboard("俿");
+    let debug = format!("{ctx:?}");
+    assert!(!debug.contains('俿'), "{debug}");
+    assert!(debug.contains("clipboard: true"), "{debug}");
+
+    let mut driver = Driver::<(), ()>::new(10, 3);
+    driver.render(&(), |ctx| {
+        ctx.component("writer", ClipboardWriter, Rect::new(0, 0, 10, 1));
+    });
+    driver.event(Event::from(KeyCode::Char('俿')), &());
+    let debug = format!("{:?}", driver.ratcn);
+    assert!(!debug.contains('俿'), "{debug}");
+    assert!(debug.contains("clipboard: true"), "{debug}");
+}
