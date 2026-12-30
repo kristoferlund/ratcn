@@ -73,12 +73,14 @@ trigger only and is not a focus stop.
 
 ## Items
 
-`MenuItem::heading("Export")` labels a group and `MenuItem::separator()`
-divides one; neither needs a value or takes the cursor. `.checked(is_current)`
-shows a marker for an app-owned toggle or choice; your update decides which
-other choices to clear. `.hint("Ctrl+S")` prints a shortcut on the right, and
-the app handles the shortcut itself. `.destructive(true)` colors an action's
-text at rest; under the cursor it reads like any other item.
+`MenuItem::heading("Export")` labels a group and `MenuItem::separator()` divides
+one; neither needs a value or takes the cursor. `.checked(is_current)` shows a
+`●`/`○` marker for an app-owned toggle or choice; your update decides which
+other choices to clear. `Menu::selected_marker` and `unselected_marker` replace
+the glyphs, for example with `[x]` and `[ ]`. `.hint("Ctrl+S")` prints a
+shortcut on the right, and the app handles the shortcut itself.
+`.destructive(true)` colors an action's text at rest; under the cursor it reads
+like any other item.
 
 `MenuItem::disabled(true)` dims an item and skips it, with its submenu, for
 keys and clicks. A submenu with no enabled item is skipped the same way.

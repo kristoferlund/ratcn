@@ -296,15 +296,28 @@ struct Level<'a, T> {
     items: &'a [MenuItem<T>],
     current: usize,
     parent: Option<&'a MenuItem<T>>,
+    glyphs: MarkerGlyphs<'a>,
 }
 impl<T> Level<'_, T> {
+    /// Cells a checked item's marker takes, and the blank after it: the wider
+    /// of the pair, so the label holds still as the state flips.
+    fn marker_column(&self) -> u16 {
+        display_width_u16(self.glyphs.selected)
+            .max(display_width_u16(self.glyphs.unselected))
+            .saturating_add(1)
+    }
     fn width(&self) -> u16 {
         self.items
             .iter()
             .map(|item| {
                 display_width_u16(&item.label)
                     .saturating_add(display_width_u16(&item.hint))
-                    .saturating_add(if item.checked.is_some() { 8 } else { 6 })
+                    .saturating_add(6)
+                    .saturating_add(if item.checked.is_some() {
+                        self.marker_column()
+                    } else {
+                        0
+                    })
             })
             .max()
             .unwrap_or(0)
@@ -323,11 +336,16 @@ impl<T> Level<'_, T> {
     }
 }
 
-fn path<'a, T: PartialEq>(items: &'a [MenuItem<T>], key: &T) -> Vec<Level<'a, T>> {
+fn path<'a, T: PartialEq>(
+    items: &'a [MenuItem<T>],
+    key: &T,
+    glyphs: MarkerGlyphs<'a>,
+) -> Vec<Level<'a, T>> {
     fn find<'a, T: PartialEq>(
         items: &'a [MenuItem<T>],
         key: &T,
         parent: Option<&'a MenuItem<T>>,
+        glyphs: MarkerGlyphs<'a>,
         out: &mut Vec<Level<'a, T>>,
     ) -> bool {
         for (current, item) in items.iter().enumerate().filter(|(_, item)| item.enabled()) {
@@ -335,12 +353,13 @@ fn path<'a, T: PartialEq>(items: &'a [MenuItem<T>], key: &T) -> Vec<Level<'a, T>
                 || item
                     .children
                     .as_ref()
-                    .is_some_and(|children| find(children, key, Some(item), out))
+                    .is_some_and(|children| find(children, key, Some(item), glyphs, out))
             {
                 out.push(Level {
                     items,
                     current,
                     parent,
+                    glyphs,
                 });
                 return true;
             }
@@ -348,15 +367,19 @@ fn path<'a, T: PartialEq>(items: &'a [MenuItem<T>], key: &T) -> Vec<Level<'a, T>
         false
     }
     let mut out = Vec::new();
-    find(items, key, None, &mut out);
+    find(items, key, None, glyphs, &mut out);
     out.reverse();
     out
 }
 
 // The open columns for an active key. A missing, stale or disabled key starts
 // from the first enabled item, as a select's cursor does.
-fn open_path<'a, T: PartialEq>(items: &'a [MenuItem<T>], key: Option<&T>) -> Vec<Level<'a, T>> {
-    let levels = key.map_or_else(Vec::new, |key| path(items, key));
+fn open_path<'a, T: PartialEq>(
+    items: &'a [MenuItem<T>],
+    key: Option<&T>,
+    glyphs: MarkerGlyphs<'a>,
+) -> Vec<Level<'a, T>> {
+    let levels = key.map_or_else(Vec::new, |key| path(items, key, glyphs));
     if !levels.is_empty() {
         return levels;
     }
@@ -367,6 +390,7 @@ fn open_path<'a, T: PartialEq>(items: &'a [MenuItem<T>], key: Option<&T>) -> Vec
             items,
             current,
             parent: None,
+            glyphs,
         })
         .into_iter()
         .collect()
@@ -526,12 +550,9 @@ impl<'a, T> Column<'a, T> {
                         unselected: style.unselected_marker,
                     },
                 );
-                Span::styled(
-                    MarkerGlyphs::radio().marker(checked),
-                    Style::new().fg(marker),
-                )
-                .render(label, buf);
-                let skip = label.width.min(2);
+                Span::styled(self.level.glyphs.marker(checked), Style::new().fg(marker))
+                    .render(label, buf);
+                let skip = label.width.min(self.level.marker_column());
                 label.x += skip;
                 label.width -= skip;
             }
@@ -548,9 +569,9 @@ struct MenuPanel<'a, T> {
 }
 
 impl<'a, T: PartialEq> MenuPanel<'a, T> {
-    fn new(items: &'a [MenuItem<T>], key: Option<&T>) -> Self {
+    fn new(items: &'a [MenuItem<T>], key: Option<&T>, glyphs: MarkerGlyphs<'a>) -> Self {
         Self {
-            levels: open_path(items, key),
+            levels: open_path(items, key, glyphs),
         }
     }
     // Fit whole columns, each overlapping the one before by its border, and
@@ -636,6 +657,7 @@ pub struct MenuWidget<'a, T> {
     focused: bool,
     hovered: bool,
     disabled: bool,
+    glyphs: MarkerGlyphs<'a>,
     style: MenuStyle,
 }
 
@@ -650,6 +672,7 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
             focused: false,
             hovered: false,
             disabled: false,
+            glyphs: MarkerGlyphs::radio(),
             style: MenuStyle::fallback(),
         }
     }
@@ -672,6 +695,19 @@ impl<'a, T: PartialEq> MenuWidget<'a, T> {
     /// Paint the hovered trigger state.
     pub const fn hovered(mut self, hovered: bool) -> Self {
         self.hovered = hovered;
+        self
+    }
+    /// The marker shown on a [`checked(true)`](MenuItem::checked) item.
+    ///
+    /// Any string works, including multi-character pairs like `[x]`; checked
+    /// items indent the label by the wider marker plus one space.
+    pub const fn selected_marker(mut self, marker: &'a str) -> Self {
+        self.glyphs.selected = marker;
+        self
+    }
+    /// The marker shown on a [`checked(false)`](MenuItem::checked) item.
+    pub const fn unselected_marker(mut self, marker: &'a str) -> Self {
+        self.glyphs.unselected = marker;
         self
     }
     /// Paint the disabled state. A disabled menu never shows its panel.
@@ -704,7 +740,7 @@ impl<T: PartialEq> Widget for MenuWidget<'_, T> {
         if !self.open || self.disabled {
             return;
         }
-        let panel = MenuPanel::new(self.items, self.focused_item);
+        let panel = MenuPanel::new(self.items, self.focused_item, self.glyphs);
         for col in panel.columns(trigger, area) {
             col.render(self.style, buf);
         }
@@ -756,6 +792,21 @@ type OnChangeFn<T, M> = Rc<dyn Fn(T) -> M>;
 type ItemBinding<S, T, M> = (ReadFn<S, T>, OnChangeFn<T, M>);
 type StyleFn = Box<dyn Fn(&Theme) -> MenuStyle>;
 
+// The app's markers, shared by every open column.
+#[derive(Clone)]
+struct Markers {
+    selected: Rc<str>,
+    unselected: Rc<str>,
+}
+impl Markers {
+    fn glyphs(&self) -> MarkerGlyphs<'_> {
+        MarkerGlyphs {
+            selected: &self.selected,
+            unselected: &self.unselected,
+        }
+    }
+}
+
 /// A one-row menu button with cascading columns declared as popup layers.
 ///
 /// The first column opens below the trigger, or above it when only that side
@@ -806,6 +857,7 @@ pub struct Menu<T, S, M> {
     open: Option<OpenBinding<S, M>>,
     focused_item: Option<ItemBinding<S, T, M>>,
     select: Option<OnChangeFn<T, M>>,
+    markers: Markers,
     style: Option<StyleFn>,
     disabled: bool,
     bounds: Rect,
@@ -828,12 +880,17 @@ impl<T, S, M> Menu<T, S, M> {
     /// Values must be unique across every level; a debug build panics on
     /// duplicates.
     pub fn new(label: impl Into<String>, items: impl IntoIterator<Item = MenuItem<T>>) -> Self {
+        let radio = MarkerGlyphs::radio();
         Self {
             label: label.into(),
             items: items.into_iter().collect(),
             open: None,
             focused_item: None,
             select: None,
+            markers: Markers {
+                selected: radio.selected.into(),
+                unselected: radio.unselected.into(),
+            },
             style: None,
             disabled: false,
             bounds: Rect::ZERO,
@@ -886,6 +943,23 @@ impl<T, S, M> Menu<T, S, M> {
     #[must_use]
     pub fn on_select(mut self, on_select: impl Fn(T) -> M + 'static) -> Self {
         self.select = Some(Rc::new(on_select));
+        self
+    }
+    /// The marker shown on a [`checked(true)`](MenuItem::checked) item, instead
+    /// of `●`.
+    ///
+    /// Any string works, including multi-character pairs like `[x]`; checked
+    /// items indent the label by the wider marker plus one space.
+    #[must_use]
+    pub fn selected_marker(mut self, marker: impl Into<String>) -> Self {
+        self.markers.selected = marker.into().into();
+        self
+    }
+    /// The marker shown on a [`checked(false)`](MenuItem::checked) item, instead
+    /// of `○`.
+    #[must_use]
+    pub fn unselected_marker(mut self, marker: impl Into<String>) -> Self {
+        self.markers.unselected = marker.into().into();
         self
     }
     /// Dim the whole Menu and disable all interaction.
@@ -989,7 +1063,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             return;
         };
         let key = read(ctx.state());
-        let panel = MenuPanel::new(&self.items, key.as_ref());
+        let panel = MenuPanel::new(&self.items, key.as_ref(), self.markers.glyphs());
         let Some(first) = panel.root(trigger, bounds) else {
             return;
         };
@@ -1006,6 +1080,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             parents: Vec::new(),
             change: Rc::clone(change),
             select: Rc::clone(select),
+            markers: self.markers.clone(),
             style,
         };
         let dismiss = Rc::clone(on_open_change);
@@ -1079,7 +1154,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
         if key.traversal_step().is_some() {
             return EventResult::Emit(toggle(false));
         }
-        let panel = MenuPanel::new(&self.items, read(state).as_ref());
+        let panel = MenuPanel::new(&self.items, read(state).as_ref(), self.markers.glyphs());
         let levels = &panel.levels;
         let Some(level) = levels.last() else {
             return EventResult::Ignored;
@@ -1149,6 +1224,7 @@ struct PanelColumn<T, S, M> {
     parents: Vec<Option<T>>,
     change: OnChangeFn<T, M>,
     select: OnChangeFn<T, M>,
+    markers: Markers,
     style: MenuStyle,
 }
 // The wheel can move a column's viewport independently of its cursor. A new
@@ -1176,7 +1252,11 @@ impl<T> Default for View<T> {
 impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> PanelColumn<T, S, M> {
     // The open columns for the live state.
     fn panel(&self, state: &S) -> MenuPanel<'_, T> {
-        MenuPanel::new(&self.items, (self.read)(state).as_ref())
+        MenuPanel::new(
+            &self.items,
+            (self.read)(state).as_ref(),
+            self.markers.glyphs(),
+        )
     }
     // This column as declared, or `None` once the live path no longer matches
     // the declared one: a column in the same rect may now show other items.
@@ -1238,7 +1318,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> PanelColumn<T, S, M
             // the submenu leaves the pointer on the hovered row.
             let first = |p: &MenuPanel<'_, T>| p.fit(self.bounds.width).0;
             let child_key = value_of(child);
-            let open = MenuPanel::new(&self.items, Some(&child_key));
+            let open = MenuPanel::new(&self.items, Some(&child_key), self.markers.glyphs());
             if first(&open) == first(panel) && !self.submenu_covers(&open, pos) {
                 return EventResult::Emit((self.change)(child_key));
             }
@@ -1259,7 +1339,8 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
         self.area = ctx.area();
         self.bounds = ctx.frame_area();
         let items = Rc::clone(&self.items);
-        let panel = MenuPanel::new(&items, (self.read)(ctx.state()).as_ref());
+        let markers = self.markers.clone();
+        let panel = MenuPanel::new(&items, (self.read)(ctx.state()).as_ref(), markers.glyphs());
         let levels = &panel.levels;
         let Some(level) = levels.get(self.depth) else {
             return;
@@ -1306,6 +1387,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
             parents: Vec::new(),
             change: Rc::clone(&self.change),
             select: Rc::clone(&self.select),
+            markers: self.markers.clone(),
             style: self.style,
         }
         .open(ctx, PopupOptions::default());
@@ -1417,7 +1499,8 @@ mod tests {
     fn columns(items: &[MenuItem<u8>], key: u8, bounds: Rect) -> Buffer {
         let mut buf = Buffer::empty(bounds);
         let anchor = Rect::new(bounds.x, bounds.y, 0, 0);
-        for col in MenuPanel::new(items, Some(&key)).columns(anchor, bounds) {
+        for col in MenuPanel::new(items, Some(&key), MarkerGlyphs::radio()).columns(anchor, bounds)
+        {
             col.render(MenuStyle::fallback(), &mut buf);
         }
         buf
@@ -1913,7 +1996,7 @@ mod tests {
     #[test]
     fn overflow_and_offsets_keep_every_painted_action_on_its_own_hit_target() {
         let entries = entries();
-        let panel = MenuPanel::new(&entries, Some(&4));
+        let panel = MenuPanel::new(&entries, Some(&4), MarkerGlyphs::radio());
         for width in 3..=48 {
             for height in 4..=9 {
                 let bounds = Rect::new(4, 2, width, height);
@@ -1955,8 +2038,8 @@ mod tests {
         let items = [MenuItem::new(1, "Engineering").submenu([MenuItem::new(2, "Sam")])];
         let bounds = Rect::new(0, 0, 50, 7);
         let anchor = Rect::new(0, 0, 0, 0);
-        let top = MenuPanel::new(&items, Some(&1));
-        let nested = MenuPanel::new(&items, Some(&2));
+        let top = MenuPanel::new(&items, Some(&1), MarkerGlyphs::radio());
+        let nested = MenuPanel::new(&items, Some(&2), MarkerGlyphs::radio());
         assert_eq!(
             top.columns(anchor, bounds)[0].area,
             nested.columns(anchor, bounds)[0].area
@@ -1996,7 +2079,7 @@ mod tests {
     #[test]
     fn standalone_panel_fits_above_trigger_and_opens_leftward_at_the_edge() {
         let items = entries();
-        let panel = MenuPanel::new(&items, Some(&4));
+        let panel = MenuPanel::new(&items, Some(&4), MarkerGlyphs::radio());
         let bounds = Rect::new(5, 2, 43, 9);
         let columns = panel.columns(Rect::new(35, 10, 10, 1), bounds);
         let [file, share, email] = [0, 1, 2].map(|i| columns[i].area);
@@ -2055,7 +2138,9 @@ mod tests {
             let paint = |key| {
                 let mut buf = Buffer::empty(Rect::new(0, 0, 40, 4));
                 let anchor = Rect::new(0, 0, 0, 0);
-                for col in MenuPanel::new(&items, Some(&key)).columns(anchor, buf.area) {
+                for col in MenuPanel::new(&items, Some(&key), MarkerGlyphs::radio())
+                    .columns(anchor, buf.area)
+                {
                     col.render(style, &mut buf);
                 }
                 buf
@@ -2113,7 +2198,7 @@ mod tests {
         let anchor = Rect::new(2, 1, 10, 1);
         // Email opens from Share, the second row of File's submenu.
         let areas = |items, key| {
-            let panel = MenuPanel::new(items, Some(key));
+            let panel = MenuPanel::new(items, Some(key), MarkerGlyphs::radio());
             let columns = panel.columns(anchor, bounds);
             columns.iter().map(|c| c.area).collect::<Vec<_>>()
         };
@@ -2139,7 +2224,7 @@ mod tests {
     #[test]
     fn a_submenu_shifts_up_to_stay_on_screen_but_never_above_it() {
         let items = third();
-        let panel = MenuPanel::new(&items, Some(&10));
+        let panel = MenuPanel::new(&items, Some(&10), MarkerGlyphs::radio());
         let anchor = Rect::new(2, 1, 10, 1);
         // Move's row is 5; its 8-row column would end at 12.
         let bounds = Rect::new(0, 0, 40, 10);
@@ -2239,5 +2324,31 @@ mod tests {
             c.component("menu", menu, Rect::new(0, 0, 10, 1));
         });
         assert_glyphs(d.buffer(), BorderStyle::Heavy);
+    }
+
+    /// Custom markers show in every column, the root and a submenu alike, and
+    /// widen the column rather than cut a label.
+    #[test]
+    fn custom_markers_reach_every_column() {
+        let mut driver = Driver::new(60, 8);
+        driver.render(&3, |ctx| {
+            let menu = Menu::new(
+                "View",
+                [
+                    MenuItem::new(1, "A long enough label").checked(true),
+                    MenuItem::new(2, "Sort")
+                        .submenu([MenuItem::new(3, "By most recent name").checked(false)]),
+                ],
+            )
+            .selected_marker("[x]")
+            .unselected_marker("[ ]")
+            .open(|_: &u8| true, |_| ())
+            .item_focus(|key| Some(*key), |_| ())
+            .on_select(|_| ());
+            ctx.component("menu", menu, ctx.area());
+        });
+        let screen: String = (0..8).map(|y| driver.row(y) + "\n").collect();
+        assert!(screen.contains("[x] A long enough label "), "{screen}");
+        assert!(screen.contains("[ ] By most recent name "), "{screen}");
     }
 }

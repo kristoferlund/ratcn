@@ -48,6 +48,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Input` and `TextArea` do. A titled Select is three rows tall, which
   `Select::height` reports, and matches a titled Input beside it.
 - `Tree::scroll` binds the scroll offset to app state, as `List::scroll` does.
+- `Tree` takes `open_marker`, `closed_marker`, `selected_marker` and
+  `unselected_marker`, and `Menu` the last two, so their glyphs can be replaced
+  as List's can.
 
 ### Fixed
 
