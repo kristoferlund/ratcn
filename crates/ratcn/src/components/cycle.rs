@@ -202,8 +202,8 @@ impl<'a> CycleWidget<'a> {
         self
     }
 
-    /// Return the actual columns of the previous marker. A layer can clip
-    /// either edge before the widget lays out its line.
+    /// Return the columns of the previous marker, none where `area` is too
+    /// narrow for both.
     fn paint(self, area: Rect, buf: &mut Buffer) -> Range<u16> {
         if area.width == 0 || area.height == 0 {
             return 0..0;
@@ -464,7 +464,7 @@ impl<S: 'static, M: 'static> Component<S, M> for Cycle<S, M> {
             .disabled(self.disabled)
             .style(style);
         let area = self.value_area(ctx.area(), ctx.state());
-        self.previous_columns = ctx.with_buffer(area, |visible, buf| widget.paint(visible, buf));
+        self.previous_columns = ctx.with_buffer(area, |area, buf| widget.paint(area, buf));
         if self.can_act() {
             ctx.set_pointer_shape(PointerShape::Pointer);
         }
@@ -1058,8 +1058,9 @@ mod tests {
     #[test]
     fn clicks_follow_the_painted_marker_after_clipping_or_a_selection_change() {
         for (frame, selection, text, expected) in [
-            (Rect::new(2, 0, 8, 1), 1, "<Medium>", 0),
-            (Rect::new(0, 0, 3, 1), 1, "Med", 2),
+            // The `<` is off the left edge, so the first cell shown advances.
+            (Rect::new(2, 0, 8, 1), 1, "Medium >", 2),
+            (Rect::new(0, 0, 3, 1), 1, "< M", 0),
             // The next selection is shorter, but the old marker is still visible.
             (Rect::new(0, 0, 10, 1), 0, "< Medium >", 2),
         ] {

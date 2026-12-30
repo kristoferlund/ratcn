@@ -725,9 +725,7 @@ impl<S: 'static, M: 'static> Component<S, M> for Canvas<S, M> {
         let area = ctx.area();
         let mut pixels = Pixels::for_area_with(area, self.marker);
         (self.draw)(ctx.state(), &mut pixels);
-        // A clipped layer provides only the visible buffer. Keep the same
-        // origin as the pointer, even when the top or left edge is hidden.
-        ctx.with_buffer(area, |_, buf| CanvasWidget::new(&pixels).render(area, buf));
+        ctx.widget(CanvasWidget::new(&pixels), area);
     }
 
     fn handle_event(

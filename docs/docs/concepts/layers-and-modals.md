@@ -46,8 +46,11 @@ and everything else shows what is beneath it. A layer that should hide what it
 covers paints a background first (a `Clear` over its area, then a filled
 block), which is what the built-in dialog, select panel, and tooltip bubble do.
 A modal's dim applies beneath it either way. Layer paint is clipped to the
-render area, and a widget in a layer lays out against the part of its area that
-shows.
+render area, but a widget in a layer lays out against the whole area it was
+declared with, so a click on a clipped layer still lands on what it shows. To
+fit a layer to the space there is, declare it at an area inside
+`ctx.frame_area()`. A single paint may cover 262,144 cells, or as many as the
+render area holds if that is more, and panics above that.
 
 A **hint** takes nothing. It is not a pointer target, so a press over it goes
 to whatever it covers, and nothing inside it can hold focus even if the

@@ -7,6 +7,17 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** A layer the frame cuts off paints at the area it was declared
+  with, so clicks land on what shows. `PaintCtx::with_buffer` and `widget` pass
+  that whole area rather than the visible part; to fit a layer to the frame,
+  declare it inside `ctx.frame_area()`. One paint over 262,144 cells panics.
+
+### Fixed
+
+- A `Menu` in a layer no longer panics when the frame hides its trigger.
+
 ## [0.2.1] - 2026-12-30
 
 Four new components: Tree, Menu, Slider and CommandPalette.
