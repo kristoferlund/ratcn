@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Ratcn::resolved_focus` returns the focus the last render resolved, so an app
+  can tell which pane or control has focus while its stored `FocusState` is
+  empty: at start-up and after `ModalState::open`.
+
 ## [0.2.1] - 2026-12-30
 
 Four new components: Tree, Menu, Slider and CommandPalette.
