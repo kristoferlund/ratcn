@@ -80,7 +80,7 @@ impl ProgressStyle {
         Self {
             fill: Color::Cyan,
             track: Color::DarkGray,
-            label: Color::Gray,
+            label: Color::Reset,
             value: Color::Reset,
         }
     }

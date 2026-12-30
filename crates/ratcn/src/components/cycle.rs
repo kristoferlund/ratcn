@@ -11,7 +11,7 @@
 //! or more, or an ordered scale (Small/Medium/Large), are a Cycle.
 //!
 //! The value sits in a subtle field at rest, then brightens while hovered or
-//! focused; it mutes while disabled. That resting field hints that the value
+//! focused; it dims while disabled. That resting field hints that the value
 //! is clickable without competing with the setting label, and the `<` and
 //! `>` markers either side say it cycles rather than presses, which is what
 //! sets it apart from a button.
@@ -202,7 +202,7 @@ impl<'a> CycleWidget<'a> {
         self
     }
 
-    /// Paint muted.
+    /// Paint dimmed.
     #[must_use]
     pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -365,7 +365,7 @@ impl<S, M> Cycle<S, M> {
         self
     }
 
-    /// Paint and answer muted, ignoring every event.
+    /// Paint dimmed, ignoring every event.
     #[must_use]
     pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -1199,5 +1199,20 @@ mod tests {
             styled,
             "a later style() replaces an earlier themed()"
         );
+    }
+
+    /// Off its resting fill, a disabled Cycle shows it is one by its well.
+    #[test]
+    fn a_disabled_cycle_paints_its_own_fill() {
+        let style = CycleStyle::from_theme(&Theme::default_dark());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 10, 1));
+        CycleWidget::new("Medium")
+            .style(style)
+            .disabled(true)
+            .render(buf.area, &mut buf);
+        for cell in &buf.content {
+            assert_eq!(cell.bg, style.disabled_background);
+            assert_ne!(cell.bg, style.background);
+        }
     }
 }

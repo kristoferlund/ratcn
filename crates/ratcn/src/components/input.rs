@@ -415,7 +415,7 @@ impl<'a> InputWidget<'a> {
         self
     }
 
-    /// Paint muted, with no cursor.
+    /// Paint dimmed, with no cursor.
     #[must_use]
     pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -751,7 +751,7 @@ impl<S, M> Input<S, M> {
         field_height(self.title.is_some())
     }
 
-    /// Paint muted, out of focus traversal, ignoring every event.
+    /// Paint dimmed, out of focus traversal, ignoring every event.
     #[must_use]
     pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;

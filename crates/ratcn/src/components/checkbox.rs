@@ -265,7 +265,7 @@ impl<'a> CheckboxWidget<'a> {
         self
     }
 
-    /// Paint muted.
+    /// Paint dimmed.
     #[must_use]
     pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -446,7 +446,7 @@ impl<S, M> Checkbox<S, M> {
         self
     }
 
-    /// Paint and answer muted, ignoring every event.
+    /// Paint dimmed, ignoring every event.
     #[must_use]
     pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;

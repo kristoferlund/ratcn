@@ -63,7 +63,7 @@ keyboard value alone.
 
 ## Disabled
 
-`.disabled(true)` mutes the track, takes it out of Tab order, and ignores
+`.disabled(true)` dims the track, takes it out of Tab order, and ignores
 events. Pass the flag from app state, which is in scope while declaring.
 Disabling takes effect at the next render
 ([what an event sees](../concepts/rendering-and-events#what-an-event-sees)).
