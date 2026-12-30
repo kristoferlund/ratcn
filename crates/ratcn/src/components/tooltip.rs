@@ -101,7 +101,7 @@ impl TooltipStyle {
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
-            foreground: Color::White,
+            foreground: Color::Reset,
             background: Color::Reset,
             border: Color::DarkGray,
             border_style: BorderStyle::Rounded,

@@ -1024,7 +1024,7 @@ mod tests {
     use crate::{
         ButtonStyle, ButtonVariant, CheckboxStyle, CommandPaletteStyle, CycleStyle, DialogStyle,
         InputStyle, ListStyle, MenuStyle, SelectStyle, SliderStyle, TableStyle, TabsStyle,
-        TextAreaStyle, ToasterStyle, TreeStyle,
+        TextAreaStyle, ToasterStyle, TooltipStyle, TreeStyle,
     };
 
     /// A backdrop the crate cannot measure scores a ratio no floor accepts, so
@@ -2491,6 +2491,96 @@ mod tests {
                 "{}: {pair} is {ratio:.2}:1, below the {floor}:1 floor",
                 theme.name
             );
+        }
+    }
+
+    /// Without a theme the terminal's palette is unknown, so ordinary text on
+    /// the terminal's own background has to be the terminal's own text: white
+    /// vanishes on a light terminal and black on a dark one. On a fixed fill
+    /// it has to be a fixed color, for the same reason.
+    #[test]
+    fn fallback_text_reads_on_a_light_and_a_dark_terminal() {
+        let button = ButtonStyle::fallback();
+        let checkbox = CheckboxStyle::fallback();
+        let cycle = CycleStyle::fallback();
+        let menu = MenuStyle::fallback();
+        let select = SelectStyle::fallback();
+        let tabs = TabsStyle::fallback();
+        let toast = ToasterStyle::fallback();
+        let tooltip = TooltipStyle::fallback();
+        for (text, foreground, background) in [
+            ("button", button.foreground, button.background),
+            (
+                "focused button",
+                button.focused_foreground,
+                button.focused_background,
+            ),
+            ("checkbox", checkbox.foreground, Color::Reset),
+            (
+                "focused checkbox",
+                checkbox.focused_foreground,
+                checkbox.focused_background,
+            ),
+            ("cycle", cycle.foreground, cycle.background),
+            (
+                "focused cycle",
+                cycle.focused_foreground,
+                cycle.focused_background,
+            ),
+            (
+                "hovered cycle",
+                cycle.hovered_foreground,
+                cycle.hovered_background,
+            ),
+            (
+                "menu trigger",
+                menu.trigger_foreground,
+                menu.trigger_background,
+            ),
+            // The chevron once shared its color with the hover fill.
+            (
+                "hovered menu trigger",
+                menu.trigger_foreground,
+                menu.hovered_trigger_background,
+            ),
+            (
+                "select value",
+                select.value_foreground,
+                select.trigger_background,
+            ),
+            (
+                "hovered select value",
+                select.value_foreground,
+                select.hovered_trigger_background,
+            ),
+            (
+                "selected option",
+                select.selected_foreground,
+                select.panel_background,
+            ),
+            (
+                "focused tab",
+                tabs.focused_foreground,
+                tabs.focused_background,
+            ),
+            (
+                "hovered tab",
+                tabs.hovered_foreground,
+                tabs.hovered_background,
+            ),
+            ("toast", toast.foreground, toast.background),
+            ("tooltip", tooltip.foreground, tooltip.background),
+        ] {
+            if background == Color::Reset {
+                assert_eq!(foreground, Color::Reset, "{text} vanishes on some terminal");
+            } else {
+                // Named colors measure as their VGA approximation, so this
+                // floor is the looser one.
+                assert!(
+                    contrast(foreground, background) >= LINE_FLOOR,
+                    "{text}: {foreground:?} on {background:?}"
+                );
+            }
         }
     }
 

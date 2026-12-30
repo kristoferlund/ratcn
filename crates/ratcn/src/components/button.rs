@@ -127,7 +127,7 @@ impl ButtonStyle {
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
-            foreground: Color::Gray,
+            foreground: Color::Reset,
             background: Color::Reset,
             border: Some(Color::Gray),
             focused_foreground: Color::Black,

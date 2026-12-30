@@ -212,10 +212,10 @@ impl MenuStyle {
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
-            trigger_foreground: Color::White,
+            trigger_foreground: Color::Reset,
             trigger_background: Color::Reset,
             focused_trigger_background: Color::Reset,
-            hovered_trigger_background: Color::DarkGray,
+            hovered_trigger_background: Color::Reset,
             indicator: Color::DarkGray,
             border: Color::DarkGray,
             panel_background: Color::Reset,

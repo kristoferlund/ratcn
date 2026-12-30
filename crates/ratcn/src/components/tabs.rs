@@ -136,9 +136,9 @@ impl TabsStyle {
         Self {
             foreground: Color::Gray,
             background: Color::DarkGray,
-            focused_foreground: Color::White,
+            focused_foreground: Color::Black,
             focused_background: Color::Gray,
-            hovered_foreground: Color::White,
+            hovered_foreground: Color::Black,
             hovered_background: Color::Gray,
             selected_foreground: Color::Black,
             selected_background: Color::Cyan,

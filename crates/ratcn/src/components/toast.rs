@@ -97,11 +97,12 @@ impl ToasterStyle {
     /// [`Theme`]. Prefer [`from_theme`](Self::from_theme) when one is available.
     ///
     /// The background is `Color::Black` rather than `Color::Reset` because the
-    /// toast surface must be opaque — it composites over base content.
+    /// toast surface must be opaque — it composites over base content. That
+    /// fixes the text too: the terminal's own could be black.
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
-            foreground: Color::Reset,
+            foreground: Color::White,
             muted_foreground: Color::DarkGray,
             background: Color::Black,
             border: Color::DarkGray,
