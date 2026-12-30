@@ -86,6 +86,10 @@ like any other item.
 keys and clicks. A submenu with no enabled item is skipped the same way.
 `.disabled(true)` disables the whole Menu and removes it from Tab traversal.
 
+A `Menu` is declared again every frame, and `Menu::new` builds its items every
+time. Keep a large one in app state as an `Arc<[MenuItem<T>]>` and declare with
+`Menu::from_shared(label, items)`, which copies nothing.
+
 ## The panel
 
 The first column opens below the trigger, or above it when only that side has
