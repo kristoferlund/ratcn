@@ -105,7 +105,7 @@ impl TableStyle {
             foreground: Color::Reset,
             background: Color::Reset,
             focused_background: Color::Reset,
-            hovered_background: Color::DarkGray,
+            hovered_background: Color::Reset,
             // A list marks selection with a marker; a table row has only its text.
             selected_foreground: Color::LightCyan,
             focused_foreground: Color::Black,

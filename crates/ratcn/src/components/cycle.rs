@@ -69,16 +69,16 @@ pub struct CycleStyle {
 
 impl CycleStyle {
     /// The no-theme starting point: plain ANSI colors that render on any
-    /// terminal, with the List's three fallback backgrounds and readable text.
+    /// terminal, with the fallback Checkbox's focus and hover fills.
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
-            foreground: Color::Gray,
+            foreground: Color::Reset,
             background: Color::Reset,
             focused_foreground: Color::Black,
-            focused_background: Color::Reset,
+            focused_background: Color::Cyan,
             hovered_foreground: Color::Black,
-            hovered_background: Color::DarkGray,
+            hovered_background: Color::LightCyan,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
         }

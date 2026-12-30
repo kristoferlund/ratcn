@@ -81,7 +81,7 @@ impl CheckboxStyle {
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
-            foreground: Color::Gray,
+            foreground: Color::Reset,
             focused_foreground: Color::Black,
             focused_background: Color::Cyan,
             hovered_foreground: Color::Black,

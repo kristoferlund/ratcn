@@ -90,7 +90,7 @@ impl ListStyle {
             foreground: Color::Reset,
             background: Color::Reset,
             focused_background: Color::Reset,
-            hovered_background: Color::DarkGray,
+            hovered_background: Color::Reset,
             selected_foreground: Color::Reset,
             focused_foreground: Color::Reset,
             focused_row_background: Color::Cyan,
