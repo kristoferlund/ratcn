@@ -659,6 +659,11 @@ impl<T, S, M> Tree<T, S, M> {
     /// branches however it likes, such as a set of keys: folding a branch then
     /// keeps the expansion inside it. `on_change` is called with the branch and
     /// whether it should now be open.
+    ///
+    /// A click can toggle a branch without a preceding pointer-move event. When
+    /// [`item_focus`](Self::item_focus) is also bound, the update handling this
+    /// message should store the branch as the cursor too, or a tree the wheel
+    /// has scrolled returns to the old cursor.
     #[must_use]
     pub fn expanded(
         mut self,
@@ -947,8 +952,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
                 let disabled = |i: usize| rows[i].disabled;
                 let current = cursor
                     .as_ref()
-                    .and_then(|v| visible_position(&self.items, &rows, v))
-                    .filter(|&i| !rows[i].disabled);
+                    .and_then(|v| visible_position(&self.items, &rows, v));
                 if let Some(nav) = linear_nav::nav_key_target(
                     *key,
                     Axis::Vertical,
@@ -965,7 +969,8 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
                 if key.modifiers.any() {
                     return EventResult::Ignored;
                 }
-                let Some(i) = current else {
+                // A cursor on a disabled row can leave it, but not act on it.
+                let Some(i) = current.filter(|&i| !rows[i].disabled) else {
                     return EventResult::Ignored;
                 };
                 let row = &rows[i];
@@ -1097,6 +1102,44 @@ mod tests {
         d.render(&(), draw);
         assert!(d.row(1).contains("file3"));
         assert_eq!(d.event(wheel(), &()), EventResult::Ignored);
+    }
+
+    // An app can disable the row under the cursor at any time. The keys must
+    // go on from there, as List's do, not send the user back to the top.
+    #[test]
+    fn a_cursor_on_a_disabled_row_moves_on_from_it() {
+        let mut d = Driver::new(12, 10);
+        d.render(&5, |c| {
+            let rows = (0..10).map(|i| {
+                // A cursor inside the disabled branch acts from it too.
+                TreeItem::new(i, "row")
+                    .disabled(i == 5)
+                    .children([TreeItem::new(i + 50, "in")])
+            });
+            let tree = Tree::new(rows)
+                .item_focus(|s: &u8| Some(*s), Msg::Focus)
+                .expanded(|_, _| false, Msg::Open)
+                .selection(|_| None, Msg::Pick);
+            c.component("t", tree, c.area());
+        });
+        for cursor in [5, 55] {
+            for (code, to) in [
+                (KeyCode::Down, 6),
+                (KeyCode::Up, 4),
+                (KeyCode::PageDown, 9),
+                (KeyCode::Home, 0),
+                (KeyCode::End, 9),
+            ] {
+                assert_eq!(
+                    d.event(key(code), &cursor),
+                    EventResult::Emit(Msg::Focus(to)),
+                    "{code:?} from {cursor}"
+                );
+            }
+            for code in [KeyCode::Enter, KeyCode::Char(' '), KeyCode::Right] {
+                assert_eq!(d.event(key(code), &cursor), EventResult::Ignored);
+            }
+        }
     }
 
     fn tree() -> Tree<u8, State, Msg> {

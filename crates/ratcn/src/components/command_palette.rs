@@ -590,8 +590,9 @@ type FocusBinding<T, S, M> = (Box<dyn Fn(&S) -> Option<T>>, Box<dyn Fn(T) -> M>)
 type StyleFn = Box<dyn Fn(&Theme) -> CommandPaletteStyle>;
 
 /// An inline or modal command search. Bind the query, item focus and action.
-/// While the focused command is not an enabled match, the first enabled match
-/// is highlighted and Enter runs it. An empty result set remains editable.
+/// While the focused command is not an enabled match, or the query text has
+/// changed since it was chosen, the first enabled match is highlighted and
+/// Enter runs it. An empty result set remains editable.
 /// The host opens and closes the palette.
 ///
 /// ```
@@ -627,6 +628,8 @@ pub struct CommandPalette<T, S, M> {
     // replaces the results with a different set of the same length.
     visible: Vec<ListItem<Option<Arc<T>>>>,
     declared_query: String,
+    // The bound command as declared, or `None` once the query outdates it.
+    declared_focus: Option<T>,
     hits: Arc<[usize]>,
     // As in Input, a rendered editor knows its horizontal scroll offset.
     painted: Option<(u64, Editor<'static>)>,
@@ -665,6 +668,7 @@ impl<T, S, M> CommandPalette<T, S, M> {
             filter: true,
             visible: Vec::new(),
             declared_query: String::new(),
+            declared_focus: None,
             hits: Arc::default(),
             painted: None,
             viewport: RowViewport::new(1),
@@ -681,6 +685,10 @@ impl<T, S, M> CommandPalette<T, S, M> {
         self
     }
     /// Bind the highlighted command independently of activation.
+    ///
+    /// The command keeps the highlight while it matches and the query text is
+    /// the one it was chosen under. Editing the text returns the highlight to
+    /// the best match, so the app need not clear the key.
     #[must_use]
     pub fn item_focus(
         mut self,
@@ -783,6 +791,34 @@ impl<T, S, M> CommandPalette<T, S, M> {
 #[derive(Default)]
 struct BackdropPress(bool);
 
+// The bound command and the query text it was chosen under. Hover and arrows
+// bind a command the user may not have meant to keep, so an edit outdates it:
+// otherwise Enter would run it over the best match.
+#[derive(Clone)]
+struct Choice<T> {
+    key: Option<T>,
+    query: String,
+}
+impl<T> Default for Choice<T> {
+    fn default() -> Self {
+        Self {
+            key: None,
+            query: String::new(),
+        }
+    }
+}
+impl<T: PartialEq> Choice<T> {
+    // `key` while it still holds for `query`. A key other than the recorded
+    // one was set by the app since, so it holds.
+    fn live(&self, key: Option<T>, query: &str) -> Option<T> {
+        if self.key != key || self.query == query {
+            key
+        } else {
+            None
+        }
+    }
+}
+
 fn lift<M>(edited: EventResult<InputState>, change: &dyn Fn(InputState) -> M) -> EventResult<M> {
     match edited {
         EventResult::Emit(next) => EventResult::Emit(change(next)),
@@ -813,17 +849,16 @@ impl<T: PartialEq + 'static, S, M> CommandPalette<T, S, M> {
 }
 
 impl<T: Clone + PartialEq + 'static, S, M> CommandPalette<T, S, M> {
+    /// The command Enter runs or a navigation key moves to.
     fn result_key(
         &self,
         key: KeyEvent,
         query: &InputState,
         focus: Option<&T>,
         rows: Rect,
-        move_to: &dyn Fn(T) -> M,
-        run: &dyn Fn(T) -> M,
-    ) -> EventResult<M> {
+    ) -> Option<T> {
         if rows.is_empty() {
-            return EventResult::Consumed;
+            return None;
         }
         let fresh;
         let hits = if query.value() == self.declared_query {
@@ -835,10 +870,7 @@ impl<T: Clone + PartialEq + 'static, S, M> CommandPalette<T, S, M> {
         let current = cursor(&self.items, hits, focus);
         let value = |i: usize| self.items[hits[i]].runnable().cloned();
         if key.code == KeyCode::Enter {
-            return match current.and_then(value) {
-                Some(v) => EventResult::Emit(run(v)),
-                None => EventResult::Consumed,
-            };
+            return current.and_then(value);
         }
         match linear_nav::nav_key_target(
             key,
@@ -848,10 +880,8 @@ impl<T: Clone + PartialEq + 'static, S, M> CommandPalette<T, S, M> {
             usize::from(rows.height),
             |i| self.items[hits[i]].runnable().is_none(),
         ) {
-            Some(NavOutcome::Move(i)) => {
-                value(i).map_or(EventResult::Consumed, |v| EventResult::Emit(move_to(v)))
-            }
-            _ => EventResult::Consumed,
+            Some(NavOutcome::Move(i)) => value(i),
+            _ => None,
         }
     }
 
@@ -895,8 +925,16 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
         let query = self.query.as_ref().map(|(read, _)| read(state));
         self.declared_query = query.map_or("", InputState::value).to_owned();
         self.hits = matches(&self.items, &self.declared_query, self.filter).into();
-        let value = self.focus.as_ref().and_then(|(read, _)| read(state));
-        let current = cursor(&self.items, &self.hits, value.as_ref());
+        let key = self.focus.as_ref().and_then(|(read, _)| read(state));
+        let choice = ctx.transient::<Choice<T>>();
+        if choice.key != key {
+            *choice = Choice {
+                key: key.clone(),
+                query: self.declared_query.clone(),
+            };
+        }
+        self.declared_focus = choice.live(key, &self.declared_query);
+        let current = cursor(&self.items, &self.hits, self.declared_focus.as_ref());
         self.visible = self
             .hits
             .iter()
@@ -926,7 +964,6 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
             empty = InputState::default();
             &empty
         };
-        let value = self.focus.as_ref().and_then(|(read, _)| read(state));
         let area = self.panel(ctx.area());
         let (field, rows) = parts(area);
         let hover = ctx.hover_position().filter(|p| area.contains(*p));
@@ -934,7 +971,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
             .hits(Arc::clone(&self.hits))
             .first_item(self.viewport.painted_offset())
             .filter(self.filter)
-            .focused_item(value.as_ref())
+            .focused_item(self.declared_focus.as_ref())
             .focused(ctx.focused())
             .hovered(self.active() && !self.modal() && hover.is_some())
             .placeholder(&self.placeholder)
@@ -978,7 +1015,16 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
             return EventResult::Ignored;
         }
         let query = read(state);
-        let focus = focused(state);
+        let focus = ctx
+            .transient::<Choice<T>>()
+            .live(focused(state), query.value());
+        let choose = |v: T, ctx: &mut EventCtx<'_>| {
+            *ctx.transient() = Choice {
+                key: Some(v.clone()),
+                query: query.value().to_owned(),
+            };
+            EventResult::Emit(move_to(v))
+        };
         let area = self.panel(ctx.area());
         let (field, rows) = parts(area);
         match event {
@@ -1018,9 +1064,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
                         }
                     }
                     MouseKind::Moved => match value {
-                        Some(v) if Some(v) != focus.as_ref() => {
-                            EventResult::Emit(move_to(v.clone()))
-                        }
+                        Some(v) if Some(v) != focus.as_ref() => choose(v.clone(), ctx),
                         _ => EventResult::Ignored,
                     },
                     MouseKind::Click(MouseButton::Left) if PressedItem::releases_on(ctx, value) => {
@@ -1031,7 +1075,11 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
             }
             _ if field.is_empty() => EventResult::Ignored,
             Event::Key(key) if is_result_key(*key) => {
-                self.result_key(*key, query, focus.as_ref(), rows, &**move_to, &**run)
+                match self.result_key(*key, query, focus.as_ref(), rows) {
+                    Some(v) if key.code == KeyCode::Enter => EventResult::Emit(run(v)),
+                    Some(v) => choose(v, ctx),
+                    None => EventResult::Consumed,
+                }
             }
             _ => {
                 let edited =
@@ -1181,6 +1229,68 @@ mod tests {
             d.event(key(KeyCode::Enter), &s),
             EventResult::Emit(Msg::Run(3))
         ));
+    }
+
+    // An arrow key or a resting mouse binds a command. Typing after that asks
+    // for the best match, so Enter must not run the earlier one just because
+    // it matches too, whether or not a frame was drawn in between.
+    #[test]
+    fn editing_the_query_returns_the_highlight_to_the_best_match() {
+        let choose = [key(KeyCode::Down), mouse(MouseKind::Moved, 4, 5)];
+        for (event, redraw) in choose
+            .into_iter()
+            .flat_map(|e| [(e.clone(), false), (e, true)])
+        {
+            let mut d = Driver::new(25, 9);
+            let mut s = State::default();
+            d.render(&s, draw);
+            let EventResult::Emit(Msg::Focus(id)) = d.event(event, &s) else {
+                panic!("focus");
+            };
+            assert_eq!(id, 3);
+            s.focus = Some(id);
+            // Before the edit, the chosen command is what Enter runs.
+            assert!(matches!(
+                d.event(key(KeyCode::Enter), &s),
+                EventResult::Emit(Msg::Run(3))
+            ));
+            for ch in "inv".chars() {
+                let EventResult::Emit(Msg::Query(query)) = d.event(key(KeyCode::Char(ch)), &s)
+                else {
+                    panic!("query");
+                };
+                s.query = query;
+                if redraw {
+                    d.render(&s, draw);
+                }
+            }
+            assert!(matches!(
+                d.event(key(KeyCode::Enter), &s),
+                EventResult::Emit(Msg::Run(4))
+            ));
+            d.render(&s, draw);
+            assert!(d.row(4).contains("Invoice report") && highlighted(&d, 4));
+            // Choosing the same command again, under the new text, holds.
+            assert!(matches!(
+                d.event(key(KeyCode::Down), &s),
+                EventResult::Emit(Msg::Focus(3))
+            ));
+            assert!(matches!(
+                d.event(key(KeyCode::Enter), &s),
+                EventResult::Emit(Msg::Run(3))
+            ));
+            d.render(&s, draw);
+            assert!(d.row(5).contains("New invoice") && highlighted(&d, 5));
+            // Moving the caret leaves the text, and so the choice, alone.
+            let EventResult::Emit(Msg::Query(query)) = d.event(key(KeyCode::Left), &s) else {
+                panic!("caret");
+            };
+            s.query = query;
+            assert!(matches!(
+                d.event(key(KeyCode::Enter), &s),
+                EventResult::Emit(Msg::Run(3))
+            ));
+        }
     }
 
     #[test]

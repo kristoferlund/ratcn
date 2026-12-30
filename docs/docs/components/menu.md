@@ -159,7 +159,7 @@ Replace `.themed(...)` with `.style(...)` to supply exact colors.
 | `Esc` | Close the menu |
 | `Tab` `Shift+Tab` | Close the menu; the next press moves focus |
 | Click the trigger | Open or close the menu |
-| Pointer motion | Move the cursor; open a submenu when the columns can stay in place |
+| Pointer motion | Move the cursor; open a submenu when the columns can stay in place and it would not cover the pointer |
 | Click | Enter the submenu or run the action under the pointer |
 | Click a column's title | Return to its parent |
 | Wheel | Scroll the column under the pointer, leaving the cursor |
