@@ -10,7 +10,7 @@ use ratatui::{
 
 use crate::button_shape::{BOTTOM_CAP, TOP_CAP, cap_row, filled_middle, label_style, shape_width};
 use crate::color::{
-    DISABLED_DIM, FOCUS_SHIFT, HOVER_SHIFT, away_from, dim, ghost_fills, nearest_to,
+    DISABLED_DIM, FOCUS_SHIFT, HOVER_SHIFT, away_from, blendable, dim, ghost_fills, nearest_to,
 };
 use crate::geometry::fixed_height;
 use crate::runtime::{
@@ -161,6 +161,9 @@ impl ButtonStyle {
         // terms, which is why the direction comes from the background.
         let pressed = nearest_to(theme.background);
         let raised = away_from(theme.background);
+        // Off a loud fill, a disabled label dims as a list row does.
+        let backdrop = blendable(theme.background, theme.surface);
+        let faded = dim(theme.muted_foreground, backdrop, DISABLED_DIM);
         match variant {
             ButtonVariant::Default => Self::filled(
                 theme.primary,
@@ -169,13 +172,19 @@ impl ButtonStyle {
                 dim(theme.primary, pressed, HOVER_SHIFT),
                 theme,
             ),
-            ButtonVariant::Secondary => Self::filled(
-                theme.secondary,
-                theme.secondary_foreground,
-                dim(theme.secondary, raised, FOCUS_SHIFT),
-                dim(theme.secondary, raised, HOVER_SHIFT),
-                theme,
-            ),
+            ButtonVariant::Secondary => Self {
+                // A quiet fill has no hue to keep, so disabled it is the same
+                // dimmed well as every other disabled control.
+                disabled_foreground: faded,
+                disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
+                ..Self::filled(
+                    theme.secondary,
+                    theme.secondary_foreground,
+                    dim(theme.secondary, raised, FOCUS_SHIFT),
+                    dim(theme.secondary, raised, HOVER_SHIFT),
+                    theme,
+                )
+            },
             ButtonVariant::Destructive => Self::filled(
                 theme.destructive,
                 theme.destructive_foreground,
@@ -193,7 +202,7 @@ impl ButtonStyle {
                 hovered_foreground: theme.foreground,
                 hovered_background: Color::Reset,
                 hovered_border: Some(dim(theme.primary, pressed, HOVER_SHIFT)),
-                disabled_foreground: theme.muted_foreground,
+                disabled_foreground: faded,
                 disabled_background: Color::Reset,
                 disabled_border: Some(theme.border),
                 border_style: BorderStyle::Single,
@@ -211,7 +220,7 @@ impl ButtonStyle {
                     hovered_foreground: theme.foreground,
                     hovered_background,
                     hovered_border: None,
-                    disabled_foreground: theme.muted_foreground,
+                    disabled_foreground: faded,
                     disabled_background: Color::Reset,
                     disabled_border: None,
                     border_style: BorderStyle::Single,
@@ -228,7 +237,8 @@ impl ButtonStyle {
         theme: &Theme,
     ) -> Self {
         // Disabled keeps the variant's hue, dimmed toward the surface, so a
-        // disabled destructive button still reads as destructive.
+        // disabled destructive button still reads as destructive. The label
+        // stays muted: dimmed too, it would vanish into the dimmed fill.
         let disabled_background = dim(background, theme.surface, DISABLED_DIM);
         Self {
             foreground,

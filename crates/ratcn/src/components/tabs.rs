@@ -10,7 +10,7 @@ use ratatui::{
 
 use crate::Theme;
 use crate::button_shape::{BOTTOM_CAP, TOP_CAP, cap_row, filled_middle, label_style, shape_width};
-use crate::color::{DISABLED_DIM, FOCUS_SHIFT, HOVER_SHIFT, away_from, dim, nearest_to};
+use crate::color::{DISABLED_DIM, FOCUS_SHIFT, HOVER_SHIFT, away_from, blendable, dim, nearest_to};
 use crate::geometry::fixed_height;
 use crate::linear_nav::{self, Axis};
 use crate::list_core::{self, KeyIntent, PressedItem};
@@ -166,6 +166,7 @@ impl TabsStyle {
     pub fn from_theme(theme: &Theme) -> Self {
         let pressed = nearest_to(theme.background);
         let raised = away_from(theme.background);
+        let backdrop = blendable(theme.background, theme.surface);
         Self {
             foreground: theme.secondary_foreground,
             background: theme.secondary,
@@ -179,8 +180,11 @@ impl TabsStyle {
             selected_focused_background: dim(theme.primary, pressed, FOCUS_SHIFT),
             selected_hovered_foreground: theme.primary_foreground,
             selected_hovered_background: dim(theme.primary, pressed, HOVER_SHIFT),
-            disabled_foreground: theme.muted_foreground,
-            disabled_background: dim(theme.secondary, theme.surface, DISABLED_DIM),
+            // A quiet tab dims into the well every disabled control does; the
+            // selected one keeps its hue, and its label stays muted, since
+            // dimmed too it would vanish into the dimmed fill.
+            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
+            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
             selected_disabled_foreground: theme.muted_foreground,
             selected_disabled_background: dim(theme.primary, theme.surface, DISABLED_DIM),
         }
@@ -2830,11 +2834,11 @@ a: #171717 on #E5E5E5 NONE
 b: Reset on Reset NONE
 c: #FAFAFA on #333333 NONE
 d: #FAFAFA on #404040 NONE
-e: #A1A1A1 on #1C1C1C NONE
+e: #565656 on #151515 NONE
 f: #E5E5E5 on Reset NONE
 g: #333333 on Reset NONE
 h: #404040 on Reset NONE
-i: #1C1C1C on Reset NONE
+i: #151515 on Reset NONE
 j: #FAFAFA on Reset NONE
 k: #D7D7D7 on Reset NONE
 l: #893B3D on Reset NONE

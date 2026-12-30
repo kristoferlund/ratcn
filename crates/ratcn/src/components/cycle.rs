@@ -29,7 +29,7 @@ use ratatui::{
 use crate::{
     Theme,
     button_shape::filled_middle,
-    color::{FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, away_from, dim},
+    color::{DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, away_from, blendable, dim},
     linear_nav::{Axis, step_key},
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, KeyEvent, MeasuredComponent,
@@ -42,11 +42,11 @@ use crate::{
 /// The default markers either side of the value: they say "this cycles".
 const DEFAULT_MARKERS: (&str, &str) = ("<", ">");
 
-/// A cycle's colors, sharing the List's three background states.
+/// A cycle's colors, sharing the List's background states.
 ///
 /// At rest [`foreground`](Self::foreground) sits on
 /// [`background`](Self::background). Hover and focus use the corresponding
-/// List backgrounds, with hover beating focus. Disabled mutes the text.
+/// List backgrounds, with hover beating focus. Disabled dims both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CycleStyle {
     /// Value color at rest.
@@ -63,6 +63,8 @@ pub struct CycleStyle {
     pub hovered_background: Color,
     /// Value color while disabled.
     pub disabled_foreground: Color,
+    /// Background while disabled.
+    pub disabled_background: Color,
 }
 
 impl CycleStyle {
@@ -78,6 +80,7 @@ impl CycleStyle {
             hovered_foreground: Color::Black,
             hovered_background: Color::DarkGray,
             disabled_foreground: Color::DarkGray,
+            disabled_background: Color::Reset,
         }
     }
 
@@ -86,6 +89,7 @@ impl CycleStyle {
     /// hover — with the value keeping the theme's foreground on them.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
+        let backdrop = blendable(theme.background, theme.surface);
         let away = away_from(theme.background);
         Self {
             foreground: theme.muted_foreground,
@@ -94,7 +98,8 @@ impl CycleStyle {
             focused_background: dim(theme.field, away, FIELD_FOCUS_SHIFT),
             hovered_foreground: theme.foreground,
             hovered_background: dim(theme.field, away, FIELD_HOVER_SHIFT),
-            disabled_foreground: theme.muted_foreground,
+            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
+            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
         }
     }
 
@@ -102,7 +107,9 @@ impl CycleStyle {
     /// hover, which wins over focus, which wins over rest.
     fn resolve(self, focused: bool, hovered: bool, disabled: bool) -> Style {
         if disabled {
-            Style::default().fg(self.disabled_foreground)
+            Style::default()
+                .fg(self.disabled_foreground)
+                .bg(self.disabled_background)
         } else if hovered {
             Style::default()
                 .fg(self.hovered_foreground)
@@ -865,13 +872,14 @@ mod tests {
                     focused_background: list.focused_background,
                     hovered_foreground: theme.foreground,
                     hovered_background: list.hovered_background,
-                    disabled_foreground: theme.muted_foreground,
+                    disabled_foreground: list.disabled_foreground,
+                    disabled_background: list.disabled_background,
                 }
             );
         }
     }
 
-    /// Disabled is the loudest state: no events, no traversal, no fill.
+    /// Disabled is the loudest state: no events, no traversal.
     #[test]
     fn a_disabled_cycle_is_inert() {
         let mut driver = driver();

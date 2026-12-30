@@ -55,7 +55,7 @@ pub const ROW_FOCUS_SHIFT: u16 = 15;
 /// A disabled control blends this far toward the layer behind it — low enough
 /// that the variant's hue still reads.
 ///
-/// Which layer is the caller's: a button dims toward the surface, so a disabled
+/// Which layer is the caller's: a loud fill dims toward the surface, so a disabled
 /// destructive button stays red-ish, while a well and its text dim toward the
 /// background, because a well already sits one tone off the background and
 /// dimming it toward the surface would move it nowhere.
