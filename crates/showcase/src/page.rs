@@ -13,11 +13,7 @@ use ratatui::{
     text::{Line, Text},
     widgets::{Block, Paragraph},
 };
-use ratcn::{
-    Button, ButtonSize, ScrollArea,
-    geometry::wrapped_height,
-    runtime::{DeclareCtx, FocusState},
-};
+use ratcn::{Button, ButtonSize, ScrollArea, geometry::wrapped_height, runtime::DeclareCtx};
 use tui_big_text::{BigText, PixelSize};
 
 use crate::{
@@ -30,11 +26,7 @@ use crate::{
 /// The scroll area's child id. Nothing focuses the page by name: focus landing
 /// inside it would be revealed, and a landing page that opens scrolled to its
 /// own middle reads as broken. Tab reaches it, and the wheel needs no focus.
-const ID: &str = "page";
-
-/// The hero buttons' child ids, in declaration order. [`Layout::reveal`]
-/// matches focus against them, so the ids and the rects stay one list.
-const BUTTON_IDS: [&str; 2] = ["getting-started", "demos"];
+pub const ID: &str = "page";
 
 /// The site's 620-pixel lede column, at the hero column's 12-pixel cell.
 const LEDE_WIDTH: u16 = 52;
@@ -180,27 +172,6 @@ pub fn layout(body: Rect, offset: u16) -> Layout {
     }
 }
 
-impl Layout {
-    /// Synchronize external preview windowing with ScrollArea's focus reveal,
-    /// which does not emit the effective offset to the app.
-    #[must_use]
-    pub fn reveal(&self, focus: &FocusState) -> Option<u16> {
-        let button = BUTTON_IDS
-            .iter()
-            .zip(self.buttons)
-            .find_map(|(id, rect)| focus.contains_path([ID, id]).then_some(rect))?;
-        // The area's own rule, and minimal in both directions like it.
-        let next = if button.y < self.scroll.offset {
-            button.y
-        } else if button.bottom() > self.scroll.offset.saturating_add(self.scroll.viewport) {
-            button.bottom().saturating_sub(self.scroll.viewport)
-        } else {
-            self.scroll.offset
-        };
-        self.scroll.moved_to(next)
-    }
-}
-
 /// Declare the page over `body`. `live` says the embedded demo has the input,
 /// which is what the preview window's frame tells the user.
 pub fn declare(ctx: &mut DeclareCtx<'_, AppState, Msg>, body: Rect, page: Layout, live: bool) {
@@ -243,14 +214,14 @@ fn content(ctx: &mut DeclareCtx<'_, AppState, Msg>, page: Layout, live: bool) {
     );
 
     ctx.component(
-        BUTTON_IDS[0],
+        "getting-started",
         Button::new(GET_STARTED)
             .size(ButtonSize::Large)
             .on_press(|| Msg::Navigate(View::GettingStarted)),
         place(page.buttons[0], origin),
     );
     ctx.component(
-        BUTTON_IDS[1],
+        "demos",
         Button::new(DEMOS)
             .outline()
             .size(ButtonSize::Large)
@@ -389,19 +360,6 @@ mod tests {
     /// content, in cells.
     const VIEWPORT_CELLS: u32 = 262_144;
 
-    /// A layout with the scrolling numbers a test wants, and the blocks a real
-    /// measurement gives.
-    fn scrolling(offset: u16, viewport: u16, content: u16) -> Layout {
-        Layout {
-            scroll: Scroll {
-                content,
-                viewport,
-                offset,
-            },
-            ..layout(Rect::new(0, 0, 80, viewport), offset)
-        }
-    }
-
     /// Rows of `buffer` that have anything painted on them.
     fn painted_rows(buffer: &Buffer) -> u16 {
         (0..buffer.area.height)
@@ -507,61 +465,6 @@ mod tests {
             placement(Rect::new(4, 40_000, 30, 10), 50_000, 20, 50_000),
             Some((Rect::new(4, 40_000, 30, 10), 0)),
             "subtract logical scroll before projecting into screen coordinates"
-        );
-    }
-
-    /// The app reveals its own hero buttons so the scroll area never takes a
-    /// hold it does not report — which would draw the page and the demo at two
-    /// different offsets. Minimal in both directions, like the area's own.
-    #[test]
-    fn a_focused_hero_button_is_revealed_by_the_smallest_scroll_that_shows_it() {
-        // A ten-row viewport over forty rows, with a three-row button at rows
-        // 20..23.
-        let button = Rect::new(0, 20, 30, 3);
-        let page = |offset| Layout {
-            buttons: [button, Rect::new(0, 34, 10, 3)],
-            ..scrolling(offset, 10, 40)
-        };
-        let focus = |id| FocusState::intent([ID, id]);
-
-        assert_eq!(
-            page(0).reveal(&focus(BUTTON_IDS[0])),
-            Some(13),
-            "a button below the viewport comes to its bottom edge, no further"
-        );
-        assert_eq!(
-            page(25).reveal(&focus(BUTTON_IDS[0])),
-            Some(20),
-            "a button above it comes to its top edge"
-        );
-        assert_eq!(
-            page(15).reveal(&focus(BUTTON_IDS[0])),
-            None,
-            "a button already in view moves nothing"
-        );
-        assert_eq!(
-            page(0).reveal(&focus(BUTTON_IDS[1])),
-            Some(27),
-            "the second button comes to the bottom edge on its own account"
-        );
-        assert_eq!(
-            Layout {
-                buttons: [button, Rect::new(0, 38, 10, 3)],
-                ..scrolling(0, 10, 40)
-            }
-            .reveal(&focus(BUTTON_IDS[1])),
-            Some(30),
-            "and a reveal never asks for more scroll than the page has"
-        );
-        assert_eq!(
-            page(0).reveal(&FocusState::intent(["home"])),
-            None,
-            "focus on the chrome is not the page's to reveal"
-        );
-        assert_eq!(
-            page(0).reveal(&FocusState::default()),
-            None,
-            "and neither is unresolved focus"
         );
     }
 }
