@@ -1200,22 +1200,39 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> PanelColumn<T, S, M
             ctx.component("actions", self, ctx.area());
         });
     }
-    fn hover(&self, item: &MenuItem<T>, panel: &MenuPanel<'_, T>) -> EventResult<M> {
+    // Whether the submenu `open` adds to this column would show under `pos`.
+    fn submenu_covers(&self, open: &MenuPanel<'_, T>, pos: Position) -> bool {
+        let depth = self.depth + 1;
+        let (Some(level), Some(next)) = (open.levels.get(self.depth), open.levels.get(depth))
+        else {
+            return false;
+        };
+        let mut here = Column::new(self.area, level, self.depth, false);
+        here.offset = self.offset;
+        here.leftward = self.leftward;
+        here.submenu(next, depth, self.bounds, true)
+            .area
+            .contains(pos)
+    }
+    fn hover(&self, item: &MenuItem<T>, panel: &MenuPanel<'_, T>, pos: Position) -> EventResult<M> {
         let current = |l: &Level<'_, T>| l.items[l.current].value == item.value;
         if panel.levels[..panel.levels.len() - 1].iter().any(current) {
             return EventResult::Consumed;
         }
-        // Never replace the hovered column under a stationary pointer on a
-        // narrow terminal. There a click or Right enters the child instead.
+        // Never replace or cover the hovered row under a stationary pointer:
+        // the next click would run a child. There a click or Right enters the
+        // child instead.
         if let Some(child) = item
             .children
             .as_ref()
             .and_then(|items| items.iter().find(|c| c.enabled()))
         {
-            // Open only if the shown columns, and so this one, stay put.
+            // Open only if the shown columns, and so this one, stay put and
+            // the submenu leaves the pointer on the hovered row.
             let first = |p: &MenuPanel<'_, T>| p.fit(self.bounds.width).0;
             let child_key = value_of(child);
-            if first(&MenuPanel::new(&self.items, Some(&child_key))) == first(panel) {
+            let open = MenuPanel::new(&self.items, Some(&child_key));
+            if first(&open) == first(panel) && !self.submenu_covers(&open, pos) {
                 return EventResult::Emit((self.change)(child_key));
             }
         }
@@ -1230,6 +1247,10 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
     for PanelColumn<T, S, M>
 {
     fn declare(&mut self, ctx: &mut DeclareCtx<'_, S, M>) {
+        // The popup declares in screen coordinates; the area it was laid out
+        // with may be in a scrolled viewport's.
+        self.area = ctx.area();
+        self.bounds = ctx.frame_area();
         let items = Rc::clone(&self.items);
         let panel = MenuPanel::new(&items, (self.read)(ctx.state()).as_ref());
         let levels = &panel.levels;
@@ -1319,12 +1340,13 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
             }
             return EventResult::Consumed;
         }
-        let hit = col.hit(Position::new(m.column, m.row));
+        let pos = Position::new(m.column, m.row);
+        let hit = col.hit(pos);
         let target = hit.map(|(i, back)| (i.value.clone(), back));
         match m.kind {
             MouseKind::Moved => {
                 if let Some((item, false)) = hit {
-                    return self.hover(item, &panel);
+                    return self.hover(item, &panel, pos);
                 }
             }
             MouseKind::Down(MouseButton::Left) => PressedItem::press(ctx, target),
@@ -1602,6 +1624,75 @@ mod tests {
                 _ => EventResult::Ignored,
             }
         }
+    }
+
+    // A scrolled viewport lays its content out in coordinates of its own,
+    // while a popup paints and takes the pointer in the screen's.
+    #[test]
+    fn a_menu_in_a_scrolled_viewport_opens_at_its_trigger_and_takes_clicks() {
+        let mut d = Driver::new(60, 14);
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+            let content = crate::ScrollArea::new(60)
+                .scroll(|_: &State| 10, |_| Msg::Open(false))
+                .content(|c| {
+                    let trigger = Rect::new(2, c.area().y + 12, 10, 1);
+                    c.component("menu", bind(Menu::new("More", entries())), trigger);
+                });
+            c.component("scroll", content, c.area());
+        };
+        let left = MouseButton::Left;
+        // The trigger shows on row 2, so its first item belongs on row 4.
+        for (state, column, row, label, run) in
+            [(open(6), 4, 6, "Print", 6), (open(4), 31, 5, "Email", 4)]
+        {
+            d.render(&state, draw);
+            assert!(d.row(2).contains("More"));
+            assert!(d.row(4).contains("File"), "{:?}", d.row(4));
+            assert!(d.row(row).contains(label), "{:?}", d.row(row));
+            d.event(mouse(MouseKind::Down(left), column, row), &state);
+            assert_eq!(
+                d.event(mouse(MouseKind::Up(left), column, row), &state),
+                EventResult::Emit(Msg::Run(run))
+            );
+        }
+    }
+
+    // A submenu that fits on neither side is pushed over its parent. Opening
+    // it under the pointer would turn a click on the parent into a click on
+    // whatever child landed there.
+    #[test]
+    fn hover_does_not_open_a_submenu_over_the_pointer() {
+        let mut d = Driver::new(60, 8);
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+            let long = MenuItem::new(3, "a long name ".repeat(2));
+            let menu = Menu::new(
+                "File",
+                [
+                    MenuItem::new(1, "New"),
+                    MenuItem::new(2, "Recent").submenu([long]),
+                ],
+            );
+            c.component("menu", bind(menu), Rect::new(22, 0, 8, 1));
+        };
+        let left = MouseButton::Left;
+        // Open, the submenu starts at column 30, over the end of its parent.
+        d.render(&open(3), draw);
+        assert_eq!(d.cell(30, 2).symbol(), "╭");
+        d.render(&open(1), draw);
+        // Left of that, hovering opens it; under it, only the cursor moves.
+        for (column, to) in [(24, 3), (32, 2)] {
+            assert_eq!(
+                d.event(mouse(MouseKind::Moved, column, 3), &open(1)),
+                EventResult::Emit(Msg::Focus(to))
+            );
+        }
+        // A click there then enters the submenu rather than running its child.
+        d.render(&open(2), draw);
+        d.event(mouse(MouseKind::Down(left), 32, 3), &open(2));
+        assert_eq!(
+            d.event(mouse(MouseKind::Up(left), 32, 3), &open(2)),
+            EventResult::Emit(Msg::Focus(3))
+        );
     }
 
     #[test]
