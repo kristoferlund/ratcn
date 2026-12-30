@@ -1022,8 +1022,8 @@ impl Hues {
 mod tests {
     use super::*;
     use crate::{
-        ButtonStyle, ButtonVariant, DialogStyle, ListStyle, MenuStyle, SelectStyle, TableStyle,
-        TabsStyle, ToasterStyle, TreeStyle,
+        ButtonStyle, ButtonVariant, CommandPaletteStyle, DialogStyle, InputStyle, ListStyle,
+        MenuStyle, SelectStyle, SliderStyle, TableStyle, TabsStyle, ToasterStyle, TreeStyle,
     };
 
     /// A backdrop the crate cannot measure scores a ratio no floor accepts, so
@@ -1106,6 +1106,8 @@ mod tests {
         check_menu_tracks_the_select(theme);
         check_table_tracks_the_list(theme);
         check_tree_tracks_the_list(theme);
+        check_palette_tracks_the_list(theme);
+        check_slider_tracks_the_list(theme);
         check_muted_recedes(theme);
         check_accents_are_distinct(theme);
         check_cursor_is_visible(theme);
@@ -2211,6 +2213,71 @@ mod tests {
                 theme.name
             );
         }
+    }
+
+    /// A palette's results are a list and its prompt is an input: every role
+    /// it shares with either is the same color.
+    fn check_palette_tracks_the_list(theme: &Theme) {
+        let list = ListStyle::from_theme(theme);
+        let input = InputStyle::from_theme(theme);
+        let palette = CommandPaletteStyle::from_theme(theme);
+        for (role, left, right) in [
+            ("well at rest", palette.background, list.background),
+            (
+                "focused well",
+                palette.focused_background,
+                list.focused_background,
+            ),
+            (
+                "hovered well",
+                palette.hovered_background,
+                list.hovered_background,
+            ),
+            (
+                "cursor row",
+                palette.focused_row_background,
+                list.focused_row_background,
+            ),
+            (
+                "disabled well",
+                palette.disabled_background,
+                list.disabled_background,
+            ),
+            (
+                "disabled text",
+                palette.disabled_foreground,
+                list.disabled_foreground,
+            ),
+            ("caret", palette.cursor_background, input.cursor_background),
+            (
+                "caret text",
+                palette.cursor_foreground,
+                input.cursor_foreground,
+            ),
+            (
+                "selected text",
+                palette.selection_foreground,
+                input.selection_foreground,
+            ),
+            (
+                "selection",
+                palette.selection_background,
+                input.selection_background,
+            ),
+            ("border", palette.border, input.border),
+        ] {
+            assert_eq!(left, right, "{}: a palette's {role} differs", theme.name);
+        }
+    }
+
+    /// A disabled slider fades like a disabled list row.
+    fn check_slider_tracks_the_list(theme: &Theme) {
+        assert_eq!(
+            SliderStyle::from_theme(theme).disabled_foreground,
+            ListStyle::from_theme(theme).disabled_foreground,
+            "{}: a disabled slider is not a disabled list row",
+            theme.name
+        );
     }
 
     /// A table beside a list reads as one family: every role the two share is

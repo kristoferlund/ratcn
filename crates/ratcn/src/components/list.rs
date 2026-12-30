@@ -91,7 +91,7 @@ impl ListStyle {
             background: Color::Reset,
             focused_background: Color::Reset,
             hovered_background: Color::DarkGray,
-            selected_foreground: Color::Black,
+            selected_foreground: Color::Reset,
             focused_foreground: Color::Reset,
             focused_row_background: Color::Cyan,
             selected_focused_foreground: Color::Black,
@@ -1079,6 +1079,17 @@ mod tests {
     use super::*;
     use crate::runtime::{ChildId, KeyCode, Ratcn};
     use crate::test_support::{Driver, key, key_with, mouse};
+
+    // An unthemed widget keeps the terminal's own background under a selected
+    // row, so its text must use the terminal's foreground too: a fixed black
+    // vanishes on a dark terminal.
+    #[test]
+    fn fallback_selected_row_reads_on_any_terminal_background() {
+        let style = ListStyle::fallback();
+        let row = style.resolve_row(false, true, false, style.background);
+        assert_eq!(row.fg, Some(Color::Reset));
+        assert_eq!(row.bg, Some(Color::Reset));
+    }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Task {

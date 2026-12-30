@@ -166,6 +166,16 @@ impl<T: Clone + PartialEq> WheelHold<T> {
         viewport.record_painted_offset(offset);
         viewport.declared_requested = requested;
     }
+
+    /// Move the settled view to `offset` unless the wheel holds it, to show
+    /// context beside the cursor, such as a group heading directly above it.
+    /// The caller keeps the cursor within the view.
+    pub const fn reveal(&mut self, offset: usize, viewport: &mut RowViewport) {
+        if self.held.is_none() {
+            self.offset = offset;
+            viewport.record_painted_offset(offset);
+        }
+    }
 }
 
 impl<T: Clone + PartialEq + 'static> WheelHold<T> {
