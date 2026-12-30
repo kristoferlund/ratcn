@@ -78,7 +78,8 @@ filled.cursor(); // (1, 11): the line, then the character within it
 
 `TextAreaState::new` splits lines at any line ending, keeps tabs, and drops
 every other control character, as a paste does. To clear or replace the text,
-assign a new state. There is no `PartialEq`, so compare `.value()`.
+assign a new state. There is no `PartialEq`, so compare `.value()`. `Debug`
+prints the cursor and version but not the text; print `.value()` to see it.
 
 ## Submitting
 
@@ -148,6 +149,9 @@ TextArea::new()
         style
     })
 ```
+
+`TextAreaStyle::border_style` picks the line-drawing glyphs of a titled field's
+border, `BorderStyle::Single` by default.
 
 `TextAreaStyle::fallback()` is the no-theme starting point: plain ANSI colors
 that render on any terminal.

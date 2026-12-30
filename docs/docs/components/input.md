@@ -138,6 +138,19 @@ Input::new()
     .mask_char('•')
 ```
 
+`Debug` on an `InputState` leaves the text out, masked or not, so logging your
+messages or state does not write the password down. Ask for the text when you
+want it:
+
+```rust
+println!("{:?}", state.password);        // InputState { cursor: 7, version: 42, .. }
+println!("{:?}", state.email.value());   // "ada@example.com"
+```
+
+This covers the state, not the input it came from: a logged `Event` or
+`KeyEvent` still shows the key typed or the text pasted. So does the `Debug` of
+the editor `state.password.editor()` returns.
+
 ## Invalid and disabled
 
 `.invalid(true)` paints the text, the border, and the title in the theme's
@@ -178,6 +191,9 @@ Input::new()
         style
     })
 ```
+
+`InputStyle::border_style` picks the line-drawing glyphs of a titled field's
+border: `BorderStyle::Single` by default, or `Rounded`, `Double`, or `Heavy`.
 
 `InputStyle::fallback()` is the no-theme starting point: plain ANSI colors that
 render on any terminal.

@@ -71,6 +71,76 @@ fn a_modal_opened_over_no_focus_takes_focus_and_restores_none_on_close() {
     );
 }
 
+/// Stored focus is empty at start-up and again once `ModalState::open` resets
+/// it, so only the runtime knows which control has the keys. The app reads it
+/// right after `render` to draw matching hints in the same frame.
+#[test]
+fn a_status_line_follows_resolved_focus_at_startup_and_into_a_modal() {
+    let mut state = ModalTestState::default();
+    let mut driver = Driver::with(
+        Ratcn::new()
+            .focus(|state: &ModalTestState| &state.focus, ModalTestMsg::Focus)
+            .modals(|state: &ModalTestState| &state.modals),
+        10,
+        2,
+    );
+    let draw = |driver: &mut Driver<ModalTestState, ModalTestMsg>, state: &ModalTestState| {
+        let Driver { terminal, ratcn } = driver;
+        terminal
+            .draw(|frame| {
+                let body = Rect::new(0, 0, 10, 1);
+                ratcn.render(frame, body, state, &Theme::default_dark(), |ctx| {
+                    ctx.scope("editor", body, ScopeOptions::default(), |ctx| {
+                        ctx.component("a", ModalRoute("a"), Rect::new(0, 0, 5, 1));
+                        ctx.component("b", ModalRoute("b"), Rect::new(5, 0, 5, 1));
+                    });
+                    if state.modals.is_open("dialog") {
+                        ctx.modal("dialog", ModalRoute("dialog"), body);
+                    }
+                });
+                let hint = if ratcn.resolved_focus().contains_path(["editor"]) {
+                    "edit keys "
+                } else {
+                    "other keys"
+                };
+                frame.render_widget(hint, Rect::new(0, 1, 10, 1));
+            })
+            .expect("draw");
+    };
+    let enter = Event::Key(KeyEvent::new(KeyCode::Enter));
+
+    draw(&mut driver, &state);
+    assert!(state.focus.path().is_empty());
+    assert_eq!(
+        driver.ratcn.resolved_focus(),
+        &FocusState::intent(["editor", "a"])
+    );
+    assert_eq!(driver.row(1), "edit keys ");
+    assert_eq!(
+        driver.event(enter.clone(), &state),
+        EventResult::Emit(ModalTestMsg::Routed("a"))
+    );
+
+    state.modals.open("dialog", &mut state.focus).expect("open");
+    assert_eq!(
+        driver.ratcn.resolved_focus(),
+        &FocusState::intent(["editor", "a"]),
+        "like modal_is_open, it describes the last frame until the redraw"
+    );
+
+    draw(&mut driver, &state);
+    assert!(state.focus.path().is_empty());
+    assert_eq!(
+        driver.ratcn.resolved_focus(),
+        &FocusState::intent(["dialog"])
+    );
+    assert_eq!(driver.row(1), "other keys");
+    assert_eq!(
+        driver.event(enter, &state),
+        EventResult::Emit(ModalTestMsg::Routed("dialog"))
+    );
+}
+
 struct ModalRoute(&'static str);
 
 impl Component<ModalTestState, ModalTestMsg> for ModalRoute {

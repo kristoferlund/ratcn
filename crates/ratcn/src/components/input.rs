@@ -26,7 +26,7 @@ use ratatui::{
 };
 
 use crate::{
-    Theme,
+    BorderStyle, Theme,
     color::{FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, away_from, dim},
     geometry::fixed_height,
     runtime::{
@@ -75,6 +75,8 @@ pub struct InputStyle {
     pub selection_background: Color,
     /// The border a [`title`](Input::title) draws.
     pub border: Color,
+    /// Which line-drawing characters the border uses. See [`BorderStyle`].
+    pub border_style: BorderStyle,
 }
 
 impl InputStyle {
@@ -96,6 +98,7 @@ impl InputStyle {
             selection_foreground: Color::White,
             selection_background: Color::Blue,
             border: Color::DarkGray,
+            border_style: BorderStyle::Single,
         }
     }
 
@@ -119,6 +122,7 @@ impl InputStyle {
             selection_foreground: theme.primary_foreground,
             selection_background: theme.primary,
             border: theme.border,
+            border_style: BorderStyle::Single,
         }
     }
 
@@ -268,7 +272,6 @@ fn paint_adornment(buf: &mut Buffer, area: Rect, line: &Line, style: Style, disa
 /// selection. Driving the editing is the caller's business, from the editor
 /// [`paint`](Self::paint) hands back; [`Input`] is the field that does it for
 /// you, and paints through this widget.
-#[derive(Debug)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "the four independent states a field paints; none combine into an enum"
@@ -285,6 +288,24 @@ pub struct InputWidget<'a> {
     disabled: bool,
     invalid: bool,
     style: InputStyle,
+}
+
+// The editor is left out: its own `Debug` prints the text.
+impl fmt::Debug for InputWidget<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InputWidget")
+            .field("placeholder", &self.placeholder)
+            .field("prefix", &self.prefix)
+            .field("suffix", &self.suffix)
+            .field("title", &self.title)
+            .field("mask_char", &self.mask_char)
+            .field("focused", &self.focused)
+            .field("hovered", &self.hovered)
+            .field("disabled", &self.disabled)
+            .field("invalid", &self.invalid)
+            .field("style", &self.style)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> InputWidget<'a> {
@@ -356,7 +377,9 @@ impl<'a> InputWidget<'a> {
 
     /// Paint every character as `mask_char`, for a secret. Only the paint
     /// changes: the state keeps the text as typed. A masked field never
-    /// copies or cuts, so the secret cannot leave it that way.
+    /// copies or cuts, so the secret cannot leave it that way. No
+    /// [`InputState`], masked or not, prints its text through `Debug`; the
+    /// [`Event`]s that typed or pasted it still do.
     #[must_use]
     pub const fn mask_char(mut self, mask_char: char) -> Self {
         self.mask_char = Some(mask_char);
@@ -478,6 +501,7 @@ impl<'a> InputWidget<'a> {
             .resolve(self.focused, self.hovered, self.disabled, self.invalid);
         if let Some(title) = self.title {
             Block::bordered()
+                .border_set(self.style.border_style.to_border_set())
                 .border_style(style.border)
                 .title(Line::styled(title, style.title))
                 .render(field_rows(area, true), buf);
@@ -703,7 +727,9 @@ impl<S, M> Input<S, M> {
     }
 
     /// Paint every character as `mask_char`, for a secret. Only the paint
-    /// changes: the state keeps the text as typed.
+    /// changes: the state keeps the text as typed. No [`InputState`], masked
+    /// or not, prints its text through `Debug`; the [`Event`]s that typed or
+    /// pasted it still do.
     #[must_use]
     pub const fn mask_char(mut self, mask_char: char) -> Self {
         self.mask_char = Some(mask_char);
@@ -867,7 +893,7 @@ mod tests {
     use crate::runtime::{
         ChildId, FocusState, KeyEvent, Modifiers, MouseButton, MouseKind, Ratcn, ScrollDirection,
     };
-    use crate::test_support::{Driver, key, key_with, mouse, styled_snapshot};
+    use crate::test_support::{Driver, assert_border, key, key_with, mouse, styled_snapshot};
     use crate::{Dialog, ScrollArea};
 
     #[derive(Default)]
@@ -1380,6 +1406,16 @@ mod tests {
         assert_eq!(state.name.value(), "secret");
         send(&mut driver, &mut state, Event::Paste("s".to_owned()));
         assert_eq!(state.name.value(), "s", "the paste replaced the selection");
+    }
+
+    /// The widget holds a copy of the state's editor, whose own debug output
+    /// prints the text.
+    #[test]
+    fn the_widgets_debug_leaves_the_text_out() {
+        let widget = InputWidget::new(&InputState::new("hunter2")).title("Password");
+        let debug = format!("{widget:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
+        assert!(debug.contains("Password"), "{debug}");
     }
 
     /// A paste can carry anything; the field holds one line.
@@ -2354,5 +2390,42 @@ mod tests {
                 "{event:?}"
             );
         }
+    }
+
+    /// The style picks the glyphs of a titled field's border, drawn by the
+    /// widget and the component alike. Left alone it stays a single line.
+    #[test]
+    fn the_style_picks_the_border_glyphs() {
+        let theme = Theme::default_dark();
+        let area = Rect::new(0, 0, 12, 3);
+        let state = state("x");
+        for (style, border) in [
+            (InputStyle::fallback(), BorderStyle::Single),
+            (InputStyle::from_theme(&theme), BorderStyle::Single),
+            (
+                InputStyle {
+                    border_style: BorderStyle::Rounded,
+                    ..InputStyle::fallback()
+                },
+                BorderStyle::Rounded,
+            ),
+        ] {
+            let mut buffer = Buffer::empty(area);
+            InputWidget::new(&state.name)
+                .title("T")
+                .style(style)
+                .render(area, &mut buffer);
+            assert_border(&buffer, area, border);
+        }
+
+        let mut driver = driver();
+        driver.render(&state, |ctx| {
+            let field = input().title("T").style(|theme| InputStyle {
+                border_style: BorderStyle::Double,
+                ..InputStyle::from_theme(theme)
+            });
+            ctx.component(ChildId::Static("field"), field, area);
+        });
+        assert_border(driver.buffer(), area, BorderStyle::Double);
     }
 }

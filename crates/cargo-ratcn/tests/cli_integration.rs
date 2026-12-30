@@ -325,7 +325,7 @@ fn adding_dialog_from_a_nested_directory_preserves_the_entrypoint_and_compiles()
         format!("// Copied from ratcn {RATCN_VERSION}: src/components/dialog.rs")
     );
     assert!(source.starts_with("use std::fmt;\n\nuse ratatui::"));
-    assert!(source.contains("use ratcn::Theme;"));
+    assert!(source.contains("use ratcn::{BorderStyle, Theme};"));
     assert!(source.contains("use ratcn::geometry::{is_border, wrapped_height};"));
     assert!(source.contains("use ratcn::runtime::{"));
     assert!(!source.contains("use crate::"));

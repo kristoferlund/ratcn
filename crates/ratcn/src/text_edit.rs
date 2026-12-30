@@ -49,6 +49,10 @@ fn next_version() -> u64 {
 ///
 /// There is no `PartialEq`, because the editor has none. Two states with the
 /// same [`version`](Self::version) are the same state.
+///
+/// `Debug` prints the cursor and the version but never the text, so a message
+/// or app state that is logged does not carry what the user typed. Print
+/// [`value`](Self::value) to see it.
 #[derive(Clone)]
 pub struct InputState {
     // Boxed so the state stays small: it travels inside the app's message.
@@ -140,7 +144,8 @@ impl InputState {
 /// The text, cursor, and selection of a multi-line field, stored in app state.
 ///
 /// The multi-line counterpart of [`InputState`], with the same contract: no
-/// `PartialEq`, and a [`version`](Self::version) that identifies the state.
+/// `PartialEq`, a [`version`](Self::version) that identifies the state, and a
+/// `Debug` that leaves the text out.
 #[derive(Clone)]
 pub struct TextAreaState {
     // Boxed so the state stays small: it travels inside the app's message.
@@ -235,10 +240,11 @@ fn adopt(editor: &mut Editor<'static>) {
     editor.set_placeholder_text("");
 }
 
+// Any field can hold a secret, and a state travels inside messages an app may
+// log, so neither state prints its text.
 impl fmt::Debug for InputState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("InputState")
-            .field("value", &self.value())
             .field("cursor", &self.cursor())
             .field("version", &self.version)
             .finish_non_exhaustive()
@@ -248,7 +254,6 @@ impl fmt::Debug for InputState {
 impl fmt::Debug for TextAreaState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TextAreaState")
-            .field("value", &self.value())
             .field("cursor", &self.cursor())
             .field("version", &self.version)
             .finish_non_exhaustive()
@@ -767,25 +772,37 @@ mod tests {
         assert_eq!(area.cursor(), (1, 1));
     }
 
-    /// A state's debug output is for reading: the text, the cursor, and the
-    /// version, not the editor's whole configuration.
+    /// A state travels inside the app's messages, and an app that logs those
+    /// must not write what the user typed: any field can hold a secret. The
+    /// cursor and version are still there to follow an edit by.
     #[test]
-    fn debug_shows_the_value_cursor_and_version() {
-        let input = InputState::new("ab");
-        assert_eq!(
-            format!("{input:?}"),
-            format!(
-                "InputState {{ value: \"ab\", cursor: 2, version: {}, .. }}",
-                input.version()
-            )
+    fn debug_leaves_the_text_out_and_shows_the_cursor_and_version() {
+        #[derive(Debug)]
+        #[expect(dead_code, reason = "read through Debug alone")]
+        enum Msg {
+            Password(InputState),
+            Notes(TextAreaState),
+        }
+
+        let input = InputState::new("hunter2");
+        let area = TextAreaState::new("my\nhunter2");
+        let input_debug = format!(
+            "InputState {{ cursor: 7, version: {}, .. }}",
+            input.version()
         );
-        let area = TextAreaState::new("a\nb");
+        let area_debug = format!(
+            "TextAreaState {{ cursor: (1, 7), version: {}, .. }}",
+            area.version()
+        );
+        assert_eq!(format!("{input:?}"), input_debug);
+        assert_eq!(format!("{area:?}"), area_debug);
         assert_eq!(
-            format!("{area:?}"),
-            format!(
-                "TextAreaState {{ value: \"a\\nb\", cursor: (1, 1), version: {}, .. }}",
-                area.version()
-            )
+            format!("{:?}", Msg::Password(input)),
+            format!("Password({input_debug})")
+        );
+        assert_eq!(
+            format!("{:?}", Msg::Notes(area)),
+            format!("Notes({area_debug})")
         );
     }
 

@@ -72,11 +72,31 @@ together. Focus itself travels through `Ratcn::focus(read, on_change)` as it
 does everywhere else; the area only adds the reveal.
 
 A reveal moves the view without emitting the `.scroll(...)` message, so a
-bound offset can differ from the one the area paints with, and there is no way
-to read the effective offset back. The reveal holds the view until the next
-scroll: the offset that scroll emits starts from where the reveal left it, and
-from then on the view follows the app's offset again, applied or not. Ordinary descendants need nothing extra, but if you
-paint related content outside the area, keep its windowing in step yourself.
+bound offset can differ from the one the area paints with. The reveal holds the
+view until the next scroll, or until a frame binds a different offset than the
+one the reveal started from. The offset that scroll emits starts from where the
+reveal left it, and from then on the view follows the app's offset again,
+applied or not.
+
+## Reading the offset back
+
+`Ratcn::scroll_info(path)` reports where the last successful render left the
+view, reveals included, for bound and unbound areas alike. Ordinary descendants
+need nothing extra; use it to line up content you paint outside the area in the
+same frame, or to tell whether the view is at the bottom:
+
+```rust
+ratcn.render(frame, area, &state, &theme, |ctx| { /* ... */ });
+
+if let Some(scroll) = ratcn.scroll_info(&["content".into()]) {
+    let first_visible_row = scroll.offset;
+    let at_bottom = scroll.offset == scroll.max_offset;
+}
+```
+
+The path names the area itself, through the scopes around it. The answer is
+`None` before the first render, and when the last one declared no scroll area
+there.
 
 ## Layout and clipping
 

@@ -27,7 +27,7 @@ use ratatui::{
 };
 
 use crate::{
-    Theme,
+    BorderStyle, Theme,
     color::{FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, away_from, dim},
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, KeyEvent, MouseButton,
@@ -75,6 +75,8 @@ pub struct TextAreaStyle {
     pub selection_background: Color,
     /// The border a [`title`](TextArea::title) draws.
     pub border: Color,
+    /// Which line-drawing characters the border uses. See [`BorderStyle`].
+    pub border_style: BorderStyle,
 }
 
 impl TextAreaStyle {
@@ -95,6 +97,7 @@ impl TextAreaStyle {
             selection_foreground: Color::White,
             selection_background: Color::Blue,
             border: Color::DarkGray,
+            border_style: BorderStyle::Single,
         }
     }
 
@@ -117,6 +120,7 @@ impl TextAreaStyle {
             selection_foreground: theme.primary_foreground,
             selection_background: theme.primary,
             border: theme.border,
+            border_style: BorderStyle::Single,
         }
     }
 
@@ -211,7 +215,6 @@ const WHEEL_ROWS: u16 = 3;
 /// caller's business, from the editor [`paint`](Self::paint) hands back;
 /// [`TextArea`] is the field that does it for you, and paints through this
 /// widget.
-#[derive(Debug)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "the four independent states a field paints; none combine into an enum"
@@ -226,6 +229,22 @@ pub struct TextAreaWidget<'a> {
     disabled: bool,
     invalid: bool,
     style: TextAreaStyle,
+}
+
+// The editor is left out: its own `Debug` prints the text.
+impl fmt::Debug for TextAreaWidget<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TextAreaWidget")
+            .field("placeholder", &self.placeholder)
+            .field("title", &self.title)
+            .field("wrap_mode", &self.wrap_mode)
+            .field("focused", &self.focused)
+            .field("hovered", &self.hovered)
+            .field("disabled", &self.disabled)
+            .field("invalid", &self.invalid)
+            .field("style", &self.style)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> TextAreaWidget<'a> {
@@ -398,6 +417,7 @@ impl<'a> TextAreaWidget<'a> {
             .resolve(self.focused, self.hovered, self.disabled, self.invalid);
         if let Some(title) = self.title {
             Block::bordered()
+                .border_set(self.style.border_style.to_border_set())
                 .border_style(style.border)
                 .title(Line::styled(title, style.title))
                 .render(area, buf);
@@ -957,7 +977,7 @@ mod tests {
     use super::*;
     use crate::ScrollArea;
     use crate::runtime::{ChildId, FocusState, Modifiers, Ratcn};
-    use crate::test_support::{Driver, key, key_with, mouse, styled_snapshot};
+    use crate::test_support::{Driver, assert_border, key, key_with, mouse, styled_snapshot};
 
     #[derive(Default)]
     struct State {
@@ -2325,5 +2345,52 @@ mod tests {
              e: #A1A1A1 on #1F1F1F NONE\n\
              f: #FF6467 on #1F1F1F NONE\n"
         );
+    }
+
+    /// The widget holds a copy of the state's editor, whose own debug output
+    /// prints the text.
+    #[test]
+    fn the_widgets_debug_leaves_the_text_out() {
+        let widget = TextAreaWidget::new(&TextAreaState::new("my\nhunter2")).title("Notes");
+        let debug = format!("{widget:?}");
+        assert!(!debug.contains("hunter2"), "{debug}");
+        assert!(debug.contains("Notes"), "{debug}");
+    }
+
+    /// The style picks the glyphs of a titled field's border, drawn by the
+    /// widget and the component alike. Left alone it stays a single line.
+    #[test]
+    fn the_style_picks_the_border_glyphs() {
+        let theme = Theme::default_dark();
+        let area = Rect::new(0, 0, 12, 4);
+        let state = state("x");
+        for (style, border) in [
+            (TextAreaStyle::fallback(), BorderStyle::Single),
+            (TextAreaStyle::from_theme(&theme), BorderStyle::Single),
+            (
+                TextAreaStyle {
+                    border_style: BorderStyle::Rounded,
+                    ..TextAreaStyle::fallback()
+                },
+                BorderStyle::Rounded,
+            ),
+        ] {
+            let mut buffer = Buffer::empty(area);
+            TextAreaWidget::new(&state.notes)
+                .title("T")
+                .style(style)
+                .render(area, &mut buffer);
+            assert_border(&buffer, area, border);
+        }
+
+        let mut driver = driver();
+        driver.render(&state, |ctx| {
+            let field = textarea().title("T").style(|theme| TextAreaStyle {
+                border_style: BorderStyle::Double,
+                ..TextAreaStyle::from_theme(theme)
+            });
+            ctx.component(ChildId::Static("field"), field, area);
+        });
+        assert_border(driver.buffer(), area, BorderStyle::Double);
     }
 }
