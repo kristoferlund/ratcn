@@ -78,7 +78,8 @@ filled.cursor(); // (1, 11): the line, then the character within it
 
 `TextAreaState::new` splits lines at any line ending, keeps tabs, and drops
 every other control character, as a paste does. To clear or replace the text,
-assign a new state. There is no `PartialEq`, so compare `.value()`.
+assign a new state. There is no `PartialEq`, so compare `.value()`. `Debug`
+prints the cursor and version but not the text; print `.value()` to see it.
 
 ## Submitting
 

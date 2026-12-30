@@ -1752,7 +1752,7 @@ impl<State, Msg> fmt::Debug for Ratcn<State, Msg> {
             .field("hover", &self.hover)
             .field("resolved_focus", &self.resolved_focus)
             .field("reveal_pending", &self.reveal_pending)
-            .field("clipboard", &self.clipboard)
+            .field("clipboard", &self.clipboard.is_some())
             .field("pointer_shape", &self.pointer_shape)
             .field("held_keys", &self.held_keys.len())
             .finish()
