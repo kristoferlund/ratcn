@@ -37,7 +37,8 @@ use super::{
 
 // The largest rectangle a viewport declares as its content, and the largest a
 // single paint inside one or inside a layer covers: a paint becomes a scratch
-// buffer of one Ratatui cell per cell.
+// buffer of one Ratatui cell per cell. A layer over a larger render area may
+// paint as many cells as that holds.
 pub(crate) const MAX_VIEWPORT_CELLS: u32 = 262_144;
 
 type ModalRead<State> = Box<dyn Fn(&State) -> &ModalState>;
@@ -1587,7 +1588,7 @@ impl<State, Msg> RenderPass<State, Msg> {
             (None, None) => PaintRoute::Direct,
             (Some(viewport), None) => PaintRoute::Projected(viewport.projection()),
             // Layer paint stays inside the render area, whatever it writes.
-            (None, Some(_)) => PaintRoute::Clipped(self.frame_area),
+            (None, Some(_)) => PaintRoute::Projected(Projection::clipped(self.frame_area)),
             (Some(viewport), Some(_)) => {
                 PaintRoute::Projected(viewport.projection().within(self.frame_area))
             }
@@ -1973,7 +1974,8 @@ impl<State, Msg> Ratcn<State, Msg> {
     /// hosted tree. Choose an area within the frame; it is passed unchanged
     /// for layout, not silently clamped. Floating components read its bounds
     /// through [`DeclareCtx::frame_area`]; layer paint and modal backdrop
-    /// dimming are clipped to it. Viewports retain their logical
+    /// dimming are clipped to it, though a clipped layer still lays out against
+    /// the area it was declared with. Viewports retain their logical
     /// coordinate transforms, and input events still use screen coordinates.
     ///
     /// This is not a paint sandbox or a root hit-test boundary. Base-layer

@@ -638,9 +638,8 @@ impl<Msg> PopupOptions<Msg> {
 pub(crate) struct PaintTarget<'a> {
     buffer: &'a mut Buffer,
     route: PaintRoute,
-    /// Where projected or clipped paint lays out before it is copied back.
-    /// One buffer serves the whole frame's paint calls, resized and blanked
-    /// per call.
+    /// Where projected paint lays out before it is copied back. One buffer
+    /// serves the whole frame's paint calls, resized and blanked per call.
     scratch: &'a mut Buffer,
 }
 
@@ -651,12 +650,10 @@ pub(crate) enum PaintRoute {
     /// render area does not sandbox.
     Direct,
     /// Laid out against the declared area, then projected: paint inside a
-    /// viewport, whose content can be far taller than what shows.
+    /// viewport, whose content can be far taller than what shows, and paint
+    /// inside a layer, which never reaches past the render area. Events carry
+    /// the declared area too, so what shows is what a click there means.
     Projected(Projection),
-    /// Laid out against the declared area clipped to this rectangle, the
-    /// render area: layer paint outside any viewport, which never reaches
-    /// past it.
-    Clipped(Rect),
 }
 
 impl<'a> PaintTarget<'a> {
@@ -675,19 +672,13 @@ impl<'a> PaintTarget<'a> {
             PaintRoute::Direct => paint(area, self.buffer),
             PaintRoute::Projected(projection) => {
                 let cells = area.area();
+                // A layer may cover the whole render area, however large: the
+                // caller allocated that much already.
+                let limit = super::engine::MAX_VIEWPORT_CELLS.max(projection.clip().area());
                 assert!(
-                    cells <= super::engine::MAX_VIEWPORT_CELLS,
-                    "a viewport paint covers {area}, {cells} cells; the maximum is {}",
-                    super::engine::MAX_VIEWPORT_CELLS
+                    cells <= limit,
+                    "a viewport or layer paint covers {area}, {cells} cells; the maximum is {limit}"
                 );
-                with_projected_buffer(self.buffer, self.scratch, projection, area, |buffer| {
-                    paint(area, buffer)
-                })
-            }
-            // Bounded by the render area, which the caller allocated.
-            PaintRoute::Clipped(clip) => {
-                let area = area.intersection(clip);
-                let projection = Projection::clipped(clip);
                 with_projected_buffer(self.buffer, self.scratch, projection, area, |buffer| {
                     paint(area, buffer)
                 })
@@ -714,9 +705,15 @@ fn with_projected_buffer<R>(
 ) -> R {
     scratch.resize(area);
     scratch.reset();
+    let left = projection.clip().intersection(target.area).x;
     for (source, screen) in projection.projected_positions(area) {
         if let (Some(from), Some(to)) = (target.cell(screen), scratch.cell_mut(source)) {
             *to = from.clone();
+            // A wide glyph cut by the left edge starts one cell outside it and
+            // styles the half that shows, so that cell needs what is beneath.
+            if screen.x == left && source.x > area.x {
+                scratch[(source.x - 1, source.y)].set_style(from.style());
+            }
         }
     }
 
@@ -786,6 +783,16 @@ impl<'a, State> PaintCtx<'a, State> {
     /// beneath them, so a layer that should hide what it covers paints a
     /// background first — `Clear`, then a filled block — as the built-in
     /// layers do.
+    ///
+    /// In a layer or a [`viewport`](DeclareCtx::viewport) the widget lays out
+    /// against the whole of `area`, clipped or not. To fit a layer to what
+    /// shows instead, declare it at an area inside
+    /// [`frame_area`](DeclareCtx::frame_area).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `area` is past the limit [`with_buffer`](Self::with_buffer)
+    /// states.
     pub fn widget(&mut self, widget: impl Widget, area: Rect) {
         self.with_buffer(area, |area, buffer| widget.render(area, buffer));
     }
@@ -799,20 +806,26 @@ impl<'a, State> PaintCtx<'a, State> {
     /// The closure receives `area` and the buffer to write it in, so values
     /// read from `ctx` must be taken as arguments or moved in.
     ///
-    /// Inside a [`viewport`](DeclareCtx::viewport), the buffer covers exactly
-    /// `area`, in the paint's own coordinates, and the call costs what `area`
-    /// does, however tall the content around it. Outside `area`,
+    /// Inside a [`viewport`](DeclareCtx::viewport) or a layer, the buffer
+    /// covers exactly `area`, in the paint's own coordinates, and only the
+    /// cells the viewport and the render area show are copied to the frame.
+    /// `area` arrives whole even where they clip it, so a layout made from it
+    /// matches one that `handle_event` makes from [`EventCtx::area`]. The call
+    /// costs what `area` does, however tall the content around it. Outside `area`,
     /// [`Buffer::cell_mut`] returns `None` and indexing `buffer[(x, y)]`
     /// panics. [`Buffer::set_string`] clips at the right edge, but can panic
     /// if the string starts left of `area` or on a row outside it.
     ///
-    /// Layer paint outside a viewport receives `area` clipped to the render
-    /// area, and a buffer covering just that: it lays out against
-    /// the part that shows. Layer paint lands above everything declared
-    /// outside the layer and, like [`widget`](Self::widget), touches only the
-    /// cells it writes. Base paint
+    /// Layer paint lands above everything declared outside the layer and, like
+    /// [`widget`](Self::widget), touches only the cells it writes. Base paint
     /// outside both writes straight onto the frame's buffer, which the render
     /// area does not sandbox.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `area` exceeds 262,144 cells inside a viewport or a layer.
+    /// A larger render area raises that limit to its own size for layer paint
+    /// outside a viewport.
     pub fn with_buffer<R>(&mut self, area: Rect, paint: impl FnOnce(Rect, &mut Buffer) -> R) -> R {
         self.target.with_buffer(area, paint)
     }

@@ -1,7 +1,7 @@
 //! A hosted tree bounds floating layers without sandboxing base paint.
 
 use ratatui::{
-    style::Color,
+    style::{Color, Style},
     text::Line,
     widgets::{Block, Paragraph},
 };
@@ -56,8 +56,9 @@ fn overlapping_style_paint_preserves_a_complete_wide_glyph() {
 
 #[test]
 fn clipped_modal_wide_glyph_does_not_emit_over_host_chrome() {
-    // A glyph the edge would split does not fit the clipped allocation, so
-    // the cell keeps what is beneath; whole glyphs at the edges survive.
+    // A glyph the edge splits leaves a blank in its own style on the half
+    // that shows, over the background an earlier paint gave the layer; whole
+    // glyphs at the edges survive.
     for (glyph_x, visible) in [(25, false), (24, true), (7, false), (8, true)] {
         let mut driver = Driver::<(), ()>::new(40, 18);
         driver
@@ -75,6 +76,10 @@ fn clipped_modal_wide_glyph_does_not_emit_over_host_chrome() {
                             Rect::new(2, 1, 34, 14),
                             ScopeOptions::default(),
                             |ctx| {
+                                ctx.paint_widget(
+                                    Block::new().style(Style::new().bg(Color::Black)),
+                                    ctx.area(),
+                                );
                                 ctx.paint_widget(
                                     Line::from("\u{754c}").style(Color::Green),
                                     Rect::new(glyph_x, 7, 2, 1),
@@ -115,11 +120,10 @@ fn clipped_modal_wide_glyph_does_not_emit_over_host_chrome() {
                 let edge = glyph_x.max(ROOT.x);
                 assert_eq!(
                     frame.buffer_mut()[(edge, 7)].symbol(),
-                    if visible { "\u{754c}" } else { "#" }
+                    if visible { "\u{754c}" } else { " " }
                 );
-                if glyph_x >= ROOT.x {
-                    assert_eq!(frame.buffer_mut()[(edge, 7)].fg, Color::Green);
-                }
+                assert_eq!(frame.buffer_mut()[(edge, 7)].fg, Color::Green);
+                assert_eq!(frame.buffer_mut()[(edge, 7)].bg, Color::Black);
             })
             .expect("draw");
         assert_eq!(driver.cell(7, 7).symbol(), "#");
@@ -388,26 +392,40 @@ fn a_modal_over_a_render_area_past_the_viewport_cap_paints() {
 }
 
 #[test]
-fn an_oversized_popup_lays_out_and_paints_its_visible_part() {
-    // A popup reaching far past the render area is handed the part it shows,
-    // as a widget sees any allocation clipped to its buffer.
+fn an_oversized_popup_lays_out_whole_and_paints_its_visible_part() {
+    // A popup reaching past the render area keeps the area it declared, as
+    // viewport content does, so its paint agrees with its events.
+    let area = Rect::new(0, 0, 512, 512);
     let driver = render_hosted(|ctx| {
-        ctx.popup(
-            "popup",
-            Rect::new(0, 0, u16::MAX, u16::MAX),
-            PopupOptions::default(),
-            |ctx| {
-                ctx.paint(|ctx| {
-                    let area = ctx.area();
-                    ctx.with_buffer(area, |area, buffer| {
-                        assert_eq!(area, ROOT, "the paint lays out against what shows");
-                        buffer.set_style(area, Color::Green);
-                    });
+        ctx.popup("popup", area, PopupOptions::default(), |ctx| {
+            ctx.paint(move |ctx| {
+                ctx.with_buffer(ctx.area(), |given, buffer| {
+                    assert_eq!(given, area, "the paint lays out against what it declared");
+                    assert_eq!(buffer.area, area);
+                    buffer.set_style(given, Color::Green);
                 });
-            },
-        );
+            });
+        });
     });
     for position in ROOT.positions() {
         assert_eq!(driver.buffer()[position].fg, Color::Green);
     }
+}
+
+#[test]
+fn a_layer_paint_past_the_cell_limit_panics_rather_than_allocating_it() {
+    // One row more than the test above.
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        render_hosted(|ctx| {
+            ctx.popup(
+                "popup",
+                Rect::new(0, 0, 512, 513),
+                PopupOptions::default(),
+                |ctx| ctx.paint_widget(ratatui::widgets::Clear, ctx.area()),
+            );
+        })
+    }));
+    let panic = result.err().expect("a paint above the limit must panic");
+    let message = panic.downcast_ref::<String>().expect("message");
+    assert!(message.contains("the maximum is 262144"), "{message}");
 }
