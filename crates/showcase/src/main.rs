@@ -384,7 +384,8 @@ impl App {
         // A focus reveal scrolls the page without a message. Store where it
         // went, for the page keys and the next visit, and render once more so
         // the area reads that row from here: left holding the reveal, it would
-        // ignore a Home back to the offset the reveal started from.
+        // ignore a Home that arrives before the next frame and asks for the
+        // offset the reveal started from.
         let page = loop {
             let page = page::layout(bands.body, self.state.landing_scroll);
             let state = &self.state;
