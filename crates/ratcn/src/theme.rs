@@ -95,7 +95,7 @@ const RING_DIM: u16 = 10;
 /// in a direction read off `background` rather than written into the component
 /// — a well climbs away from the screen, a filled control deepens toward it,
 /// and on a light theme both of those are the other way round in absolute terms
-/// — and a disabled control dims toward the layer behind it: a button toward
+/// — and a disabled control dims toward the layer behind it: a loud fill toward
 /// the `surface`, a well toward the `background` it already sits close to.
 ///
 /// # The well ladder
@@ -1022,8 +1022,9 @@ impl Hues {
 mod tests {
     use super::*;
     use crate::{
-        ButtonStyle, ButtonVariant, CommandPaletteStyle, DialogStyle, InputStyle, ListStyle,
-        MenuStyle, SelectStyle, SliderStyle, TableStyle, TabsStyle, ToasterStyle, TreeStyle,
+        ButtonStyle, ButtonVariant, CheckboxStyle, CommandPaletteStyle, CycleStyle, DialogStyle,
+        InputStyle, ListStyle, MenuStyle, SelectStyle, SliderStyle, TableStyle, TabsStyle,
+        TextAreaStyle, ToasterStyle, TreeStyle,
     };
 
     /// A backdrop the crate cannot measure scores a ratio no floor accepts, so
@@ -1107,7 +1108,7 @@ mod tests {
         check_table_tracks_the_list(theme);
         check_tree_tracks_the_list(theme);
         check_palette_tracks_the_list(theme);
-        check_slider_tracks_the_list(theme);
+        check_disabled_tracks_the_list(theme);
         check_muted_recedes(theme);
         check_accents_are_distinct(theme);
         check_cursor_is_visible(theme);
@@ -2270,14 +2271,56 @@ mod tests {
         }
     }
 
-    /// A disabled slider fades like a disabled list row.
-    fn check_slider_tracks_the_list(theme: &Theme) {
-        assert_eq!(
-            SliderStyle::from_theme(theme).disabled_foreground,
-            ListStyle::from_theme(theme).disabled_foreground,
-            "{}: a disabled slider is not a disabled list row",
-            theme.name
-        );
+    /// Disabled looks the same everywhere: text on the background, in a well or
+    /// on a quiet fill fades like a disabled list row, and the fill like its
+    /// well. A loud fill is the exception, a default or destructive button or
+    /// the selected tab: it keeps its hue, and faded text would vanish on it.
+    fn check_disabled_tracks_the_list(theme: &Theme) {
+        let list = ListStyle::from_theme(theme);
+        let input = InputStyle::from_theme(theme);
+        let textarea = TextAreaStyle::from_theme(theme);
+        let cycle = CycleStyle::from_theme(theme);
+        let secondary = ButtonStyle::from_theme(theme, ButtonVariant::Secondary);
+        let tabs = TabsStyle::from_theme(theme);
+        for (control, text) in [
+            ("secondary button", secondary.disabled_foreground),
+            ("tab", tabs.disabled_foreground),
+            ("input", input.disabled_foreground),
+            ("text area", textarea.disabled_foreground),
+            ("cycle", cycle.disabled_foreground),
+            (
+                "checkbox",
+                CheckboxStyle::from_theme(theme).disabled_foreground,
+            ),
+            ("slider", SliderStyle::from_theme(theme).disabled_foreground),
+            (
+                "outline button",
+                ButtonStyle::from_theme(theme, ButtonVariant::Outline).disabled_foreground,
+            ),
+            (
+                "ghost button",
+                ButtonStyle::from_theme(theme, ButtonVariant::Ghost).disabled_foreground,
+            ),
+        ] {
+            assert_eq!(
+                text, list.disabled_foreground,
+                "{}: a disabled {control} is not a disabled list row",
+                theme.name
+            );
+        }
+        for (control, well) in [
+            ("secondary button", secondary.disabled_background),
+            ("tab", tabs.disabled_background),
+            ("input", input.disabled_background),
+            ("text area", textarea.disabled_background),
+            ("cycle", cycle.disabled_background),
+        ] {
+            assert_eq!(
+                well, list.disabled_background,
+                "{}: a disabled {control} is not a disabled list's well",
+                theme.name
+            );
+        }
     }
 
     /// A table beside a list reads as one family: every role the two share is

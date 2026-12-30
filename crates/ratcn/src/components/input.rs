@@ -27,7 +27,7 @@ use ratatui::{
 
 use crate::{
     BorderStyle, Theme,
-    color::{FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, away_from, dim},
+    color::{DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, away_from, blendable, dim},
     geometry::fixed_height,
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, PaintCtx, PointerShape,
@@ -41,7 +41,7 @@ use crate::{
 ///
 /// At rest [`foreground`](Self::foreground) sits on
 /// [`background`](Self::background). Focus and hover swap the background, with
-/// hover beating focus; disabled mutes the text and wins over both. Invalid
+/// hover beating focus; disabled dims both and wins. Invalid
 /// recolors the text, the border, and the title, and is independent of focus
 /// and hover: it says something about the content, not about the
 /// interaction. Disabled wins over it too, since a field the user cannot edit
@@ -61,8 +61,10 @@ pub struct InputStyle {
     /// The [`prefix`](Input::prefix) and [`suffix`](Input::suffix) color,
     /// under whatever style their spans carry.
     pub adornment_foreground: Color,
-    /// Text and title color while disabled.
+    /// Text, placeholder, and title color while disabled.
     pub disabled_foreground: Color,
+    /// Background while disabled.
+    pub disabled_background: Color,
     /// Text, border, and title color while invalid.
     pub invalid_foreground: Color,
     /// The character under the cursor.
@@ -92,6 +94,7 @@ impl InputStyle {
             placeholder_foreground: Color::DarkGray,
             adornment_foreground: Color::DarkGray,
             disabled_foreground: Color::DarkGray,
+            disabled_background: Color::Reset,
             invalid_foreground: Color::Red,
             cursor_foreground: Color::Black,
             cursor_background: Color::Gray,
@@ -107,6 +110,7 @@ impl InputStyle {
     /// rows are.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
+        let backdrop = blendable(theme.background, theme.surface);
         let away = away_from(theme.background);
         Self {
             foreground: theme.foreground,
@@ -115,7 +119,8 @@ impl InputStyle {
             hovered_background: dim(theme.field, away, FIELD_HOVER_SHIFT),
             placeholder_foreground: theme.muted_foreground,
             adornment_foreground: theme.muted_foreground,
-            disabled_foreground: theme.muted_foreground,
+            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
+            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
             invalid_foreground: theme.destructive,
             cursor_foreground: theme.background,
             cursor_background: theme.cursor,
@@ -135,7 +140,7 @@ impl InputStyle {
     )]
     fn resolve(self, focused: bool, hovered: bool, disabled: bool, invalid: bool) -> ResolvedStyle {
         let background = if disabled {
-            self.background
+            self.disabled_background
         } else if hovered {
             self.hovered_background
         } else if focused {
@@ -154,7 +159,11 @@ impl InputStyle {
         ResolvedStyle {
             text,
             placeholder: Style::default()
-                .fg(self.placeholder_foreground)
+                .fg(if disabled {
+                    self.disabled_foreground
+                } else {
+                    self.placeholder_foreground
+                })
                 .bg(background),
             adornment: Style::default()
                 .fg(if disabled {
@@ -1468,7 +1477,7 @@ mod tests {
         ));
         assert_eq!(
             driver.cell(5, 0).bg,
-            InputStyle::from_theme(&Theme::default_dark()).background,
+            InputStyle::from_theme(&Theme::default_dark()).disabled_background,
             "a disabled field shows no cursor"
         );
     }
@@ -2140,7 +2149,7 @@ mod tests {
              b: #FAFAFA on #282828 NONE\n\
              c: #0A0A0A on #737373 NONE\n\
              d: #FAFAFA on #313131 NONE\n\
-             e: #A1A1A1 on #1F1F1F NONE\n\
+             e: #565656 on #151515 NONE\n\
              f: #FF6467 on #1F1F1F NONE\n"
         );
     }
@@ -2237,7 +2246,7 @@ mod tests {
         assert_eq!(paint(false), (Color::Green, Color::Blue, false));
         assert_eq!(
             paint(true),
-            (style.disabled_foreground, style.background, true),
+            (style.disabled_foreground, style.disabled_background, true),
             "nothing of the span's own look survives"
         );
     }
