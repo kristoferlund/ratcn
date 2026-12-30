@@ -55,13 +55,14 @@ branch keeps the expansion inside it:
 
 ```rust
 match msg {
+    // A click can toggle or select without a preceding move, so both keep
+    // the cursor with the row the user acted on.
     Msg::FolderToggled(path, open) => {
+        state.focused_file = Some(path);
         if open { state.open.insert(path); } else { state.open.remove(path); }
     }
     Msg::FileFocused(path) => state.focused_file = Some(path),
     Msg::FileOpened(path) => {
-        // A click can select without a preceding move, so keep the
-        // cursor with the row the user acted on.
         state.focused_file = Some(path);
         state.opened_file = Some(path);
     }

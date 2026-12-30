@@ -67,15 +67,17 @@ impl AppState {
         match msg {
             Msg::FocusChanged(focus) => self.focus = focus,
             Msg::FileFocusChanged(path) => self.focused_file = Some(path),
-            Msg::FolderToggled(path, true) => {
-                self.open_folders.insert(path);
-            }
-            Msg::FolderToggled(path, false) => {
-                self.open_folders.remove(path);
+            // A click can toggle or open without a preceding move, so both
+            // keep the cursor with the row the user acted on.
+            Msg::FolderToggled(path, open) => {
+                self.focused_file = Some(path);
+                if open {
+                    self.open_folders.insert(path);
+                } else {
+                    self.open_folders.remove(path);
+                }
             }
             Msg::FileOpened(path) => {
-                // A click can open without a preceding move, so keep the
-                // cursor with the row the user acted on.
                 self.focused_file = Some(path);
                 self.opened_file = Some(path);
             }
@@ -173,5 +175,41 @@ impl demo_shared::Demo for App {
                 help_area,
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use demo_shared::Demo;
+    use ratcn::runtime::{Modifiers, MouseButton, MouseEvent, MouseKind};
+
+    // A click with no move before it, as after a wheel scroll. If the cursor
+    // stayed behind, opening the folder would scroll back to it.
+    #[test]
+    fn clicking_a_folder_brings_the_cursor_to_it() {
+        let mut app = App::new();
+        let area = Rect::new(0, 0, 60, 20);
+        let mut buffer = Buffer::empty(area);
+        app.draw(&mut buffer, area, &App::THEME);
+        let row = (0..area.height)
+            .find(|&y| {
+                let line: String = (0..area.width).map(|x| buffer[(x, y)].symbol()).collect();
+                line.contains("components")
+            })
+            .expect("the folder shows");
+        for kind in [
+            MouseKind::Down(MouseButton::Left),
+            MouseKind::Up(MouseButton::Left),
+        ] {
+            app.handle_event(Event::Mouse(MouseEvent {
+                kind,
+                column: area.width / 2,
+                row,
+                modifiers: Modifiers::NONE,
+            }));
+        }
+        assert!(!app.state.open_folders.contains("src/components"));
+        assert_eq!(app.state.focused_file, Some("src/components"));
     }
 }
