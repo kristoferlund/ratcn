@@ -2540,6 +2540,9 @@ mod tests {
         let button = ButtonStyle::fallback();
         let checkbox = CheckboxStyle::fallback();
         let cycle = CycleStyle::fallback();
+        let list = ListStyle::fallback();
+        let palette = CommandPaletteStyle::fallback();
+        let tree = TreeStyle::fallback();
         let menu = MenuStyle::fallback();
         let select = SelectStyle::fallback();
         let tabs = TabsStyle::fallback();
@@ -2574,6 +2577,17 @@ mod tests {
                 menu.trigger_foreground,
                 menu.trigger_background,
             ),
+            (
+                "list cursor row",
+                list.focused_foreground,
+                list.focused_row_background,
+            ),
+            (
+                "tree cursor row",
+                tree.focused_foreground,
+                tree.focused_row_background,
+            ),
+            ("command", palette.muted_foreground, palette.background),
             // The chevron once shared its color with the hover fill.
             (
                 "hovered menu trigger",

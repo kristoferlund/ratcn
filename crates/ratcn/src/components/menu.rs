@@ -225,7 +225,7 @@ impl MenuStyle {
             open_option_background: Color::Gray,
             selected_marker: Color::LightGreen,
             unselected_marker: Color::DarkGray,
-            muted_foreground: Color::Gray,
+            muted_foreground: Color::DarkGray,
             destructive: Color::LightRed,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
@@ -520,9 +520,13 @@ impl<'a, T> Column<'a, T> {
                 ">"
             };
             let reserve = display_width_u16(hint).saturating_add(2);
+            let marker = item.checked.map_or(0, |_| self.level.marker_column());
             let show = reserve < row.width
                 && (item.children.is_some()
-                    || display_width_u16(&item.label).saturating_add(reserve) < row.width);
+                    || display_width_u16(&item.label)
+                        .saturating_add(marker)
+                        .saturating_add(reserve)
+                        < row.width);
             let mut label = row;
             if show {
                 label.width -= reserve;
@@ -541,7 +545,7 @@ impl<'a, T> Column<'a, T> {
                 label.width -= 1;
             }
             if let Some(checked) = item.checked {
-                let marker = selection_indicator::color(
+                let color = selection_indicator::color(
                     !enabled,
                     checked,
                     MarkerColors {
@@ -550,9 +554,9 @@ impl<'a, T> Column<'a, T> {
                         unselected: style.unselected_marker,
                     },
                 );
-                Span::styled(self.level.glyphs.marker(checked), Style::new().fg(marker))
+                Span::styled(self.level.glyphs.marker(checked), Style::new().fg(color))
                     .render(label, buf);
-                let skip = label.width.min(self.level.marker_column());
+                let skip = label.width.min(marker);
                 label.x += skip;
                 label.width -= skip;
             }
@@ -2366,5 +2370,26 @@ mod tests {
         let shared: Arc<[MenuItem<u8>]> = [MenuItem::new(1, "Open")].into();
         let menu = Menu::<u8, (), ()>::from_shared("File", Arc::clone(&shared));
         assert!(Arc::ptr_eq(&menu.items, &shared));
+    }
+
+    /// Short of room a hint gives way, never the label, and the marker counts
+    /// toward the room a checked item needs.
+    #[test]
+    fn a_hint_never_cuts_a_checked_label() {
+        let items = [MenuItem::new(1, "Autosave").checked(true).hint("Ctrl+S")];
+        for width in 15..32 {
+            let mut buf = Buffer::empty(Rect::new(0, 0, width, 6));
+            MenuWidget::new("File", &items)
+                .open(true)
+                .focused_item(Some(&1))
+                .selected_marker("[x]")
+                .render(buf.area, &mut buf);
+            let text: String = buf
+                .content
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect();
+            assert!(text.contains("[x] Autosave"), "width {width}: {text}");
+        }
     }
 }

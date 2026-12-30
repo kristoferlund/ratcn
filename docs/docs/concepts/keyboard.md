@@ -152,7 +152,7 @@ is left unclaimed. Shift+Tab still traverses backward between controls.
 as ignored, and travels up to its ancestors and then to your app. So a
 single-letter hotkey can keep working while a List has focus, except for its
 vertical navigation letters (`j`, `k`). Horizontal controls take `h` and `l`
-instead. Modal scopes prevent unhandled keys from reaching the underlying app.
+instead, and a Tree, an open Menu and a Table with `column_focus` take all four. Modal scopes prevent unhandled keys from reaching the underlying app.
 
 An ancestor hotkey does not override a key consumed by its child. If your app
 deliberately needs to override `j`, check it before calling `Ratcn::handle_event`

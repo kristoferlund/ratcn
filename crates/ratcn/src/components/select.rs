@@ -3130,6 +3130,18 @@ g: Black on #090807 NONE
             EventResult::Ignored,
             "nothing painted, nothing to focus"
         );
+
+        // Two columns are all border, so there is no value to show either.
+        driver.render(&state, |ctx| {
+            ctx.component("select", titled(), Rect::new(0, 1, 2, 3));
+        });
+        let press = mouse(MouseKind::Down(MouseButton::Left), 0, 2);
+        driver.event(press, &state);
+        assert_eq!(
+            driver.event(mouse(MouseKind::Up(MouseButton::Left), 0, 2), &state),
+            EventResult::Ignored,
+            "a box with no value cell opens on nothing"
+        );
     }
 
     /// The open panel covers the titled trigger edge to edge, so its first

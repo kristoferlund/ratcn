@@ -153,7 +153,8 @@ impl CommandPaletteStyle {
     pub const fn fallback() -> Self {
         Self {
             foreground: Color::Reset,
-            muted_foreground: Color::Gray,
+            // Resting commands use this too, so it is not the disabled gray.
+            muted_foreground: Color::Reset,
             background: Color::Reset,
             focused_background: Color::Reset,
             hovered_background: Color::Reset,

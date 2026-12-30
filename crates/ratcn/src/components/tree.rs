@@ -124,7 +124,7 @@ impl TreeStyle {
             focused_background: Color::Reset,
             hovered_background: Color::Reset,
             selected_foreground: Color::Reset,
-            focused_foreground: Color::Reset,
+            focused_foreground: Color::Black,
             focused_row_background: Color::Cyan,
             selected_focused_foreground: Color::Black,
             selected_focused_background: Color::Cyan,
@@ -1519,6 +1519,25 @@ mod tests {
             .render(buf.area, &mut buf);
         assert_eq!(buf[(2, 0)].fg, Color::Red);
         assert_eq!(buf[(3, 0)].fg, TreeStyle::fallback().focused_foreground);
+    }
+
+    /// The column fits the widest marker in use, leaf markers included.
+    #[test]
+    fn a_wide_leaf_marker_widens_the_column() {
+        let items = [
+            TreeItem::new(1, "src").children([TreeItem::new(2, "lib.rs")]),
+            TreeItem::new(3, "README.md"),
+        ];
+        let mut buf = Buffer::empty(Rect::new(0, 0, 16, 3));
+        TreeWidget::new(&items, |_| true)
+            .selected_marker("[x]")
+            .unselected_marker("[ ]")
+            .selected_item(Some(&2))
+            .render(buf.area, &mut buf);
+        let row = |y| (0..16).map(|x| buf[(x, y)].symbol()).collect::<String>();
+        assert_eq!(row(0).trim_end(), "▾   src");
+        assert_eq!(row(1).trim_end(), "  [x] lib.rs");
+        assert_eq!(row(2).trim_end(), "[ ] README.md");
     }
 
     #[test]
