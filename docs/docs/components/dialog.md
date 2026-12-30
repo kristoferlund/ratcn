@@ -126,12 +126,18 @@ Use `.style(...)` to replace the theme-derived border, title, background, and
 description colors. The closure receives the active theme on every render:
 
 ```rust
+use ratcn::{BorderStyle, DialogStyle};
+
 Dialog::new().style(|theme| {
     let mut style = DialogStyle::from_theme(theme);
     style.border = theme.accent;
+    style.border_style = BorderStyle::Rounded;
     style
 })
 ```
+
+`border_style` picks the border's line-drawing glyphs: `BorderStyle::Single` by
+default, or `Rounded`, `Double`, or `Heavy`.
 
 ## Keyboard and mouse
 

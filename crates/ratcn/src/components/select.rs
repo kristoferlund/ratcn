@@ -20,10 +20,9 @@ use ratatui::{
     layout::Rect,
     style::{Color, Style},
     text::Text,
-    widgets::{Block, BorderType, Borders, Clear, Widget},
+    widgets::{Block, Borders, Clear, Widget},
 };
 
-use crate::Theme;
 use crate::color::{
     DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable, dim,
 };
@@ -37,6 +36,7 @@ use crate::runtime::{
 };
 use crate::selection_indicator;
 use crate::theme::resolve_style;
+use crate::{BorderStyle, Theme};
 
 /// The trigger height in terminal rows.
 const TRIGGER_HEIGHT: u16 = 1;
@@ -107,6 +107,9 @@ pub struct SelectStyle {
     pub disabled_foreground: Color,
     /// Disabled trigger and option fill.
     pub disabled_background: Color,
+    /// Which line-drawing characters the panel border uses. See
+    /// [`BorderStyle`].
+    pub border_style: BorderStyle,
 }
 
 impl SelectStyle {
@@ -132,6 +135,7 @@ impl SelectStyle {
             unselected_marker: Color::DarkGray,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
+            border_style: BorderStyle::Rounded,
         }
     }
 
@@ -163,6 +167,7 @@ impl SelectStyle {
             unselected_marker: theme.muted_foreground,
             disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
             disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
+            border_style: BorderStyle::Rounded,
         }
     }
 
@@ -479,7 +484,7 @@ impl Widget for SelectPanelWidget<'_> {
         let widget = self.0;
         let block = Block::new()
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
+            .border_set(widget.style.border_style.to_border_set())
             .border_style(
                 Style::new()
                     .fg(widget.style.border)
@@ -1283,7 +1288,7 @@ mod tests {
 
     use super::*;
     use crate::runtime::{FocusState, Modifiers, Ratcn, ScrollDirection};
-    use crate::test_support::{Driver, key, mouse};
+    use crate::test_support::{Driver, assert_border, key, mouse};
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum Fruit {
@@ -2905,5 +2910,46 @@ g: DarkGray on #090807 NONE
 h: Black on #090807 NONE
 "
         );
+    }
+
+    /// The style picks the glyphs of the panel's border, drawn by the widget
+    /// and by the component's popup alike. Left alone it stays rounded.
+    #[test]
+    fn the_style_picks_the_panel_border_glyphs() {
+        let theme = Theme::default_dark();
+        let area = Rect::new(0, 0, 16, 5);
+        for (style, border) in [
+            (SelectStyle::fallback(), BorderStyle::Rounded),
+            (SelectStyle::from_theme(&theme), BorderStyle::Rounded),
+            (
+                SelectStyle {
+                    border_style: BorderStyle::Single,
+                    ..SelectStyle::fallback()
+                },
+                BorderStyle::Single,
+            ),
+        ] {
+            let mut buffer = Buffer::empty(area);
+            SelectWidget::new(None)
+                .open(true)
+                .options(&["Mango", "Papaya"])
+                .style(style)
+                .render(area, &mut buffer);
+            assert_border(&buffer, Rect::new(0, 1, 16, 4), border);
+        }
+
+        let mut driver = driver(16, 10);
+        let state = State {
+            open: true,
+            ..State::default()
+        };
+        driver.render(&state, |ctx| {
+            let select = select(items()).style(|theme| SelectStyle {
+                border_style: BorderStyle::Double,
+                ..SelectStyle::from_theme(theme)
+            });
+            ctx.component("select", select, Rect::new(0, 1, 16, 1));
+        });
+        assert_border(driver.buffer(), Rect::new(0, 0, 16, 6), BorderStyle::Double);
     }
 }

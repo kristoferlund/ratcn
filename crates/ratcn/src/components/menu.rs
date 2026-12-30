@@ -18,7 +18,7 @@
 use std::{fmt, rc::Rc};
 
 use crate::{
-    Theme,
+    BorderStyle, Theme,
     color::{
         DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable,
         dim,
@@ -39,7 +39,7 @@ use ratatui::{
     layout::{Position, Rect, Size},
     style::{Color, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Clear, Widget},
+    widgets::{Block, Clear, Widget},
 };
 
 // Match Select in terminals. Ratzilla's WebGL atlas lacks both chevrons.
@@ -202,6 +202,9 @@ pub struct MenuStyle {
     pub disabled_foreground: Color,
     /// Disabled trigger and item fill.
     pub disabled_background: Color,
+    /// Which line-drawing characters the panel border and the separators use.
+    /// See [`BorderStyle`].
+    pub border_style: BorderStyle,
 }
 
 impl MenuStyle {
@@ -226,6 +229,7 @@ impl MenuStyle {
             destructive: Color::LightRed,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
+            border_style: BorderStyle::Rounded,
         }
     }
     /// Derive every menu color from `theme`.
@@ -254,6 +258,7 @@ impl MenuStyle {
             destructive: theme.destructive,
             disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
             disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
+            border_style: BorderStyle::Rounded,
         }
     }
     const fn resolve_surface(self, focused: bool, hovered: bool, disabled: bool) -> Color {
@@ -453,8 +458,9 @@ impl<'a, T> Column<'a, T> {
             .bg(style.panel_background);
         let muted = panel.fg(style.muted_foreground);
         Clear.render(self.area, buf);
+        let set = style.border_style.to_border_set();
         let mut block = Block::bordered()
-            .border_type(BorderType::Rounded)
+            .border_set(set)
             .style(panel)
             .border_style(panel.fg(style.border));
         if let Some(parent) = self.level.parent {
@@ -468,7 +474,8 @@ impl<'a, T> Column<'a, T> {
         {
             if item.value.is_none() {
                 if item.label.is_empty() {
-                    Line::styled("─".repeat(usize::from(row.width)), muted).render(row, buf);
+                    Line::styled(set.horizontal_top.repeat(usize::from(row.width)), muted)
+                        .render(row, buf);
                 } else {
                     Line::styled(format!(" {}", item.label), muted).render(row, buf);
                 }
@@ -1370,7 +1377,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{Driver, key, mouse};
+    use crate::test_support::{Driver, assert_border, key, mouse};
 
     #[derive(Debug, Clone, PartialEq)]
     enum Msg {
@@ -2178,5 +2185,59 @@ mod tests {
             d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 3), &open(10)),
             EventResult::Emit(Msg::Run(1))
         );
+    }
+
+    /// The style picks the glyphs of every column's border and of the
+    /// separators, which meet it at both ends: a heavy box crossed by a thin
+    /// line would look broken. Left alone the box stays rounded.
+    #[test]
+    fn the_style_picks_the_border_and_separator_glyphs() {
+        // The first column is 14 by 5, below the trigger. The submenu opens
+        // level with its first row, over its right border.
+        fn assert_glyphs(buffer: &Buffer, style: BorderStyle) {
+            let set = style.to_border_set();
+            assert_eq!(buffer[(0, 1)].symbol(), set.top_left);
+            assert_eq!(buffer[(0, 5)].symbol(), set.bottom_left);
+            for x in 1..13 {
+                assert_eq!(buffer[(x, 3)].symbol(), set.horizontal_top, "{style:?}");
+            }
+            assert_border(buffer, Rect::new(13, 1, 20, 3), style);
+        }
+        let theme = Theme::default_dark();
+        let items = [
+            MenuItem::new(1, "Share").submenu([MenuItem::new(2, "Email the team")]),
+            MenuItem::separator(),
+            MenuItem::new(3, "Print"),
+        ];
+        let area = Rect::new(0, 0, 40, 6);
+        for (style, border) in [
+            (MenuStyle::fallback(), BorderStyle::Rounded),
+            (MenuStyle::from_theme(&theme), BorderStyle::Rounded),
+            (
+                MenuStyle {
+                    border_style: BorderStyle::Single,
+                    ..MenuStyle::fallback()
+                },
+                BorderStyle::Single,
+            ),
+        ] {
+            let mut buf = Buffer::empty(area);
+            MenuWidget::new("More", &items)
+                .open(true)
+                .focused_item(Some(&2))
+                .style(style)
+                .render(area, &mut buf);
+            assert_glyphs(&buf, border);
+        }
+
+        let mut d = Driver::new(area.width, area.height);
+        d.render(&open(2), |c| {
+            let menu = bind(Menu::new("More", items.clone())).style(|theme| MenuStyle {
+                border_style: BorderStyle::Heavy,
+                ..MenuStyle::from_theme(theme)
+            });
+            c.component("menu", menu, Rect::new(0, 0, 10, 1));
+        });
+        assert_glyphs(d.buffer(), BorderStyle::Heavy);
     }
 }

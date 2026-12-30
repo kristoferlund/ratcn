@@ -150,6 +150,9 @@ TextArea::new()
     })
 ```
 
+`TextAreaStyle::border_style` picks the line-drawing glyphs of a titled field's
+border, `BorderStyle::Single` by default.
+
 `TextAreaStyle::fallback()` is the no-theme starting point: plain ANSI colors
 that render on any terminal.
 
