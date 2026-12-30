@@ -122,6 +122,10 @@ pub static ENTRIES: &[Entry] = &[
         open: || Box::new(checkbox::App::new()),
     },
     Entry {
+        name: "command-palette",
+        open: || Box::new(command_palette::App::new()),
+    },
+    Entry {
         name: "cycle",
         open: || Box::new(cycle::App::new()),
     },
@@ -166,6 +170,10 @@ pub static ENTRIES: &[Entry] = &[
         open: || Box::new(list_people::App::new()),
     },
     Entry {
+        name: "menu",
+        open: || Box::new(menu::App::new()),
+    },
+    Entry {
         name: "panels",
         open: || Box::new(panels::App::new()),
     },
@@ -184,6 +192,10 @@ pub static ENTRIES: &[Entry] = &[
     Entry {
         name: "select",
         open: || Box::new(select::App::new()),
+    },
+    Entry {
+        name: "slider",
+        open: || Box::new(slider::App::new()),
     },
     Entry {
         name: "table",

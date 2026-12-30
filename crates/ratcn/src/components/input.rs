@@ -10,15 +10,16 @@
 //! The text is app-owned, like every other value here: the field reads an
 //! [`InputState`] from app state and emits a new one for each keystroke.
 //! Editing, cursor movement, selection, and horizontal scrolling belong to the
-//! [ratatui-textarea](ratatui_textarea) editor inside that state; what lives
-//! in this module is the look, the keys the field takes and the ones it leaves
-//! to bubble, how a paste becomes one line, and what the mouse does.
+//! [ratatui-textarea](ratatui_textarea) editor inside that state. Which keys
+//! the field takes, how a paste becomes one line, and what the mouse does are
+//! [`single_line_event`]'s; what lives in this module is the look, Enter, and
+//! the masked field's refusal to copy.
 
 use std::{fmt, rc::Rc};
 
 use ratatui::{
     buffer::Buffer,
-    layout::{Position, Rect},
+    layout::Rect,
     style::{Color, Style},
     text::Line,
     widgets::{Block, Widget},
@@ -29,13 +30,10 @@ use crate::{
     color::{FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, away_from, dim},
     geometry::fixed_height,
     runtime::{
-        Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, KeyEvent, Modifiers,
-        MouseButton, MouseEvent, MouseKind, PaintCtx, PointerShape, ScopeOptions,
+        Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, PaintCtx, PointerShape,
+        ScopeOptions,
     },
-    text_edit::{
-        CursorMove, Editor, InputState, WrapMode, cursor_at, editor_input, is_editor_binding,
-        select_dragged,
-    },
+    text_edit::{Editor, InputState, WrapMode, is_clipboard_request, single_line_event},
     theme::resolve_style,
 };
 
@@ -257,20 +255,6 @@ fn paint_adornment(buf: &mut Buffer, area: Rect, line: &Line, style: Style, disa
         buf.set_stringn(area.x, area.y, text, usize::from(area.width), style);
     } else {
         buf.set_line(area.x, area.y, line, area.width);
-    }
-}
-
-/// Where a press at `pointer` puts the cursor. Beside the text in the well
-/// is an adornment, and a press there means that end of the text, however
-/// it is scrolled. Anywhere else it is the character under the pointer, or
-/// one past the edge outside the well, so a drag keeps scrolling.
-fn press_target(editor: &Editor<'_>, well: Rect, text: Rect, pointer: Position) -> CursorMove {
-    if well.contains(pointer) && pointer.x < text.x {
-        CursorMove::Head
-    } else if well.contains(pointer) && pointer.x >= text.right() {
-        CursorMove::End
-    } else {
-        cursor_at(editor, text, pointer)
     }
 }
 
@@ -771,135 +755,6 @@ impl<S, M> Input<S, M> {
             _ => state.editor(),
         }
     }
-
-    /// The key policy. Enter submits and never reaches the editor; the keys
-    /// in [`bubbles`] are not the field's. Of the rest, a key the editor binds
-    /// is the field's: it emits the new state, or is consumed where it changes
-    /// nothing — Left at the start of the text must not walk out into the
-    /// enclosing component, and Ctrl+K at its end must not fire the app's
-    /// shortcut. A key the editor does not bind bubbles, which is how the
-    /// app's own shortcuts pass through a focused field.
-    fn handle_key(&self, key: KeyEvent, state: &InputState) -> EventResult<InputState> {
-        if bubbles(key) {
-            return EventResult::Ignored;
-        }
-        let Some(input) = editor_input(&key).filter(is_editor_binding) else {
-            return EventResult::Ignored;
-        };
-        let mut editor = self.editor(state).clone();
-        // The yank buffer changes only with the text, or on a copy, which
-        // ends the selection: neither goes unseen here.
-        let before = (editor.cursor(), editor.selection_range());
-        let modified = editor.input(input);
-        if modified || before != (editor.cursor(), editor.selection_range()) {
-            EventResult::Emit(InputState::from_editor(editor))
-        } else {
-            EventResult::Consumed
-        }
-    }
-
-    /// Copy the selection to the clipboard, or cut it there. The editor's
-    /// yank buffer takes it too, so Ctrl+Y pastes it back; a copy keeps the
-    /// selection. With nothing selected there is nothing to copy, and the
-    /// request bubbles: that is how an app's Ctrl+C reaches it through a
-    /// focused field. A masked field never copies or cuts, as a
-    /// browser's password field does not: the secret would leave it.
-    fn handle_clip(
-        &self,
-        clip: Clip,
-        state: &InputState,
-        ctx: &mut EventCtx<'_>,
-    ) -> EventResult<InputState> {
-        let mut editor = self.editor(state).clone();
-        if self.mask_char.is_some() || editor.selection_range().is_none_or(|(from, to)| from == to)
-        {
-            return EventResult::Ignored;
-        }
-        match clip {
-            Clip::Cut => {
-                editor.cut();
-            }
-            Clip::Copy => {
-                // Upstream's copy ends the selection, and a copy should not: a
-                // second Ctrl+C would no longer find one, and bubble.
-                let mut copied = editor.clone();
-                copied.copy();
-                editor.set_yank_text(copied.yank_text());
-            }
-        }
-        ctx.set_clipboard(editor.yank_text());
-        EventResult::Emit(InputState::from_editor(editor))
-    }
-
-    /// Insert a paste as one line.
-    fn handle_paste(&self, text: &str, state: &InputState) -> EventResult<InputState> {
-        let text = single_line(text);
-        if text.is_empty() {
-            return EventResult::Ignored;
-        }
-        let mut editor = self.editor(state).clone();
-        editor.insert_str(text);
-        EventResult::Emit(InputState::from_editor(editor))
-    }
-
-    /// The mouse policy. A press on the field claims the rest of the gesture
-    /// and remembers the character it landed on, and is otherwise left to the
-    /// runtime, which focuses the field: an event carries one message, and a
-    /// press spends it on focus. The cursor moves when the gesture says what
-    /// it is — to the pressed character on a click, and on a drag to the
-    /// character under the pointer, selecting from the pressed one. A drag
-    /// that comes back to where it began selects nothing.
-    fn handle_mouse(
-        &self,
-        mouse: &MouseEvent,
-        state: &InputState,
-        ctx: &mut EventCtx<'_>,
-    ) -> EventResult<InputState> {
-        let well = well(ctx.area(), self.title.is_some());
-        let text = self.text_rect(ctx.area());
-        let pointer = Position::new(mouse.column, mouse.row);
-        let painted = self.editor(state);
-        let editor = match mouse.kind {
-            MouseKind::Down(MouseButton::Left) if well.contains(pointer) => {
-                ctx.capture_pointer(MouseButton::Left);
-                *ctx.transient() = DragAnchor(press_target(painted, well, text, pointer));
-                return EventResult::Ignored;
-            }
-            MouseKind::Click(MouseButton::Left) if ctx.pointer_captured() => {
-                let mut editor = painted.clone();
-                editor.cancel_selection();
-                editor.move_cursor(press_target(&editor, well, text, pointer));
-                editor
-            }
-            MouseKind::Drag(MouseButton::Left) if ctx.pointer_captured() => {
-                let DragAnchor(anchor) = *ctx.transient();
-                let mut editor = painted.clone();
-                let pointer = cursor_at(&editor, text, pointer);
-                select_dragged(&mut editor, anchor, pointer);
-                editor
-            }
-            _ => return EventResult::Ignored,
-        };
-        if (painted.cursor(), painted.selection_range())
-            == (editor.cursor(), editor.selection_range())
-        {
-            EventResult::Consumed
-        } else {
-            EventResult::Emit(InputState::from_editor(editor))
-        }
-    }
-}
-
-/// The character a press landed on, kept at the field's identity while the
-/// button is held: where the selection a drag makes begins. It is a position
-/// in the text, not on screen, so it holds while the drag scrolls the view.
-#[derive(Clone, Copy)]
-struct DragAnchor(CursorMove);
-
-impl Default for DragAnchor {
-    fn default() -> Self {
-        Self(CursorMove::Jump(0, 0))
-    }
 }
 
 impl<S: 'static, M: 'static> Component<S, M> for Input<S, M> {
@@ -961,19 +816,14 @@ impl<S: 'static, M: 'static> Component<S, M> for Input<S, M> {
                     _ => EventResult::Ignored,
                 };
             }
-            Event::Key(key) => match clipboard_chord(*key) {
-                Some(clip) => self.handle_clip(clip, read(state), ctx),
-                None => self.handle_key(*key, read(state)),
-            },
-            Event::Copy => self.handle_clip(Clip::Copy, read(state), ctx),
-            Event::Cut => self.handle_clip(Clip::Cut, read(state), ctx),
-            Event::Paste(text) => self.handle_paste(text, read(state)),
-            Event::Mouse(mouse) => self.handle_mouse(mouse, read(state), ctx),
-            #[allow(
-                unreachable_patterns,
-                reason = "`Event` is non-exhaustive in a copy of this file, outside ratcn"
-            )]
-            _ => EventResult::Ignored,
+            // A masked field never copies or cuts, as a browser's password
+            // field does not: the secret would leave it.
+            _ if self.mask_char.is_some() && is_clipboard_request(event) => EventResult::Ignored,
+            _ => {
+                let well = well(ctx.area(), self.title.is_some());
+                let text = self.text_rect(ctx.area());
+                single_line_event(self.editor(read(state)), event, well, text, ctx)
+            }
         };
         match edited {
             EventResult::Emit(next) => EventResult::Emit(on_change(next)),
@@ -998,59 +848,7 @@ impl<S: 'static, M: 'static> Component<S, M> for Input<S, M> {
     }
 }
 
-/// What a copy or cut request asks for.
-#[derive(Clone, Copy)]
-enum Clip {
-    Copy,
-    Cut,
-}
-
-/// Ctrl+C or Ctrl+X. They act on a selection only, so they are the field's to
-/// route rather than the editor's.
-fn clipboard_chord(key: KeyEvent) -> Option<Clip> {
-    if !key.modifiers.ctrl || key.modifiers.alt {
-        return None;
-    }
-    match key.code {
-        KeyCode::Char('c' | 'C') => Some(Clip::Copy),
-        KeyCode::Char('x' | 'X') => Some(Clip::Cut),
-        _ => None,
-    }
-}
-
-/// The keys a field leaves alone, whatever the editor binds them to. Tab and
-/// `BackTab` belong to focus traversal, Esc and the function keys to enclosing
-/// components and the app. One line has no vertical movement to make, so the
-/// vertical keys go too, with the chords the editor binds to the same moves.
-/// Ctrl+M and a raw line break would insert a newline, and Ctrl+J — a line
-/// feed, as a terminal reports it — would delete back to the start of the line.
-fn bubbles(key: KeyEvent) -> bool {
-    let Modifiers { ctrl, alt, .. } = key.modifiers;
-    match key.code {
-        KeyCode::Tab
-        | KeyCode::BackTab
-        | KeyCode::Esc
-        | KeyCode::F(_)
-        | KeyCode::Up
-        | KeyCode::Down
-        | KeyCode::PageUp
-        | KeyCode::PageDown
-        // A raw line break, under any modifiers.
-        | KeyCode::Char('\n' | '\r') => true,
-        KeyCode::Char(char) => match (ctrl, alt) {
-            (false, false) => false,
-            (true, false) => matches!(char.to_ascii_lowercase(), 'j' | 'm' | 'n' | 'p' | 'v'),
-            (false, true) => matches!(
-                char.to_ascii_lowercase(),
-                'n' | 'p' | 'v' | '<' | '>' | '[' | ']'
-            ),
-            (true, true) => matches!(char.to_ascii_lowercase(), 'n' | 'p'),
-        },
-        _ => false,
-    }
-}
-
-/// A paste, or a placeholder, as one line: each line break and each tab
+/// A placeholder as one line: each line break and each tab
 /// becomes a space, and every other control character is dropped.
 fn single_line(text: &str) -> String {
     text.replace("\r\n", "\n")
@@ -1066,7 +864,9 @@ fn single_line(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::{ChildId, FocusState, Ratcn, ScrollDirection};
+    use crate::runtime::{
+        ChildId, FocusState, KeyEvent, Modifiers, MouseButton, MouseKind, Ratcn, ScrollDirection,
+    };
     use crate::test_support::{Driver, key, key_with, mouse, styled_snapshot};
     use crate::{Dialog, ScrollArea};
 
@@ -2180,7 +1980,9 @@ mod tests {
             .paint(area, &mut buffer);
         assert_eq!(shown(&buffer), "defghij ");
 
-        editor.input(editor_input(&KeyEvent::new(KeyCode::Left)).expect("an editor key"));
+        editor.input(
+            crate::text_edit::editor_input(&KeyEvent::new(KeyCode::Left)).expect("an editor key"),
+        );
         let state = InputState::from_editor(editor);
         let mut buffer = Buffer::empty(area);
         InputWidget::new(&state)
