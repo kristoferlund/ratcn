@@ -791,18 +791,11 @@ impl ColViewport {
         Some(next)
     }
 
-    fn composite(
-        &self,
-        scratch: &Buffer,
-        target: Rect,
-        clip: Rect,
-        dest: &mut Buffer,
-        divider_fg: Color,
-    ) {
+    fn composite(&self, scratch: &Buffer, target: Rect, dest: &mut Buffer, divider_fg: Color) {
         let height = target.height.min(scratch.area.height);
         // Frozen leading columns.
         let frozen_w = self.frozen_span.min(target.width).min(scratch.area.width);
-        blit_slice(scratch, dest, clip, 0, target.x, target.y, frozen_w, height);
+        blit_slice(scratch, dest, 0, target.x, target.y, frozen_w, height);
         // Scrolled columns.
         if self.frozen < self.virtual_x.len() && self.scroll_view_w > 0 {
             let src_x = self.virtual_x[self.frozen + self.painted_offset];
@@ -810,14 +803,14 @@ impl ColViewport {
             let avail_dst = target.width.saturating_sub(frozen_w);
             let avail_src = scratch.area.width.saturating_sub(src_x);
             let copy_w = self.scroll_view_w.min(avail_dst).min(avail_src);
-            blit_slice(scratch, dest, clip, src_x, dst_x, target.y, copy_w, height);
+            blit_slice(scratch, dest, src_x, dst_x, target.y, copy_w, height);
         }
         // Subtle separator inside the trailing frozen gap once scrolled right.
         if self.show_frozen_divider() {
             let x = target.x.saturating_add(self.frozen_span - 1);
             for dy in 0..height {
                 let y = target.y.saturating_add(dy);
-                if clip.contains(Position::new(x, y))
+                if target.contains(Position::new(x, y))
                     && let Some(cell) = dest.cell_mut((x, y))
                 {
                     cell.set_symbol("│").set_fg(divider_fg);
@@ -850,14 +843,9 @@ fn natural_col_width(constraint: Constraint, share: u16, fill_min: u16) -> u16 {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "coordinates for blitting one clipped horizontal band"
-)]
 fn blit_slice(
     src: &Buffer,
     dst: &mut Buffer,
-    clip: Rect,
     src_x: u16,
     dst_x: u16,
     dst_y: u16,
@@ -871,9 +859,6 @@ fn blit_slice(
         let y = dst_y.saturating_add(dy);
         for dx in 0..width {
             let x = dst_x.saturating_add(dx);
-            if !clip.contains(Position::new(x, y)) {
-                continue;
-            }
             let Some(from) = src.cell((src_x.saturating_add(dx), dy)) else {
                 continue;
             };
@@ -1855,8 +1840,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Table<T, S, M> {
         scratch.set_style(canvas, look.base);
         render_native(table, canvas, &mut scratch, native_state);
         ctx.with_buffer(target, |r, b| {
-            self.col_viewport
-                .composite(&scratch, target, r, b, look.divider);
+            self.col_viewport.composite(&scratch, r, b, look.divider);
         });
     }
 
