@@ -20,6 +20,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `CheckboxStyle::checked_marker_color` and
   `unchecked_marker_color` are now `checked_marker` and `unchecked_marker`, as
   the marker colors of the other styles are named.
+- **Breaking:** `CycleStyle`, `InputStyle` and `TextAreaStyle` have a new
+  `disabled_background` field, `Color::Reset` in `fallback()`.
+- Disabled controls share one look. A disabled Checkbox, Cycle, Input, TextArea,
+  unselected tab, and secondary, outline or ghost Button dims like a disabled
+  List, so a filled Input no longer looks like an empty one. Default and
+  destructive buttons and the selected tab look as before.
 
 ### Added
 

@@ -129,7 +129,7 @@ TextArea::new()
 destructive color. It is a look and nothing more: the field stays editable, and
 what counts as invalid is your decision.
 
-`.disabled(true)` mutes the field, hides the cursor, takes it out of Tab
+`.disabled(true)` dims the field, hides the cursor, takes it out of Tab
 traversal, and makes it ignore every event.
 
 ## Styling

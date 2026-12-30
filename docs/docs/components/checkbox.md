@@ -68,7 +68,7 @@ Two options are a Checkbox wearing its states as labels; three or more are a
 
 ## Disabled
 
-`.disabled(true)` mutes the row, takes it out of Tab order, and ignores events.
+`.disabled(true)` dims the row, takes it out of Tab order, and ignores events.
 Pass the flag from app state, which is in scope while declaring.
 Disabling takes effect at the next render
 ([what an event sees](../concepts/rendering-and-events#what-an-event-sees)),

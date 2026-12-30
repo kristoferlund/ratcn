@@ -29,7 +29,7 @@ use ratatui::{
 
 use crate::{
     Theme,
-    color::ghost_fills,
+    color::{DISABLED_DIM, blendable, dim, ghost_fills},
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, KeyEvent, MeasuredComponent,
         MouseButton, MouseKind, PaintCtx, PointerShape, ScopeOptions,
@@ -97,6 +97,7 @@ impl CheckboxStyle {
     /// marking the checked box.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
+        let backdrop = blendable(theme.background, theme.surface);
         let (focused_background, hovered_background) =
             ghost_fills(theme.secondary, theme.background);
         Self {
@@ -105,7 +106,7 @@ impl CheckboxStyle {
             focused_background,
             hovered_foreground: theme.foreground,
             hovered_background,
-            disabled_foreground: theme.muted_foreground,
+            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
             checked_marker: theme.primary,
             unchecked_marker: theme.muted_foreground,
         }
