@@ -81,7 +81,7 @@ impl ProgressStyle {
             fill: Color::Cyan,
             track: Color::DarkGray,
             label: Color::Gray,
-            value: Color::Gray,
+            value: Color::Reset,
         }
     }
 

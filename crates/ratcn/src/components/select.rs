@@ -117,18 +117,18 @@ impl SelectStyle {
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
-            value_foreground: Color::White,
+            value_foreground: Color::Reset,
             placeholder_foreground: Color::DarkGray,
             trigger_background: Color::Reset,
             focused_trigger_background: Color::Reset,
-            hovered_trigger_background: Color::DarkGray,
+            hovered_trigger_background: Color::Reset,
             indicator: Color::DarkGray,
             border: Color::DarkGray,
             panel_background: Color::Reset,
             option_foreground: Color::Reset,
             focused_option_foreground: Color::Black,
             focused_option_background: Color::Cyan,
-            selected_foreground: Color::White,
+            selected_foreground: Color::Reset,
             selected_focused_foreground: Color::Black,
             selected_focused_background: Color::Cyan,
             selected_marker: Color::LightGreen,
@@ -2895,19 +2895,18 @@ g: #A1A1A1 on #282828 NONE
 │ ● Mango  │|
 │ ○ Papaya │|
 ╰──────────╯|
-abbbbbaaaaca
-dddddddddddd
-deeffffffffd
-dgghhhhhhhhd
-dddddddddddd
+aaaaaaaaaaba
+cccccccccccc
+cddeeeeeeeec
+cffggggggggc
+cccccccccccc
 a: Reset on Reset NONE
-b: White on Reset NONE
-c: DarkGray on Reset NONE
-d: DarkGray on Blue NONE
-e: Red on Blue NONE
-f: White on Blue NONE
-g: DarkGray on #090807 NONE
-h: Black on #090807 NONE
+b: DarkGray on Reset NONE
+c: DarkGray on Blue NONE
+d: Red on Blue NONE
+e: Reset on Blue NONE
+f: DarkGray on #090807 NONE
+g: Black on #090807 NONE
 "
         );
     }

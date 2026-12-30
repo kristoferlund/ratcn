@@ -46,6 +46,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   widgets that paint them, or a pending clipboard write, so a logged message or
   state does not carry a password. Print `state.value()` to see the text.
 - A `Menu` in a layer no longer panics when the frame hides its trigger.
+- Unthemed `fallback()` styles read on light and dark terminals. A focused
+  Cycle was black on the terminal's own background, a Tooltip and the Select and
+  Menu triggers were white on it, and a toast was the terminal's text on black.
+  Hovering a List, Tree, Table, CommandPalette, or a Select or Menu trigger no
+  longer fills it dark gray, which hid the gray marks on it.
 
 ## [0.2.1] - 2026-12-30
 

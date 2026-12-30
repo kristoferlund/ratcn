@@ -156,7 +156,7 @@ impl CommandPaletteStyle {
             muted_foreground: Color::Gray,
             background: Color::Reset,
             focused_background: Color::Reset,
-            hovered_background: Color::DarkGray,
+            hovered_background: Color::Reset,
             focused_row_background: Color::Blue,
             border: Color::DarkGray,
             cursor_foreground: Color::Black,
