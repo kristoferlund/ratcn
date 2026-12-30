@@ -23,15 +23,15 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the marker colors of the other styles are named.
 - **Breaking:** `CycleStyle`, `InputStyle` and `TextAreaStyle` have a new
   `disabled_background` field, `Color::Reset` in `fallback()`.
-- Disabled controls share one look. A disabled Checkbox, Cycle, Input, TextArea,
-  unselected tab, and secondary, outline or ghost Button dims like a disabled
-  List, so a filled Input no longer looks like an empty one. Default and
-  destructive buttons and the selected tab look as before.
 - **Breaking:** `SelectStyle` has new `invalid_foreground` and
   `trigger_border_style` fields, and `CheckboxStyle` a new `invalid_foreground`.
 - **Breaking:** `Tree::item_focus` passes its message the value and the
   resulting scroll offset, as List and Table do. Write `|value, _| ...` to keep
   ignoring it.
+- Disabled controls share one look. A disabled Checkbox, Cycle, Input, TextArea,
+  unselected tab, and secondary, outline or ghost Button dims like a disabled
+  List, so a filled Input no longer looks like an empty one. Default and
+  destructive buttons and the selected tab look as before.
 - Dialog, CommandPalette and toasts have rounded borders by default, like the
   Select, Menu and Tooltip that already float above the content. Set
   `border_style` to `BorderStyle::Single` for the old look.
