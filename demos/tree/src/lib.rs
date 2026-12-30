@@ -4,7 +4,8 @@
 //! set of open folders, all keyed by path, so folding a folder keeps the
 //! expansion inside it. Fold `src` while a file in it is open: the folder
 //! stands in for the hidden cursor, and opening it again shows the file still
-//! selected. `paint_item` adds the folder and file icons.
+//! selected. `paint_item` adds icons in the terminal and marks folders with
+//! a trailing slash in the browser.
 
 use std::collections::BTreeSet;
 
@@ -43,8 +44,7 @@ fn files() -> [TreeItem<&'static str>; 4] {
     ]
 }
 
-// Nerd Font icons: the browser demo bundles the font. In a terminal without
-// one they show as boxes; drop the icon, or mark folders as `ls -F` does.
+// In a terminal without a Nerd Font, use the browser fallback below.
 fn icon(path: &str, branch: bool, open: bool) -> &'static str {
     match (branch, open) {
         (true, true) => "\u{f07c}",  // open folder
@@ -140,7 +140,12 @@ impl demo_shared::Demo for App {
                 )
                 .selection(|state: &AppState| state.opened_file, Msg::FileOpened)
                 .paint_item(|_, row| {
-                    format!("{} {}", icon(row.value, row.branch, row.open), row.label)
+                    // The WebGL glyph atlas lacks Nerd Font icons.
+                    if cfg!(target_arch = "wasm32") {
+                        format!("{}{}", row.label, if row.branch { "/" } else { "" })
+                    } else {
+                        format!("{} {}", icon(row.value, row.branch, row.open), row.label)
+                    }
                 });
             let content_area = area.centered(
                 Constraint::Length(TREE_WIDTH),
