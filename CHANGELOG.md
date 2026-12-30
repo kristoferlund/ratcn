@@ -51,6 +51,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Tree` takes `open_marker`, `closed_marker`, `selected_marker` and
   `unselected_marker`, and `Menu` the last two, so their glyphs can be replaced
   as List's can.
+- `Select::from_shared` and `Menu::from_shared` take items the app keeps in an
+  `Arc`, as List does, so a large set is not rebuilt every frame.
 
 ### Fixed
 

@@ -13,7 +13,7 @@
 //! the items on screen, while [`Select::paint_item`] receives the shared item
 //! state used by List.
 
-use std::{fmt, rc::Rc};
+use std::{fmt, rc::Rc, sync::Arc};
 
 use ratatui::{
     buffer::Buffer,
@@ -675,7 +675,7 @@ fn emit_item<T: Clone, S, M>(
 /// them after they bubble through the popup. Paste events bubble for the same
 /// reason; Select has no text-editing behavior.
 pub struct Select<T, S, M> {
-    items: Rc<[ListItem<T>]>,
+    items: Arc<[ListItem<T>]>,
     placeholder: String,
     open: Option<OpenBinding<S, M>>,
     focused_item: Option<ItemBinding<S, T, M>>,
@@ -712,8 +712,19 @@ impl<T, S, M> Select<T, S, M> {
     /// Values must be unique within this declaration.
     #[must_use]
     pub fn new(items: impl IntoIterator<Item = impl Into<ListItem<T>>>) -> Self {
+        Self::from_shared(items.into_iter().map(Into::into).collect())
+    }
+
+    /// Construct a Select over options the app already holds.
+    ///
+    /// A Select is declared again every frame, and [`new`](Self::new) builds
+    /// its options again every time. Keep a long set in app state as an
+    /// `Arc<[ListItem<T>]>` and hand a clone of the pointer here instead:
+    /// constructing the Select then neither copies nor allocates the options.
+    #[must_use]
+    pub fn from_shared(items: Arc<[ListItem<T>]>) -> Self {
         Self {
-            items: items.into_iter().map(Into::into).collect(),
+            items,
             placeholder: String::new(),
             open: None,
             focused_item: None,
@@ -1099,7 +1110,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             return;
         };
         self.page_size = viewport.visible_items(panel_inner(panel_area)).max(1);
-        let items = Rc::clone(&self.items);
+        let items = Arc::clone(&self.items);
         let open = Rc::clone(open);
         let focused_item = self.focused_item.clone();
         let selected = self.selected.clone();
@@ -1203,7 +1214,7 @@ fn panel_inner(panel: Rect) -> Rect {
 }
 
 struct SelectPanel<T, S, M> {
-    items: Rc<[ListItem<T>]>,
+    items: Arc<[ListItem<T>]>,
     open: ReadOpenFn<S>,
     focused_item: Option<ItemBinding<S, T, M>>,
     selected: Option<ItemBinding<S, T, M>>,
@@ -3186,5 +3197,13 @@ g: Black on #090807 NONE
             paint(SelectWidget::new(None).placeholder("Pick")),
             [red, red, style.placeholder_foreground]
         );
+    }
+
+    /// A long set of options is held once and shared, not rebuilt per frame.
+    #[test]
+    fn from_shared_keeps_the_apps_own_options() {
+        let shared: Arc<[ListItem<Fruit>]> = items().into();
+        let select = Select::<Fruit, State, Msg>::from_shared(Arc::clone(&shared));
+        assert!(Arc::ptr_eq(&select.items, &shared));
     }
 }

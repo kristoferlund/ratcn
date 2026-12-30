@@ -15,7 +15,7 @@
 //! The active item determines the whole open path: its column and every
 //! ancestor's are open, with the ancestors' rows marked as open.
 
-use std::{fmt, rc::Rc};
+use std::{fmt, rc::Rc, sync::Arc};
 
 use crate::{
     BorderStyle, Theme,
@@ -853,7 +853,7 @@ impl Markers {
 /// ```
 pub struct Menu<T, S, M> {
     label: String,
-    items: Rc<[MenuItem<T>]>,
+    items: Arc<[MenuItem<T>]>,
     open: Option<OpenBinding<S, M>>,
     focused_item: Option<ItemBinding<S, T, M>>,
     select: Option<OnChangeFn<T, M>>,
@@ -880,10 +880,18 @@ impl<T, S, M> Menu<T, S, M> {
     /// Values must be unique across every level; a debug build panics on
     /// duplicates.
     pub fn new(label: impl Into<String>, items: impl IntoIterator<Item = MenuItem<T>>) -> Self {
+        Self::from_shared(label, items.into_iter().collect())
+    }
+    /// Construct a Menu over items the app already holds.
+    ///
+    /// A Menu is declared again every frame, and [`new`](Self::new) builds its
+    /// items again every time. Keep a large menu in app state as an
+    /// `Arc<[MenuItem<T>]>` and hand a clone of the pointer here instead.
+    pub fn from_shared(label: impl Into<String>, items: Arc<[MenuItem<T>]>) -> Self {
         let radio = MarkerGlyphs::radio();
         Self {
             label: label.into(),
-            items: items.into_iter().collect(),
+            items,
             open: None,
             focused_item: None,
             select: None,
@@ -1069,7 +1077,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
         };
         let style = resolve_style(self.style.as_deref(), ctx.theme, MenuStyle::from_theme);
         let column = PanelColumn {
-            items: Rc::clone(&self.items),
+            items: Arc::clone(&self.items),
             open: Rc::clone(open),
             read: Rc::clone(read),
             bounds,
@@ -1211,7 +1219,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
 // One column of the open panel. It takes pointer events only; keyboard focus
 // stays with the button.
 struct PanelColumn<T, S, M> {
-    items: Rc<[MenuItem<T>]>,
+    items: Arc<[MenuItem<T>]>,
     open: ReadOpenFn<S>,
     read: ReadFn<S, T>,
     bounds: Rect,
@@ -1338,7 +1346,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
         // with may be in a scrolled viewport's.
         self.area = ctx.area();
         self.bounds = ctx.frame_area();
-        let items = Rc::clone(&self.items);
+        let items = Arc::clone(&self.items);
         let markers = self.markers.clone();
         let panel = MenuPanel::new(&items, (self.read)(ctx.state()).as_ref(), markers.glyphs());
         let levels = &panel.levels;
@@ -1376,7 +1384,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M>
         here.leftward = self.leftward;
         let col = here.submenu(next, depth, self.bounds, depth + 1 == levels.len());
         PanelColumn {
-            items: Rc::clone(&self.items),
+            items: Arc::clone(&self.items),
             open: Rc::clone(&self.open),
             read: Rc::clone(&self.read),
             bounds: self.bounds,
@@ -2350,5 +2358,13 @@ mod tests {
         let screen: String = (0..8).map(|y| driver.row(y) + "\n").collect();
         assert!(screen.contains("[x] A long enough label "), "{screen}");
         assert!(screen.contains("[ ] By most recent name "), "{screen}");
+    }
+
+    /// A large menu is held once and shared, not rebuilt per frame.
+    #[test]
+    fn from_shared_keeps_the_apps_own_items() {
+        let shared: Arc<[MenuItem<u8>]> = [MenuItem::new(1, "Open")].into();
+        let menu = Menu::<u8, (), ()>::from_shared("File", Arc::clone(&shared));
+        assert!(Arc::ptr_eq(&menu.items, &shared));
     }
 }
