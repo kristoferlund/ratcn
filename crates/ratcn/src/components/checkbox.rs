@@ -52,7 +52,10 @@ const DEFAULT_MARKERS: MarkerGlyphs<'static> = MarkerGlyphs::checkbox();
 /// background over the row, the way a small ghost button raises, each with its
 /// own label color the way [`ButtonStyle`](crate::ButtonStyle) carries one per
 /// state; the markers keep their colors on the fills, the way a list's markers
-/// do on its cursor row. Disabled mutes everything and wins over both.
+/// do on its cursor row. Invalid recolors the label and marker at rest; on a
+/// fill they read as on any other checkbox, since no red reads on every fill,
+/// as on a [`MenuStyle`](crate::MenuStyle)'s destructive row. Disabled dims
+/// everything and wins over all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CheckboxStyle {
     /// Label color at rest.
@@ -67,6 +70,8 @@ pub struct CheckboxStyle {
     pub hovered_background: Color,
     /// Label and marker color while disabled.
     pub disabled_foreground: Color,
+    /// Label and marker color at rest while invalid.
+    pub invalid_foreground: Color,
     /// Checked marker color.
     pub checked_marker: Color,
     /// Unchecked marker color.
@@ -87,6 +92,7 @@ impl CheckboxStyle {
             hovered_foreground: Color::Black,
             hovered_background: Color::LightCyan,
             disabled_foreground: Color::DarkGray,
+            invalid_foreground: Color::Red,
             checked_marker: Color::LightGreen,
             unchecked_marker: Color::DarkGray,
         }
@@ -107,6 +113,7 @@ impl CheckboxStyle {
             hovered_foreground: theme.foreground,
             hovered_background,
             disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
+            invalid_foreground: theme.destructive,
             checked_marker: theme.primary,
             unchecked_marker: theme.muted_foreground,
         }
@@ -117,7 +124,7 @@ impl CheckboxStyle {
     /// focus is what keeps pointing at the box you are on visible.
     #[allow(
         clippy::fn_params_excessive_bools,
-        reason = "checked is the content and the other three are the independent interaction states every control carries; none combine into an enum"
+        reason = "checked is the content and the others are the independent interaction states every control carries; none combine into an enum"
     )]
     fn resolve(
         self,
@@ -125,18 +132,24 @@ impl CheckboxStyle {
         focused: bool,
         hovered: bool,
         disabled: bool,
+        invalid: bool,
     ) -> ResolvedCheckboxStyle {
+        let invalid = invalid && !focused && !hovered;
         let foreground = if disabled {
             self.disabled_foreground
         } else if hovered {
             self.hovered_foreground
         } else if focused {
             self.focused_foreground
+        } else if invalid {
+            self.invalid_foreground
         } else {
             self.foreground
         };
         let marker = if disabled {
             self.disabled_foreground
+        } else if invalid {
+            self.invalid_foreground
         } else if checked {
             self.checked_marker
         } else {
@@ -174,7 +187,7 @@ struct ResolvedCheckboxStyle {
 /// given.
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "checked is the content and the other three are the independent interaction states every control carries; none combine into an enum"
+    reason = "checked is the content and the others are the independent interaction states every control carries; none combine into an enum"
 )]
 #[derive(Debug)]
 pub struct CheckboxWidget<'a> {
@@ -185,6 +198,7 @@ pub struct CheckboxWidget<'a> {
     focused: bool,
     hovered: bool,
     disabled: bool,
+    invalid: bool,
     style: CheckboxStyle,
 }
 
@@ -200,6 +214,7 @@ impl<'a> CheckboxWidget<'a> {
             focused: false,
             hovered: false,
             disabled: false,
+            invalid: false,
             style: CheckboxStyle::fallback(),
         }
     }
@@ -257,6 +272,13 @@ impl<'a> CheckboxWidget<'a> {
         self
     }
 
+    /// Paint the label and marker in the invalid color, at rest.
+    #[must_use]
+    pub const fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+
     /// Columns this checkbox paints: the marker column, one space, the label.
     ///
     /// The same in both states — the marker column is the wider of the two
@@ -297,9 +319,13 @@ impl Widget for CheckboxWidget<'_> {
         if area.width == 0 {
             return;
         }
-        let style = self
-            .style
-            .resolve(self.checked, self.focused, self.hovered, self.disabled);
+        let style = self.style.resolve(
+            self.checked,
+            self.focused,
+            self.hovered,
+            self.disabled,
+            self.invalid,
+        );
         let mut marker_style = Style::default().fg(style.marker);
         let mut label_style = Style::default().fg(style.foreground);
         if let Some(background) = style.background {
@@ -354,6 +380,7 @@ pub struct Checkbox<S, M> {
     unchecked_marker: String,
     checked: Option<(ReadCheckedFn<S>, OnToggleFn<M>)>,
     disabled: bool,
+    invalid: bool,
     style: Option<StyleFn>,
 }
 
@@ -378,6 +405,7 @@ impl<S, M> Checkbox<S, M> {
             unchecked_marker: DEFAULT_MARKERS.unselected.to_owned(),
             checked: None,
             disabled: false,
+            invalid: false,
             style: None,
         }
     }
@@ -422,6 +450,15 @@ impl<S, M> Checkbox<S, M> {
     #[must_use]
     pub const fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Paint the label and marker in the invalid color, at rest: under focus
+    /// or hover the checkbox reads like any other. Purely a look: it still
+    /// toggles, and what counts as invalid is the app's decision.
+    #[must_use]
+    pub const fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
         self
     }
 
@@ -490,6 +527,7 @@ impl<S: 'static, M: 'static> Component<S, M> for Checkbox<S, M> {
             .focused(ctx.focused())
             .hovered(ctx.hovered() && self.can_act())
             .disabled(self.disabled)
+            .invalid(self.invalid)
             .style(style);
         ctx.widget(widget, ctx.area());
         if self.can_act() {
@@ -915,6 +953,33 @@ mod tests {
             .map(|column| buffer.cell((column, 0)).expect("cell").symbol())
             .collect();
         assert!(row.starts_with("[x] Vim bindings"), "{row:?}");
+    }
+
+    /// The error shows at rest on both halves. On a fill it gives way, since
+    /// the red vanishes into some themes' fills, and disabled wins over it: a
+    /// box the user cannot tick must not ask them to fix it.
+    #[test]
+    fn invalid_recolors_a_checkbox_at_rest_only() {
+        let theme = Theme::default_dark();
+        let style = CheckboxStyle::from_theme(&theme);
+        let area = Rect::new(0, 0, 10, 1);
+        let paint = |widget: CheckboxWidget<'_>| {
+            let mut buffer = Buffer::empty(area);
+            widget
+                .themed(&theme)
+                .invalid(true)
+                .render(area, &mut buffer);
+            (buffer[(0, 0)].fg, buffer[(2, 0)].fg)
+        };
+        let widget = || CheckboxWidget::new("Terms", true);
+
+        let red = style.invalid_foreground;
+        assert_eq!(paint(widget()), (red, red));
+        let on_fill = (style.checked_marker, style.focused_foreground);
+        assert_eq!(paint(widget().focused(true)), on_fill);
+        assert_eq!(paint(widget().hovered(true)), on_fill);
+        let dimmed = style.disabled_foreground;
+        assert_eq!(paint(widget().disabled(true)), (dimmed, dimmed));
     }
 
     /// Disabled is the loudest state: no events, no traversal, and no fill

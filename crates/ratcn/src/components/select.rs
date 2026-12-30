@@ -19,13 +19,14 @@ use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Color, Style},
-    text::Text,
+    text::{Line, Text},
     widgets::{Block, Borders, Clear, Widget},
 };
 
 use crate::color::{
     DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable, dim,
 };
+use crate::geometry::fixed_height;
 use crate::linear_nav::{self, Axis};
 use crate::list_core::{
     self, KeyIntent, ListItem, ListItemState, PressedItem, RowIntent, RowViewport, WheelHold,
@@ -38,8 +39,10 @@ use crate::selection_indicator;
 use crate::theme::resolve_style;
 use crate::{BorderStyle, Theme};
 
-/// The trigger height in terminal rows.
-const TRIGGER_HEIGHT: u16 = 1;
+/// The trigger height in terminal rows: one, or three with a titled border.
+const fn trigger_height(titled: bool) -> u16 {
+    if titled { 3 } else { 1 }
+}
 
 /// How many options a Select shows before the panel scrolls.
 const DEFAULT_MAX_VISIBLE_ITEMS: u16 = 8;
@@ -55,7 +58,9 @@ const INDICATOR_OPEN: &str = "∧";
 ///   placeholder). Its fill responds to the control's interaction state:
 ///   `focused_trigger_background` while the select has focus,
 ///   `hovered_trigger_background` while it is hovered (hover wins over
-///   focus), `trigger_background` at rest.
+///   focus), `trigger_background` at rest. Invalid recolors its value,
+///   border, and title whatever the interaction, as an
+///   [`InputStyle`](crate::InputStyle) does; only disabled wins over it.
 /// - **The panel** — the popup listing the options, filled with
 ///   `panel_background` inside a `border`. Option rows are then colored by
 ///   two independent facts, whether the cursor is on the option and whether
@@ -71,7 +76,7 @@ const INDICATOR_OPEN: &str = "∧";
 /// [`Select::style`] or [`SelectWidget::style`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SelectStyle {
-    /// Text color of the chosen value on the trigger.
+    /// Text color of the chosen value on the trigger, and of the title.
     pub value_foreground: Color,
     /// Text color of the placeholder shown while nothing is chosen.
     pub placeholder_foreground: Color,
@@ -83,7 +88,13 @@ pub struct SelectStyle {
     pub hovered_trigger_background: Color,
     /// Trigger indicator color.
     pub indicator: Color,
-    /// Panel border color.
+    /// Value, border, and title color of the trigger while invalid.
+    pub invalid_foreground: Color,
+    /// Which line-drawing characters the border around a trigger with a
+    /// [`title`](Select::title) uses. See [`BorderStyle`].
+    pub trigger_border_style: BorderStyle,
+    /// Border color of the panel, and of the trigger with a
+    /// [`title`](Select::title).
     pub border: Color,
     /// Panel fill.
     pub panel_background: Color,
@@ -123,6 +134,8 @@ impl SelectStyle {
             focused_trigger_background: Color::Reset,
             hovered_trigger_background: Color::Reset,
             indicator: Color::DarkGray,
+            invalid_foreground: Color::Red,
+            trigger_border_style: BorderStyle::Single,
             border: Color::DarkGray,
             panel_background: Color::Reset,
             option_foreground: Color::Reset,
@@ -155,6 +168,8 @@ impl SelectStyle {
             focused_trigger_background: panel_background,
             hovered_trigger_background: dim(theme.field, away, FIELD_HOVER_SHIFT),
             indicator: theme.muted_foreground,
+            invalid_foreground: theme.destructive,
+            trigger_border_style: BorderStyle::Single,
             border: theme.border,
             panel_background,
             option_foreground: theme.muted_foreground,
@@ -212,7 +227,7 @@ impl SelectStyle {
 /// and keep driving the open state, cursor, and selection however you already
 /// do.
 ///
-/// It paints a one-row trigger and, when opened, a bordered panel immediately
+/// It paints the trigger and, when opened, a bordered panel immediately
 /// below it within the supplied area. The interactive [`Select`] paints the
 /// same parts separately so its panel can live in a popup layer.
 #[expect(clippy::struct_excessive_bools, reason = "independent paint states")]
@@ -231,6 +246,8 @@ pub struct SelectWidget<'a> {
     focused: bool,
     hovered: bool,
     disabled: bool,
+    invalid: bool,
+    title: Option<&'a str>,
     /// The marker shown on a selected option, when the panel paints its own
     /// rows.
     selected_marker: &'a str,
@@ -258,6 +275,8 @@ impl<'a> SelectWidget<'a> {
             focused: false,
             hovered: false,
             disabled: false,
+            invalid: false,
+            title: None,
             selected_marker: radio.selected,
             unselected_marker: radio.unselected,
             style: SelectStyle::fallback(),
@@ -397,6 +416,27 @@ impl<'a> SelectWidget<'a> {
         self.disabled = disabled;
         self
     }
+
+    /// Paint the value, border, and title in the invalid color.
+    #[must_use]
+    pub const fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+
+    /// Draw a border around the trigger with `title` on it. The trigger then
+    /// takes three rows instead of one, and an open panel paints below them.
+    #[must_use]
+    pub const fn title(mut self, title: &'a str) -> Self {
+        self.title = Some(title);
+        self
+    }
+
+    /// Rows the trigger occupies: 1, or 3 with a [`title`](Self::title).
+    #[must_use]
+    pub const fn height(&self) -> u16 {
+        trigger_height(self.title.is_some())
+    }
 }
 
 /// How many whole options a panel shows: every option, capped at `max_visible`
@@ -417,17 +457,18 @@ impl Widget for SelectWidget<'_> {
         if !self.open || self.disabled {
             return;
         }
-        // The standalone widget reserves one trigger row and two border rows.
+        // The standalone widget reserves the trigger and two border rows.
+        let trigger = self.height();
         let visible = visible_count(
             self.options.len(),
             u16::MAX,
-            area.height.saturating_sub(TRIGGER_HEIGHT + 2),
+            area.height.saturating_sub(trigger + 2),
             self.row_height,
         );
         if visible > 0 {
             let panel = Rect::new(
                 area.x,
-                area.y + 1,
+                area.y + trigger,
                 area.width,
                 visible * self.row_height + 2,
             );
@@ -437,20 +478,35 @@ impl Widget for SelectWidget<'_> {
 }
 
 fn paint_trigger(widget: SelectWidget<'_>, area: Rect, buf: &mut Buffer) {
-    let area = Rect { height: 1, ..area }.intersection(buf.area);
-    let background = widget
-        .style
-        .resolve_surface(widget.focused, widget.hovered, widget.disabled);
-    let (text, foreground) = if widget.disabled {
-        (
-            widget.value.unwrap_or(widget.placeholder),
-            widget.style.disabled_foreground,
-        )
+    let style = widget.style;
+    let value_foreground = if widget.disabled {
+        style.disabled_foreground
+    } else if widget.invalid {
+        style.invalid_foreground
     } else {
-        widget.value.map_or(
-            (widget.placeholder, widget.style.placeholder_foreground),
-            |value| (value, widget.style.value_foreground),
-        )
+        style.value_foreground
+    };
+    if let Some(title) = widget.title {
+        let border = if widget.invalid && !widget.disabled {
+            style.invalid_foreground
+        } else {
+            style.border
+        };
+        Block::bordered()
+            .border_set(style.trigger_border_style.to_border_set())
+            .border_style(Style::new().fg(border))
+            .title(Line::styled(title, Style::new().fg(value_foreground)))
+            .render(trigger_area(area, true), buf);
+    }
+    let area = trigger_row(area, widget.title.is_some()).intersection(buf.area);
+    if area.is_empty() {
+        return;
+    }
+    let background = style.resolve_surface(widget.focused, widget.hovered, widget.disabled);
+    let (text, foreground) = match widget.value {
+        Some(value) => (value, value_foreground),
+        None if widget.disabled => (widget.placeholder, style.disabled_foreground),
+        None => (widget.placeholder, style.placeholder_foreground),
     };
     buf.set_style(area, Style::new().bg(background));
     buf.set_stringn(
@@ -467,9 +523,9 @@ fn paint_trigger(widget: SelectWidget<'_>, area: Rect, buf: &mut Buffer) {
             INDICATOR_CLOSED
         };
         let color = if widget.disabled {
-            widget.style.disabled_foreground
+            style.disabled_foreground
         } else {
-            widget.style.indicator
+            style.indicator
         };
         buf.set_string(area.right() - 2, area.y, indicator, Style::new().fg(color));
     }
@@ -579,7 +635,8 @@ fn emit_item<T: Clone, S, M>(
     })
 }
 
-/// A one-row select trigger with an option panel declared as a popup layer.
+/// A select trigger, one row or three with a [`title`](Self::title), with an
+/// option panel declared as a popup layer.
 ///
 /// The panel is a child popup anchored at the Select's identity. It paints over
 /// the trigger with its top border one row above the trigger, so the first
@@ -625,6 +682,8 @@ pub struct Select<T, S, M> {
     selected: Option<ItemBinding<S, T, M>>,
     max_visible: u16,
     disabled: bool,
+    invalid: bool,
+    title: Option<String>,
     paint_item: Option<PaintItemFn<S, T>>,
     row_height: u16,
     /// The markers the option rows show, overriding the radio defaults.
@@ -661,6 +720,8 @@ impl<T, S, M> Select<T, S, M> {
             selected: None,
             max_visible: DEFAULT_MAX_VISIBLE_ITEMS,
             disabled: false,
+            invalid: false,
+            title: None,
             paint_item: None,
             row_height: 1,
             selected_marker: None,
@@ -824,21 +885,61 @@ impl<T, S, M> Select<T, S, M> {
         self.disabled = disabled;
         self
     }
+
+    /// Paint the value, border, and title in the invalid color. Purely a
+    /// look: the Select stays operable, and what counts as invalid is the
+    /// app's decision. A placeholder keeps its color, so give a Select that
+    /// can be invalid while empty a [`title`](Self::title).
+    #[must_use]
+    pub const fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+
+    /// Draw a border around the trigger with `title` on it. The trigger then
+    /// takes three rows instead of one, and the open panel covers them.
+    #[must_use]
+    pub fn title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    /// Rows the trigger occupies: 1, or 3 with a [`title`](Self::title).
+    #[must_use]
+    pub const fn height(&self) -> u16 {
+        trigger_height(self.title.is_some())
+    }
 }
 
-/// The one row of `area` the trigger occupies.
+/// The rows of `area` the trigger occupies, its border included.
 ///
-/// A Select is one row tall whether it is open or closed — the panel floats in a
-/// popup layer — so declaration, paint, and hit-testing all read the same top
-/// row of whatever area the layout gave, and the rows below belong to whatever
-/// else is declared there. Not [`fixed_height`](crate::geometry::fixed_height):
-/// this crops to at most a row rather than requiring one, so a zero-height
-/// allocation stays a zero-height trigger instead of becoming an empty rect at
-/// the origin.
-fn trigger_area(area: Rect) -> Rect {
-    Rect {
-        height: area.height.min(TRIGGER_HEIGHT),
-        ..area
+/// A Select is as tall open as it is closed — the panel floats in a popup
+/// layer — so declaration, paint, and hit-testing all read the same top rows
+/// of whatever area the layout gave, and the rows below belong to whatever else
+/// is declared there. A titled trigger needs all its rows or draws nothing, as
+/// a titled Input does. The one-row trigger is not
+/// [`fixed_height`]: this crops to at most a row rather than requiring one, so
+/// a zero-height allocation stays a zero-height trigger instead of becoming an
+/// empty rect at the origin.
+fn trigger_area(area: Rect, titled: bool) -> Rect {
+    if titled {
+        fixed_height(area, trigger_height(true))
+    } else {
+        Rect {
+            height: area.height.min(trigger_height(false)),
+            ..area
+        }
+    }
+}
+
+/// The row of `area` the trigger's value sits on, inside its border when it
+/// has one.
+fn trigger_row(area: Rect, titled: bool) -> Rect {
+    let trigger = trigger_area(area, titled);
+    if titled {
+        Block::bordered().inner(trigger)
+    } else {
+        trigger
     }
 }
 
@@ -858,6 +959,22 @@ impl<T: Clone + PartialEq, S, M> Select<T, S, M> {
             self.focused_item.as_ref(),
             self.selected.as_ref(),
         )
+    }
+
+    /// The row the panel's first option lands on, as wide as the trigger with
+    /// its border: an open panel covers a titled trigger exactly.
+    fn panel_anchor(&self, area: Rect) -> Rect {
+        let titled = self.title.is_some();
+        let row = trigger_row(area, titled);
+        if titled && row.is_empty() {
+            return Rect::ZERO;
+        }
+        let trigger = trigger_area(area, titled);
+        Rect {
+            x: trigger.x,
+            width: trigger.width,
+            ..row
+        }
     }
 
     /// Whether the panel shows: a disabled Select stays closed whatever its
@@ -970,7 +1087,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
         let Some((open, on_open_change)) = self.open.as_ref().filter(|_| is_open) else {
             return;
         };
-        let area = trigger_area(ctx.area());
+        let area = self.panel_anchor(ctx.area());
         let style = resolve_style(self.style.as_deref(), ctx.theme, SelectStyle::from_theme);
         let Some((panel_area, viewport)) = panel_layout(
             area,
@@ -1017,20 +1134,24 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
     }
 
     fn paint(&mut self, ctx: &mut PaintCtx<'_, S>) {
-        let area = trigger_area(ctx.area());
+        let area = trigger_area(ctx.area(), self.title.is_some());
         let state = ctx.state();
         let style = resolve_style(self.style.as_deref(), ctx.theme, SelectStyle::from_theme);
         let selected = self.selected_index(state);
         let value = selected.map(|index| self.items[index].label());
         // Hover fill and hand only where a click opens or closes the panel.
         let toggles = !self.disabled && self.open.is_some() && self.has_enabled_item();
-        let trigger = SelectWidget::new(value)
+        let mut trigger = SelectWidget::new(value)
             .placeholder(&self.placeholder)
             .open(self.is_open(state))
             .focused(ctx.focused())
             .hovered(ctx.hovered() && toggles)
             .disabled(self.disabled)
+            .invalid(self.invalid)
             .style(style);
+        if let Some(title) = &self.title {
+            trigger = trigger.title(title);
+        }
         ctx.widget(trigger, area);
         if toggles {
             ctx.set_pointer_shape(PointerShape::Pointer);
@@ -1064,8 +1185,15 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             .focusable(self.keyboard_enabled() && !self.disabled && self.has_enabled_item())
     }
 
+    /// The trigger's rows, or nothing when a border leaves no cell for the
+    /// value.
     fn interaction_area(&self, area: Rect, _state: &S) -> Rect {
-        trigger_area(area)
+        let titled = self.title.is_some();
+        if titled && trigger_row(area, titled).is_empty() {
+            Rect::default()
+        } else {
+            trigger_area(area, titled)
+        }
     }
 }
 
@@ -1284,7 +1412,7 @@ const fn frame_area() -> Rect {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::text::{Line, Span};
+    use ratatui::text::Span;
 
     use super::*;
     use crate::runtime::{FocusState, Modifiers, Ratcn, ScrollDirection};
@@ -2950,5 +3078,113 @@ g: Black on #090807 NONE
             ctx.component("select", select, Rect::new(0, 1, 16, 1));
         });
         assert_border(driver.buffer(), Rect::new(0, 0, 16, 6), BorderStyle::Double);
+    }
+
+    /// A titled trigger is a titled Input's box: a border three rows tall, the
+    /// value inside it, every cell a click target, and drawn whole or not at
+    /// all.
+    #[test]
+    fn a_titled_trigger_is_boxed_and_opens_from_any_cell() {
+        let mut driver = driver(12, 6);
+        let state = State {
+            selected: Some(Fruit::Mango),
+            ..State::default()
+        };
+        let titled = || select(items()).title("Fruit");
+        assert_eq!(titled().height(), 3);
+        driver.render(&state, |ctx| {
+            ctx.component("select", titled(), Rect::new(0, 1, 12, 5));
+        });
+        assert_eq!(driver.row(1), "┌Fruit─────┐");
+        assert_eq!(driver.row(2), "│ Mango  ∨ │");
+        assert_eq!(driver.row(3), "└──────────┘");
+        for (column, row) in [(0, 1), (5, 2), (11, 3)] {
+            driver.event(
+                mouse(MouseKind::Down(MouseButton::Left), column, row),
+                &state,
+            );
+            assert_eq!(
+                driver.event(mouse(MouseKind::Up(MouseButton::Left), column, row), &state),
+                EventResult::Emit(Msg::Open(true)),
+                "({column}, {row})"
+            );
+        }
+
+        driver.render(&state, |ctx| {
+            ctx.component("select", titled(), Rect::new(0, 1, 12, 2));
+        });
+        assert_eq!(driver.row(1).trim(), "", "two rows cannot hold the box");
+        assert_eq!(
+            driver.event(key(KeyCode::Tab), &state),
+            EventResult::Ignored,
+            "nothing painted, nothing to focus"
+        );
+    }
+
+    /// The open panel covers the titled trigger edge to edge, so its first
+    /// option lands on the value's row and no piece of the box shows beside it.
+    #[test]
+    fn the_panel_covers_a_titled_trigger() {
+        let mut driver = driver(12, 8);
+        let state = State {
+            open: true,
+            ..State::default()
+        };
+        driver.render(&state, |ctx| {
+            ctx.component(
+                "select",
+                select(items()).title("Fruit"),
+                Rect::new(0, 1, 12, 3),
+            );
+        });
+        assert_border(
+            driver.buffer(),
+            Rect::new(0, 1, 12, 6),
+            BorderStyle::Rounded,
+        );
+        assert!(driver.row(2).contains("Mango"));
+
+        // The widget has no layer to put the panel in, so it goes below.
+        let area = Rect::new(0, 0, 12, 7);
+        let mut buffer = Buffer::empty(area);
+        SelectWidget::new(None)
+            .title("Fruit")
+            .open(true)
+            .options(&FRUITS[..2])
+            .render(area, &mut buffer);
+        assert_border(&buffer, Rect::new(0, 0, 12, 3), BorderStyle::Single);
+        assert_border(&buffer, Rect::new(0, 3, 12, 4), BorderStyle::Rounded);
+    }
+
+    /// Invalid recolors what an invalid Input's does, in every state but
+    /// disabled: a control the user cannot change must not ask for a fix.
+    #[test]
+    fn invalid_recolors_the_trigger_unless_disabled() {
+        let theme = Theme::default_dark();
+        let style = SelectStyle::from_theme(&theme);
+        let area = Rect::new(0, 0, 12, 3);
+        let paint = |widget: SelectWidget<'_>| {
+            let mut buffer = Buffer::empty(area);
+            widget
+                .themed(&theme)
+                .title("Fruit")
+                .invalid(true)
+                .render(area, &mut buffer);
+            // The corner, the title, and the value.
+            [buffer[(0, 0)].fg, buffer[(1, 0)].fg, buffer[(2, 1)].fg]
+        };
+        let mango = || SelectWidget::new(Some("Mango"));
+        let red = style.invalid_foreground;
+        assert_eq!(paint(mango()), [red; 3]);
+        assert_eq!(paint(mango().focused(true).hovered(true)), [red; 3]);
+        let dimmed = style.disabled_foreground;
+        assert_eq!(
+            paint(mango().disabled(true)),
+            [style.border, dimmed, dimmed]
+        );
+        assert_eq!(
+            paint(SelectWidget::new(None).placeholder("Pick")),
+            [red, red, style.placeholder_foreground]
+        );
     }
 }

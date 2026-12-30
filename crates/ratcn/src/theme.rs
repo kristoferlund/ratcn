@@ -1109,6 +1109,7 @@ mod tests {
         check_tree_tracks_the_list(theme);
         check_palette_tracks_the_list(theme);
         check_disabled_tracks_the_list(theme);
+        check_select_tracks_the_input(theme);
         check_muted_recedes(theme);
         check_accents_are_distinct(theme);
         check_cursor_is_visible(theme);
@@ -2269,6 +2270,42 @@ mod tests {
         ] {
             assert_eq!(left, right, "{}: a palette's {role} differs", theme.name);
         }
+    }
+
+    /// A titled Select stands beside a titled Input in a form, so the two boxes
+    /// match, and an error looks the same on every control that shows one.
+    fn check_select_tracks_the_input(theme: &Theme) {
+        let input = InputStyle::from_theme(theme);
+        let select = SelectStyle::from_theme(theme);
+        for (role, left, right) in [
+            ("well", select.trigger_background, input.background),
+            (
+                "focused well",
+                select.focused_trigger_background,
+                input.focused_background,
+            ),
+            (
+                "hovered well",
+                select.hovered_trigger_background,
+                input.hovered_background,
+            ),
+            ("value", select.value_foreground, input.foreground),
+            (
+                "placeholder",
+                select.placeholder_foreground,
+                input.placeholder_foreground,
+            ),
+            ("border", select.border, input.border),
+            ("error", select.invalid_foreground, input.invalid_foreground),
+            (
+                "error on a checkbox",
+                CheckboxStyle::from_theme(theme).invalid_foreground,
+                input.invalid_foreground,
+            ),
+        ] {
+            assert_eq!(left, right, "{}: a select's {role} differs", theme.name);
+        }
+        assert_eq!(select.trigger_border_style, input.border_style);
     }
 
     /// Disabled looks the same everywhere: text on the background, in a well or

@@ -66,6 +66,20 @@ rows do.
 Two options are a Checkbox wearing its states as labels; three or more are a
 [Cycle](./cycle).
 
+## Invalid
+
+`.invalid(true)` paints the label and marker in the theme's destructive color,
+such as when terms must be accepted before a form is sent. Under focus or hover
+the row reads like any other checkbox, because no red is readable on every
+theme's fill. It is a look and nothing more: what counts as invalid is your
+decision.
+
+```rust
+Checkbox::new("I accept the terms")
+    .checked(|state| state.accepted, Msg::Accept)
+    .invalid(state.submitted && !state.accepted)
+```
+
 ## Disabled
 
 `.disabled(true)` dims the row, takes it out of Tab order, and ignores events.
@@ -94,8 +108,8 @@ frame.render_widget(
 );
 ```
 
-You supply the interaction states with `.focused(...)`, `.hovered(...)`, and
-`.disabled(...)`. `.width()` measures the columns it wants (marker column,
+You supply the states with `.focused(...)`, `.hovered(...)`, `.disabled(...)`,
+and `.invalid(...)`. `.width()` measures the columns it wants (marker column,
 space, label), the same in both states. Replace `.themed(...)` with
 `.style(...)` to supply exact colors.
 
