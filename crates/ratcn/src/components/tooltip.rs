@@ -133,7 +133,7 @@ impl TooltipStyle {
 /// area it needs, so a caller placing it by hand measures the same box that
 /// paints.
 ///
-/// It paints a rounded border, fills the inside, and lays the text out with one
+/// It paints a border, fills the inside, and lays the text out with one
 /// cell of padding on each side, wrapped to the area it is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooltipWidget<'a> {

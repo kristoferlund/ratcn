@@ -7,12 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Breaking
+### Changed
 
-- `ButtonStyle`, `CommandPaletteStyle`, `DialogStyle`, `InputStyle`, `MenuStyle`,
-  `SelectStyle`, `TextAreaStyle` and `TooltipStyle` have a new `border_style`
-  field. One built field by field needs `border_style: BorderStyle::Single`
-  (`Rounded` for `MenuStyle`, `SelectStyle` and `TooltipStyle`) to look the same.
+- **Breaking:** `ButtonStyle`, `CommandPaletteStyle`, `DialogStyle`,
+  `InputStyle`, `MenuStyle`, `SelectStyle`, `TextAreaStyle` and `TooltipStyle`
+  have a new `border_style` field. To look the same, a literal needs it set to
+  `BorderStyle::Rounded` for Menu, Select and Tooltip, and `Single` for the rest.
 
 ### Added
 
