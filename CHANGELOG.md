@@ -26,6 +26,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   unselected tab, and secondary, outline or ghost Button dims like a disabled
   List, so a filled Input no longer looks like an empty one. Default and
   destructive buttons and the selected tab look as before.
+- **Breaking:** `SelectStyle` has new `invalid_foreground` and
+  `trigger_border_style` fields, and `CheckboxStyle` a new `invalid_foreground`.
 
 ### Added
 
@@ -39,6 +41,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `ToasterStyle` already does: set `border_style` to `BorderStyle::Single`,
   `Rounded`, `Double` or `Heavy`, for example to round a `Dialog`. The defaults
   look as before.
+- `Select` takes `title` and `invalid`, and `Checkbox` takes `invalid`, as
+  `Input` and `TextArea` do. A titled Select is three rows tall, which
+  `Select::height` reports, and matches a titled Input beside it.
 
 ### Fixed
 
