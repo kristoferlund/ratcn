@@ -7,6 +7,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Ratcn::scroll_info` reports the offset a `ScrollArea` was last painted at,
+  focus reveals included, and the furthest it can scroll. Use it to align
+  content painted outside the area, or to tell whether the view is at the end.
+
 ## [0.2.1] - 2026-12-30
 
 Four new components: Tree, Menu, Slider and CommandPalette.

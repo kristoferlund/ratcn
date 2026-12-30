@@ -196,7 +196,7 @@ pub use component::{
     ScopeOptions, Step,
 };
 pub use drag::{CellOffset, DragOptions, DragPhase, clamp_offset, offset_rect};
-pub use engine::Ratcn;
+pub use engine::{Ratcn, ScrollInfo};
 #[cfg(all(target_arch = "wasm32", feature = "ratzilla"))]
 pub use event::{BrowserClipboard, set_browser_pointer_shape};
 pub use event::{
