@@ -14,8 +14,8 @@
 //!
 //! [`Button`], [`Input`], [`TextArea`], [`List`], [`Select`], [`Table`],
 //! [`Tabs`], [`Dialog`], [`Toaster`](ToasterWidget), [`BarChartWidget`],
-//! [`Tooltip`], [`ScrollArea`], [`Checkbox`], [`Cycle`], [`Canvas`], and
-//! [`ProgressWidget`].
+//! [`Tooltip`], [`ScrollArea`], [`Checkbox`], [`Cycle`], [`Canvas`],
+//! [`Tree`], [`Menu`], [`Slider`], [`CommandPalette`], and [`ProgressWidget`].
 //! `cargo ratcn add` copies any of them into your project when you want to own
 //! its source.
 //!
@@ -170,18 +170,24 @@ pub use components::{
     button::{Button, ButtonSize, ButtonStyle, ButtonVariant, ButtonWidget},
     canvas::{Canvas, CanvasMarker, CanvasMouse, CanvasWidget, Pixels},
     checkbox::{Checkbox, CheckboxStyle, CheckboxWidget},
+    command_palette::{
+        CommandPalette, CommandPaletteItem, CommandPaletteStyle, CommandPaletteWidget,
+    },
     cycle::{Cycle, CycleStyle, CycleWidget},
     dialog::{Dialog, DialogStyle},
     input::{Input, InputStyle, InputWidget},
     list::{List, ListStyle, ListWidget},
+    menu::{Menu, MenuItem, MenuStyle, MenuWidget},
     progress::{ProgressStyle, ProgressWidget},
     scroll_area::{ScrollArea, ScrollAreaStyle},
     select::{Select, SelectStyle, SelectWidget},
+    slider::{Slider, SliderStyle, SliderWidget},
     table::{SortDirection, Table, TableCursor, TableSort, TableStyle, TableWidget},
     tabs::{Tab, Tabs, TabsActivation, TabsSize, TabsStyle, TabsWidget},
     textarea::{TextArea, TextAreaStyle, TextAreaWidget},
     toast::{ToastPosition, ToasterStyle, ToasterWidget},
     tooltip::{Tooltip, TooltipSide, TooltipStyle, TooltipWidget},
+    tree::{Tree, TreeItem, TreeItemState, TreeStyle, TreeWidget},
 };
 #[doc(inline)]
 pub use list_core::{ListItem, ListItemState};

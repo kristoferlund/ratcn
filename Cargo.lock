@@ -452,6 +452,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
+name = "command-palette"
+version = "0.2.0"
+dependencies = [
+ "ratatui",
+ "ratcn",
+ "ratzilla",
+ "shared",
+]
+
+[[package]]
 name = "compact_str"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1343,6 +1353,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "menu"
+version = "0.2.0"
+dependencies = [
+ "ratatui",
+ "ratcn",
+ "ratzilla",
+ "shared",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2082,6 +2102,7 @@ dependencies = [
  "button-small",
  "canvas",
  "checkbox",
+ "command-palette",
  "cycle",
  "dialog",
  "drag",
@@ -2094,6 +2115,7 @@ dependencies = [
  "list",
  "list-multi",
  "list-people",
+ "menu",
  "panels",
  "program-status",
  "progress",
@@ -2102,6 +2124,7 @@ dependencies = [
  "scroll-area",
  "select",
  "shared",
+ "slider",
  "table",
  "table-frozen",
  "table-multi",
@@ -2112,6 +2135,7 @@ dependencies = [
  "textarea",
  "toast",
  "tooltip",
+ "tree",
  "tui-big-text",
  "tui-markdown",
  "wizard",
@@ -2159,6 +2183,16 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "slider"
+version = "0.2.0"
+dependencies = [
+ "ratatui",
+ "ratcn",
+ "ratzilla",
+ "shared",
+]
 
 [[package]]
 name = "slotmap"
@@ -2522,6 +2556,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+]
+
+[[package]]
+name = "tree"
+version = "0.2.0"
+dependencies = [
+ "ratatui",
+ "ratcn",
+ "ratzilla",
+ "shared",
 ]
 
 [[package]]

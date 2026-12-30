@@ -844,9 +844,11 @@ mod tests {
         app.opened[0] = Some(Box::new(Probe::default()));
         app.update(Msg::Navigate(View::Demos));
         let width = chrome::min_size().width;
-        draw_at(&mut app, width, 40);
+        // This assertion reads every row, including additions to the catalog.
+        let height = chrome::min_size().height + catalog::ENTRIES.len() as u16;
+        draw_at(&mut app, width, height);
         route(&mut app, Event::Key(KeyEvent::new(KeyCode::Down)));
-        let painted = draw_at(&mut app, width, 40);
+        let painted = draw_at(&mut app, width, height);
         let nav = demos::columns(app.body.unwrap()).nav;
         let markers = ratcn::selection_indicator::MarkerGlyphs::radio();
         assert_eq!(app.state.cursor, 1);
@@ -869,7 +871,7 @@ mod tests {
             "cursor styling must distinguish browsing from other rows"
         );
         app.enter();
-        let entered = draw_at(&mut app, width, 40);
+        let entered = draw_at(&mut app, width, height);
         assert_eq!(
             entered[(nav.x + 1, nav.y)].symbol(),
             markers.selected,
