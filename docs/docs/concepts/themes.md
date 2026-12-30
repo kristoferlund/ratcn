@@ -23,6 +23,23 @@ whole app.
 Most roles have a foreground companion chosen to contrast with the fill, so text
 stays readable whichever role paints behind it.
 
+A theme holds no focus, hover or disabled colors. Components derive those, and
+they derive them by contrast, so a control changes as visibly in one theme as in
+another:
+
+| State | Contrast |
+|---|---|
+| Focused, hovered button or tab | 1.25:1, 1.55:1 from its own fill at rest |
+| Focused, hovered field | 1.2:1, 1.4:1 from its own fill at rest |
+| Text and labels, in every state | At least 4.5:1, as WCAG AA asks |
+| Borders, rings and markers | At least 3:1 |
+| Disabled text | At least 3:1 |
+
+The built-in presets and every solved theme hold these numbers. A palette of
+your own holds the state steps by construction, and the rest as far as the
+colors you pick allow. `ratcn::color` has the helpers, for deriving the same
+states in a component of your own.
+
 ## Using a preset
 
 Choose one built-in preset directly:
@@ -41,6 +58,10 @@ The presets are `default_dark`, `terminal`, `catppuccin`, `gruvbox`, `nord`,
 `tokyo_night`, and `solarized`. `Theme::presets()` returns them as a
 `&'static [Theme]` in stable picker order; iterate or index it, and take the
 count from the slice itself.
+
+`terminal` uses the terminal's own colors by name, over dark fields that are
+fixed. It suits dark terminals. For an app that should follow whatever theme the
+user's desktop has, light ones included, solve one instead.
 
 ## Solving one from two colors
 

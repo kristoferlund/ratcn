@@ -44,12 +44,12 @@ the same way. Each has a shorthand builder, or pass one to `.variant(...)`.
 | --- | --- | --- |
 | `Default` | (the default) | The main action on a screen. Filled with the primary color. |
 | `Secondary` | `.secondary()` | A supporting action. Filled, but muted. |
-| `Outline` | `.outline()` | A quiet action that still needs an edge. Border, no fill. |
-| `Ghost` | `.ghost()` | The quietest. No fill or border until focused or hovered. |
+| `Outline` | `.outline()` | A quiet action that still needs an edge. Border, no fill until focused or hovered. |
+| `Ghost` | `.ghost()` | The quietest. No border, no fill until focused or hovered. |
 | `Destructive` | `.destructive()` | Deleting or discarding. Filled with the destructive color. |
 
-`Outline` needs a `Large` button to have a border to paint. At `Small` it has no
-focus or hover indication; use `Ghost` for a quiet small button instead.
+`Outline` needs a `Large` button to have a border to paint. At `Small` it looks
+like `Ghost`.
 
 ## Large
 

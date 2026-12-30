@@ -72,8 +72,8 @@ disabled.
 
 ## Styling
 
-Colors derive from the theme. The thumb brightens on focus and further on
-hover or drag. To recolor one Slider, pass `.style(...)` a closure that
+Colors derive from the theme. The thumb fills in on focus and
+changes shade further on hover or drag. To recolor one Slider, pass `.style(...)` a closure that
 receives the active theme and returns a `SliderStyle`, usually built from
 `SliderStyle::from_theme(theme)`.
 
