@@ -11,8 +11,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Breaking:** `ButtonStyle`, `CommandPaletteStyle`, `DialogStyle`,
   `InputStyle`, `MenuStyle`, `SelectStyle`, `TextAreaStyle` and `TooltipStyle`
-  have a new `border_style` field. To look the same, a literal needs it set to
-  `BorderStyle::Rounded` for Menu, Select and Tooltip, and `Single` for the rest.
+  have a new `border_style` field. A literal that sets it to
+  `BorderStyle::Rounded` for Menu, Select and Tooltip, and `Single` for the
+  rest, looks as it did in 0.2.1.
 - **Breaking:** A layer the frame cuts off paints at the area it was declared
   with, so clicks land on what shows. `PaintCtx::with_buffer` and `widget` pass
   that whole area rather than the visible part; to fit a layer to the frame,
@@ -31,6 +32,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `Tree::item_focus` passes its message the value and the
   resulting scroll offset, as List and Table do. Write `|value, _| ...` to keep
   ignoring it.
+- Dialog, CommandPalette and toasts have rounded borders by default, like the
+  Select, Menu and Tooltip that already float above the content. Set
+  `border_style` to `BorderStyle::Single` for the old look.
 
 ### Added
 
@@ -42,8 +46,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   content painted outside the area, or to tell whether the view is at the end.
 - Every component that draws a border lets its style pick the glyphs, as
   `ToasterStyle` already does: set `border_style` to `BorderStyle::Single`,
-  `Rounded`, `Double` or `Heavy`, for example to round a `Dialog`. The defaults
-  look as before.
+  `Rounded`, `Double` or `Heavy`.
 - `Select` takes `title` and `invalid`, and `Checkbox` takes `invalid`, as
   `Input` and `TextArea` do. A titled Select is three rows tall, which
   `Select::height` reports, and matches a titled Input beside it.

@@ -164,7 +164,7 @@ ToasterWidget::new(&state.toasts, now).style(style)
 
 Every toast paints a border by default. `.border(false)` on a toast drops it for
 that toast, and `ToasterStyle::border_style` picks the line-drawing glyphs for
-all of them.
+all of them, `BorderStyle::Rounded` by default.
 
 ## Custom stacks
 

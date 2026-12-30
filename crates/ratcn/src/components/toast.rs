@@ -111,7 +111,7 @@ impl ToasterStyle {
             error: Color::LightRed,
             warning: Color::Yellow,
             loading: Color::DarkGray,
-            border_style: BorderStyle::Single,
+            border_style: BorderStyle::Rounded,
         }
     }
 
@@ -128,7 +128,7 @@ impl ToasterStyle {
             error: theme.destructive,
             warning: theme.warning,
             loading: theme.muted_foreground,
-            border_style: BorderStyle::Single,
+            border_style: BorderStyle::Rounded,
         }
     }
 

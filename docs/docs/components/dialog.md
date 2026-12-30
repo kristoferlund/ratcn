@@ -131,13 +131,13 @@ use ratcn::{BorderStyle, DialogStyle};
 Dialog::new().style(|theme| {
     let mut style = DialogStyle::from_theme(theme);
     style.border = theme.accent;
-    style.border_style = BorderStyle::Rounded;
+    style.border_style = BorderStyle::Double;
     style
 })
 ```
 
-`border_style` picks the border's line-drawing glyphs: `BorderStyle::Single` by
-default, or `Rounded`, `Double`, or `Heavy`.
+`border_style` picks the border's line-drawing glyphs: `BorderStyle::Rounded` by
+default, or `Single`, `Double`, or `Heavy`.
 
 ## Keyboard and mouse
 

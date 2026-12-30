@@ -60,7 +60,7 @@ impl DialogStyle {
             title_foreground: theme.ring,
             background: theme.surface,
             description_foreground: theme.muted_foreground,
-            border_style: BorderStyle::Single,
+            border_style: BorderStyle::Rounded,
         }
     }
 }
@@ -1653,7 +1653,7 @@ mod tests {
         render(&mut driver, &state);
         // Centered at x 10 in 40 columns, so the offset clamps to +10 and the
         // box's top-left corner paints at (20, 4).
-        assert_eq!(driver.row(4).find('┌'), Some(20));
+        assert_eq!(driver.row(4).find('╭'), Some(20));
 
         assert_eq!(
             driver.event(mouse(MouseKind::Down(MouseButton::Left), 22, 4), &state),
@@ -2245,8 +2245,8 @@ mod tests {
         }
     }
 
-    /// The style picks the glyphs of the box. Left alone it stays a single
-    /// line.
+    /// The style picks the glyphs of the box. Left alone it is rounded, as
+    /// everything that floats above the content is.
     #[test]
     fn the_style_picks_the_border_glyphs() {
         let state = State::default();
@@ -2255,10 +2255,10 @@ mod tests {
         // The 48x5 box is centered in 60x10.
         let box_area = Rect::new(6, 3, 48, 5);
 
-        for border in [BorderStyle::Single, BorderStyle::Rounded] {
+        for border in [BorderStyle::Rounded, BorderStyle::Single] {
             driver.render(&state, |ctx| {
                 let mut dialog = Dialog::new().title("Confirm").description("Description");
-                if border != BorderStyle::Single {
+                if border != BorderStyle::Rounded {
                     dialog = dialog.style(move |theme| DialogStyle {
                         border_style: border,
                         ..DialogStyle::from_theme(theme)
