@@ -95,6 +95,13 @@ Select::new(items)
 ListItem::new(Fruit::Durian, "Durian").disabled(!state.durian_available)
 ```
 
+## Long option sets
+
+A `Select` is declared again every frame, and `Select::new` builds its options
+every time. For a long set, keep the options in app state as an
+`Arc<[ListItem<T>]>` and declare with `Select::from_shared`, which copies
+nothing.
+
 ## Custom rows
 
 `.paint_item(...)` paints each option yourself (columns, secondary text,
