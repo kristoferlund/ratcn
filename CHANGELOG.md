@@ -24,6 +24,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   navigation, selection and List's colors. `paint_item` draws rows with icons,
   such as open and closed folders.
 
+### Fixed
+
+- An unthemed `ListWidget` paints selected rows in the terminal's foreground
+  rather than black, which was unreadable on dark terminals.
+
 ## [0.2.0] - 2026-12-12
 
 Pixel drawing and key releases, for games, visualizations, and anything held
