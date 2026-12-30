@@ -114,6 +114,9 @@ Tooltip::new("Destructive").style(|theme| {
 })
 ```
 
+`TooltipStyle::border_style` picks the line-drawing glyphs of the border,
+`BorderStyle::Rounded` by default.
+
 `TooltipStyle::fallback()` is the no-theme starting point: plain ANSI colors
 that render on any terminal.
 

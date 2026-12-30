@@ -87,9 +87,24 @@ Your app decides the shortcut and whether to keep the last query.
 
 Use `.placeholder("Find a task")` and `.empty_message("No tasks")` to change
 the prompt and no-results text. The caret and selection follow [Input](./input);
-the rows and panel use [List](./list) colors, and the border follows
+the rows and panel use [List](./list) colors, and the border color follows
 [Select](./select). A modal palette keeps its fill under the pointer.
-Override colors with `.style(|theme| …)`.
+
+Override one palette with `.style(...)`. The closure receives the active theme
+each render, so a derived style follows theme switches:
+
+```rust
+use ratcn::{BorderStyle, CommandPaletteStyle};
+
+palette.style(|theme| {
+    let mut style = CommandPaletteStyle::from_theme(theme);
+    style.border_style = BorderStyle::Rounded;
+    style
+})
+```
+
+`border_style` picks the line-drawing glyphs of the border and the line under
+the prompt: `BorderStyle::Single` by default, or `Rounded`, `Double`, or `Heavy`.
 
 ## Paint-only widget
 

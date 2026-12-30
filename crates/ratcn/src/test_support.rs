@@ -11,7 +11,7 @@ use ratatui::{
 use crate::runtime::{
     DeclareCtx, Event, EventResult, KeyCode, KeyEvent, Modifiers, MouseEvent, MouseKind, Ratcn,
 };
-use crate::theme::Theme;
+use crate::theme::{BorderStyle, Theme};
 
 /// A [`Ratcn`] wired to a `TestBackend` terminal.
 ///
@@ -115,6 +115,26 @@ pub(crate) fn styled_snapshot(buffer: &Buffer) -> String {
         writeln!(snapshot, "{}: {fg} on {bg} {modifier:?}", letter(index)).expect("infallible");
     }
     snapshot
+}
+
+/// Assert that the box around `area` is drawn with the glyphs of `style`. The
+/// top side is read next to its right corner, clear of a title.
+pub(crate) fn assert_border(buffer: &Buffer, area: Rect, style: BorderStyle) {
+    let set = style.to_border_set();
+    let (left, top) = (area.x, area.y);
+    let (right, bottom) = (area.right() - 1, area.bottom() - 1);
+    for (x, y, symbol) in [
+        (left, top, set.top_left),
+        (right - 1, top, set.horizontal_top),
+        (right, top, set.top_right),
+        (left, top + 1, set.vertical_left),
+        (right, top + 1, set.vertical_right),
+        (left, bottom, set.bottom_left),
+        (left + 1, bottom, set.horizontal_bottom),
+        (right, bottom, set.bottom_right),
+    ] {
+        assert_eq!(buffer[(x, y)].symbol(), symbol, "{style:?} at ({x}, {y})");
+    }
 }
 
 /// A mouse event at one cell, with no modifiers held.

@@ -7,6 +7,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `ButtonStyle`, `CommandPaletteStyle`, `DialogStyle`,
+  `InputStyle`, `MenuStyle`, `SelectStyle`, `TextAreaStyle` and `TooltipStyle`
+  have a new `border_style` field. To look the same, a literal needs it set to
+  `BorderStyle::Rounded` for Menu, Select and Tooltip, and `Single` for the rest.
+
 ### Added
 
 - `Ratcn::resolved_focus` returns the focus the last render resolved, so an app
@@ -15,6 +22,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `Ratcn::scroll_info` reports the offset a `ScrollArea` was last painted at,
   focus reveals included, and the furthest it can scroll. Use it to align
   content painted outside the area, or to tell whether the view is at the end.
+- Every component that draws a border lets its style pick the glyphs, as
+  `ToasterStyle` already does: set `border_style` to `BorderStyle::Single`,
+  `Rounded`, `Double` or `Heavy`, for example to round a `Dialog`. The defaults
+  look as before.
 
 ### Fixed
 
