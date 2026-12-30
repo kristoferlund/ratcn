@@ -81,6 +81,12 @@ impl Viewport {
         )
     }
 
+    /// The furthest the content scrolls: its last row at the rectangle's
+    /// bottom.
+    const fn max_offset(self) -> u16 {
+        self.content_height.saturating_sub(self.screen.height)
+    }
+
     /// The part of the screen rectangle the content covers. Content shorter
     /// than the rectangle leaves the rows past its end to what is beneath.
     fn visible_screen(self) -> Rect {
@@ -1228,11 +1234,12 @@ impl<State, Msg> RenderPass<State, Msg> {
                 cells <= MAX_VIEWPORT_CELLS,
                 "viewport content is {cells} cells; the maximum is {MAX_VIEWPORT_CELLS}"
             );
-            let viewport = Viewport {
+            let mut viewport = Viewport {
                 screen,
                 content_height,
-                offset: offset.min(content_height.saturating_sub(screen.height)),
+                offset,
             };
+            viewport.offset = offset.min(viewport.max_offset());
             pass.open_viewport = Some(pass.surface.viewports.len());
             pass.surface.viewports.push(ViewportRecord {
                 viewport,
@@ -1624,6 +1631,17 @@ impl<State, Msg> RenderPass<State, Msg> {
             "cannot commit a failed declaration pass"
         );
     }
+}
+
+/// Where a rendered viewport is scrolled to, in rows, as
+/// [`Ratcn::scroll_info`] reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollInfo {
+    /// The first content row the viewport shows.
+    pub offset: u16,
+    /// The furthest `offset` can go: the one that shows the last content row,
+    /// and 0 when all of the content fits.
+    pub max_offset: u16,
 }
 
 /// The interaction runtime: keep one of these next to your app state and call
@@ -2676,6 +2694,46 @@ impl<State, Msg> Ratcn<State, Msg> {
     #[must_use]
     pub fn modal_is_open(&self) -> bool {
         self.surface.modal_roots().next().is_some()
+    }
+
+    /// Where the last successful render left the viewport of the component at
+    /// `path`, such as a [`ScrollArea`](crate::ScrollArea).
+    ///
+    /// Read it right after [`render`](Self::render) to position content painted
+    /// outside the area, or to tell whether the view is at its end. It includes
+    /// a focus reveal, which moves a bound area's view without a message.
+    ///
+    /// This reflects what was *painted*, as [`modal_is_open`](Self::modal_is_open)
+    /// does: after a scroll message it still reports the old offset until the
+    /// redraw.
+    ///
+    /// `None` means: nothing has rendered yet, that render did not declare
+    /// `path`, or the component there opened no
+    /// [`viewport`](DeclareCtx::viewport) of its own. A path to a descendant
+    /// does not find the area around it, and [`List`](crate::List) and other
+    /// components that window their own rows open no viewport. A component that
+    /// opens several is answered for by the first.
+    ///
+    /// ```
+    /// # use ratcn::runtime::Ratcn;
+    /// # fn after_render(ratcn: &Ratcn<(), ()>) {
+    /// if let Some(scroll) = ratcn.scroll_info(&["settings".into()]) {
+    ///     let first_visible_row = scroll.offset;
+    ///     let at_bottom = scroll.offset == scroll.max_offset;
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn scroll_info(&self, path: &[ChildId]) -> Option<ScrollInfo> {
+        let index = self.surface.leaf_of(path)?;
+        self.surface
+            .viewports
+            .iter()
+            .find(|record| record.owner == Some(index))
+            .map(|record| ScrollInfo {
+                offset: record.viewport.offset,
+                max_offset: record.viewport.max_offset(),
+            })
     }
 
     fn modal_stack_matches(&self, state: &State) -> bool {

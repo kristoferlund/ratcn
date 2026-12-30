@@ -157,6 +157,8 @@ impl<S, M> ScrollArea<S, M> {
     /// until the next scroll: the next offset the area emits starts from where
     /// the reveal left it, and the view then follows the app's offset again,
     /// even if the app does not apply that one.
+    /// [`Ratcn::scroll_info`](crate::runtime::Ratcn::scroll_info) reports the
+    /// offset a render ended up with.
     #[must_use]
     pub fn scroll(
         mut self,
@@ -539,6 +541,7 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use ratatui::{
+        buffer::Buffer,
         text::Text,
         widgets::{Block, Paragraph},
     };
@@ -831,6 +834,88 @@ mod tests {
             "last",
             "the reveal reached the same frame the focus change did"
         );
+    }
+
+    /// An app paints row labels beside a bound area that sits away from the
+    /// origin. A reveal moves the view without a message, so only the offset
+    /// read back after the render can line the two up in that same frame —
+    /// whether focus came by Tab or the app restored a saved path.
+    #[test]
+    fn content_painted_beside_the_area_lines_up_after_a_reveal() {
+        const LABELS: &str = "abcdefghijkl";
+        let area = Rect::new(3, 2, 6, 4);
+        let theme = Theme::default_dark();
+        let frame = |ratcn: &mut Ratcn<State, Msg>, state: &State| {
+            let mut buffer = Buffer::empty(Rect::new(0, 0, 10, 8));
+            ratcn.render_into(&mut buffer, Rect::new(0, 0, 10, 8), state, &theme, |ctx| {
+                let content = scroll_area(12, |ctx| {
+                    letters(ctx);
+                    let Rect { x, y, .. } = ctx.area();
+                    for (id, row) in [("first", 0), ("last", 9)] {
+                        ctx.scope(
+                            id,
+                            Rect::new(x, y + row, 5, 1),
+                            ScopeOptions::default().focusable(true),
+                            |_| {},
+                        );
+                    }
+                });
+                ctx.component("scroll", content, area);
+            });
+            let scroll = ratcn.scroll_info(&["scroll".into()]).expect("declared");
+            for (y, label) in (area.y..area.bottom()).zip(LABELS.chars().skip(scroll.offset.into()))
+            {
+                buffer[(area.x - 1, y)].set_char(label);
+            }
+            let column = |x: u16| -> String {
+                (area.y..area.bottom())
+                    .map(|y| buffer[(x, y)].symbol())
+                    .collect()
+            };
+            assert_eq!(column(area.x - 1), column(area.x), "labels beside rows");
+            (scroll.offset, scroll.max_offset, column(area.x))
+        };
+
+        for by_tab in [true, false] {
+            let mut ratcn = Ratcn::new().focus(|state: &State| &state.focus, Msg::Focus);
+            let mut state = State {
+                focus: FocusState::intent(["scroll", "first"]),
+                ..State::default()
+            };
+            assert_eq!(frame(&mut ratcn, &state), (0, 8, "abcd".into()));
+
+            let last = FocusState::intent(["scroll", "last"]);
+            if by_tab {
+                assert_eq!(
+                    ratcn.handle_event(key(KeyCode::Tab), &state),
+                    EventResult::Emit(Msg::Focus(last.clone()))
+                );
+            }
+            state.focus = last;
+            assert_eq!(frame(&mut ratcn, &state), (6, 8, "ghij".into()));
+            assert_eq!(state.offset, 0, "the app was never told");
+
+            // Scrolling still starts from the revealed view, and the readback
+            // follows the frame, not the message.
+            for (event, asked, rows) in [
+                (
+                    mouse(MouseKind::Scroll(ScrollDirection::Up), area.x, area.y),
+                    3,
+                    "defg",
+                ),
+                (key(KeyCode::PageDown), 7, "hijk"),
+                (key(KeyCode::End), 8, "ijkl"),
+            ] {
+                let painted = ratcn.scroll_info(&["scroll".into()]);
+                assert_eq!(
+                    ratcn.handle_event(event, &state),
+                    EventResult::Emit(Msg::Area(asked))
+                );
+                state.offset = asked;
+                assert_eq!(ratcn.scroll_info(&["scroll".into()]), painted);
+                assert_eq!(frame(&mut ratcn, &state), (asked, 8, rows.into()));
+            }
+        }
     }
 
     /// A scroll after a reveal hands the view back to the app. Home asks for

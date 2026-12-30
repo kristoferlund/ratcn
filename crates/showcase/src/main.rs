@@ -166,16 +166,7 @@ impl App {
 
     fn update(&mut self, msg: Msg) {
         match msg {
-            Msg::FocusChanged(focus) => {
-                if self.state.view == View::Landing
-                    && let Some(offset) = self.body.and_then(|body| {
-                        page::layout(body, self.state.landing_scroll).reveal(&focus)
-                    })
-                {
-                    self.state.landing_scroll = offset;
-                }
-                self.state.focus = focus;
-            }
+            Msg::FocusChanged(focus) => self.state.focus = focus,
             Msg::Navigate(view) => {
                 if self.state.view != view {
                     self.leave();
@@ -388,21 +379,33 @@ impl App {
         bands: &chrome::Bands,
         theme: &Theme,
     ) {
-        let page = page::layout(bands.body, self.state.landing_scroll);
+        chrome::header_rule(buffer, bands, theme);
+
+        // A focus reveal scrolls the page without a message. Store where it
+        // went, for the page keys and the next visit, and render once more so
+        // the area reads that row from here: left holding the reveal, it would
+        // ignore a Home that arrives before the next frame and asks for the
+        // offset the reveal started from.
+        let page = loop {
+            let page = page::layout(bands.body, self.state.landing_scroll);
+            let state = &self.state;
+            self.ratcn.render_into(buffer, area, state, theme, |ctx| {
+                chrome::declare(ctx, state, bands.header);
+                page::declare(ctx, bands.body, page, state.entered());
+            });
+            let painted = self.ratcn.scroll_info(&[page::ID.into()]);
+            match painted.and_then(|scroll| page.scroll.moved_to(scroll.offset)) {
+                Some(offset) => self.state.landing_scroll = offset,
+                None => break page,
+            }
+        };
+
         if page.embed.is_none() && self.embed.is_some() {
             self.exit_demo();
         }
         self.embed = page
             .embed
             .map(|(rect, source_row)| Embed { rect, source_row });
-
-        chrome::header_rule(buffer, bands, theme);
-
-        let state = &self.state;
-        self.ratcn.render_into(buffer, area, state, theme, |ctx| {
-            chrome::declare(ctx, state, bands.header);
-            page::declare(ctx, bands.body, page, state.entered());
-        });
 
         if let Some(embed) = self.embed {
             let canvas_area = Rect::new(0, 0, page.canvas.width, page.canvas.height);
@@ -590,15 +593,11 @@ impl demo_shared::Demo for App {
             chrome::too_small(buffer, area, theme);
             return;
         };
-        let resized = self.body != Some(bands.body);
-        if resized && self.embed.is_some() {
+        if self.body != Some(bands.body) && self.embed.is_some() {
             self.exit_demo();
             self.embed = None;
         }
         self.body = Some(bands.body);
-        if resized {
-            self.update(Msg::FocusChanged(self.state.focus.clone()));
-        }
 
         match self.state.view {
             View::Demos => self.draw_demos(buffer, area, &bands, theme),
@@ -892,32 +891,51 @@ mod tests {
         assert_ne!(draw_at(&mut app, 100, 40), entered);
     }
 
+    /// The reveal scrolls the page without a message, and the demo is copied
+    /// in beside it. Both have to land on the same rows in that very frame,
+    /// and the pointer has to find the demo where that frame painted it.
     #[test]
-    fn restoring_a_hero_focus_synchronizes_the_page_and_preview() {
-        let Probed { mut app, .. } = probed();
-        for _ in 0..HEADER_LINKS {
-            route(&mut app, Event::Key(KeyEvent::new(KeyCode::Tab)));
-            draw_at(&mut app, 100, 40);
+    fn a_revealed_hero_button_keeps_the_page_and_preview_together() {
+        for restored in [true, false] {
+            let Probed { mut app, seen, .. } = probed();
+            let tab = || Event::Key(KeyEvent::new(KeyCode::Tab));
+            let header_tabs = HEADER_LINKS - usize::from(!restored);
+            for _ in 0..header_tabs {
+                route(&mut app, tab());
+            }
+            app.update(Msg::LandingScrolled(40));
+            if restored {
+                app.enter();
+                draw_at(&mut app, 100, 40);
+                route(&mut app, Event::Key(KeyEvent::new(KeyCode::Esc)));
+            } else {
+                draw_at(&mut app, 100, 40);
+                route(&mut app, tab());
+            }
+            assert!(app.state.focus.contains_path(["page", "getting-started"]));
+
+            let painted = draw_at(&mut app, 100, 40);
+            let embed = app.embed.expect("the preview is on screen");
+            assert_eq!(embed.source_row, 0);
+            let title: String = (0..100)
+                .map(|x| painted[(x, embed.rect.y - 1)].symbol())
+                .collect();
+            assert!(
+                title.contains("cargo run -p landing"),
+                "the preview must align with its actual page border"
+            );
+            assert!(app.state.landing_scroll < 40, "the page scrolled up");
+            assert_eq!(
+                draw_at(&mut app, 100, 40),
+                painted,
+                "nothing is left for a later frame to put right"
+            );
+
+            seen.take();
+            let press = MouseKind::Down(MouseButton::Left);
+            route(&mut app, mouse(press, embed.rect.x + 2, embed.rect.y + 1));
+            assert_eq!(seen.take(), Some(mouse(press, 2, 1)));
         }
-        let focus = app.state.focus.clone();
-        assert!(focus.contains_path(["page", "getting-started"]));
-        app.enter();
-        app.update(Msg::LandingScrolled(40));
-        draw_at(&mut app, 100, 40);
-        let body = chrome::layout(Rect::new(0, 0, 100, 40)).unwrap().body;
-        let expected = page::layout(body, 40).reveal(&focus).unwrap();
-        route(&mut app, Event::Key(KeyEvent::new(KeyCode::Esc)));
-        assert_eq!(app.state.landing_scroll, expected);
-        let painted = draw_at(&mut app, 100, 40);
-        let embed = app.embed.unwrap();
-        assert_eq!(embed.source_row, 0);
-        let title: String = (0..100)
-            .map(|x| painted[(x, embed.rect.y - 1)].symbol())
-            .collect();
-        assert!(
-            title.contains("cargo run -p landing"),
-            "the preview must align with its actual page border"
-        );
     }
 
     #[test]
@@ -1635,29 +1653,46 @@ mod tests {
         assert_eq!(app.state.focus, focus);
     }
 
-    /// The reveal has to run from `update`, not just exist: the scroll area's
-    /// own reveal takes a hold it never reports, so a focus that lands on a
-    /// clipped button without the app moving its offset would draw the page
-    /// and the blitted demo at two different rows.
+    /// Once focus is back in the header, the page keys are the app's, so they
+    /// have to start from the row the reveal left on screen. Home is the hard
+    /// one: it asks for the very offset the reveal started from.
     #[test]
-    fn tabbing_to_a_clipped_hero_button_scrolls_the_page_the_app_holds() {
-        let Probed { mut app, .. } = probed();
+    fn scrolling_after_a_reveal_starts_from_the_revealed_view() {
         // Short enough that the hero buttons are below the viewport.
-        draw_at(&mut app, 100, 20);
-        assert_eq!(app.state.landing_scroll, 0, "the page opens at the top");
+        let height = 20;
+        let viewport = chrome::layout(Rect::new(0, 0, 100, height))
+            .unwrap()
+            .body
+            .height;
+        let wheel = || mouse(MouseKind::Scroll(ScrollDirection::Down), 1, 5);
+        let press = |code| Event::Key(KeyEvent::new(code));
+        for (event, travel) in [
+            (press(KeyCode::Home), None),
+            (press(KeyCode::PageDown), Some(viewport)),
+            (wheel(), Some(3)),
+        ] {
+            let Probed { mut app, .. } = probed();
+            draw_at(&mut app, 100, height);
+            for _ in 0..HEADER_LINKS {
+                route(&mut app, press(KeyCode::Tab));
+            }
+            assert!(app.state.focus.contains_path(["page"]));
+            draw_at(&mut app, 100, height);
+            let from = app.state.landing_scroll;
+            assert!(from > 0, "the app knows where the reveal left the page");
 
-        for _ in 0..HEADER_LINKS {
-            route(&mut app, Event::Key(KeyEvent::new(KeyCode::Tab)));
+            route(&mut app, press(KeyCode::BackTab));
+            assert!(!app.state.focus.contains_path(["page"]));
+            route(&mut app, event);
+            let expected = travel.map_or(0, |rows| from + rows);
+            assert_eq!(app.state.landing_scroll, expected);
+            draw_at(&mut app, 100, height);
+            assert_eq!(
+                app.ratcn.scroll_info(&[page::ID.into()]).unwrap().offset,
+                expected,
+                "the page did not go where the app scrolled it"
+            );
         }
-
-        assert!(
-            app.state.focus.contains_path(["page"]),
-            "a tab past each header link reaches the page"
-        );
-        assert!(
-            app.state.landing_scroll > 0,
-            "and the app scrolled its own offset to show the button focus landed on"
-        );
     }
 
     /// Header links, in declaration order — which is also Tab order, and the
