@@ -157,7 +157,7 @@ impl TabsStyle {
     /// tab is a `Default` (primary) button, an unselected tab a `Secondary`
     /// button — including the same focus and hover shifts (a selected tab
     /// deepens toward the screen's own end, an unselected one climbs away from
-    /// it) and the disabled dim toward the surface.
+    /// it) and the disabled look.
     ///
     /// Label colors do not change with focus or hover here, since the fill
     /// already carries that. A style that flattens the fills should set the

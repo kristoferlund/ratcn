@@ -10,7 +10,7 @@
 //! in the theme's primary; after it, a thin line in the border color, so the
 //! value stays legible without color. The thumb rests hollow and fills in
 //! while focused or under the pointer, brightening further for hover and
-//! drag; disabled mutes the whole track.
+//! drag; disabled dims the whole track.
 //!
 //! Values are `i32` only. A decimal setting slides over a scaled range, such
 //! as cents or `0..=100`, and converts in the app.
@@ -41,7 +41,7 @@ use crate::{
 /// The filled track before the thumb is a heavy line in
 /// [`fill`](Self::fill), the track after it a thin line in
 /// [`track`](Self::track), so the value remains legible without color. The
-/// thumb has one color per state, with hover beating focus. Disabled mutes
+/// thumb has one color per state, with hover beating focus. Disabled dims
 /// the whole control and wins over both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SliderStyle {
