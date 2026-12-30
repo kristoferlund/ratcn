@@ -792,7 +792,7 @@ pub struct Menu<T, S, M> {
     select: Option<OnChangeFn<T, M>>,
     style: Option<StyleFn>,
     disabled: bool,
-    capacity: usize,
+    bounds: Rect,
 }
 impl<T: fmt::Debug, S, M> fmt::Debug for Menu<T, S, M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -820,7 +820,7 @@ impl<T, S, M> Menu<T, S, M> {
             select: None,
             style: None,
             disabled: false,
-            capacity: 0,
+            bounds: Rect::ZERO,
         }
     }
     /// Natural trigger width, including padding and the indicator.
@@ -960,10 +960,10 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             .max(bounds.bottom().saturating_sub(trigger.bottom()));
         // Never allow an invisible action if the terminal shrinks mid-menu.
         if trigger.is_empty() || room < 3 || bounds.width < 3 {
-            self.capacity = 0;
+            self.bounds = Rect::ZERO;
             return;
         }
-        self.capacity = usize::from(room - 2);
+        self.bounds = bounds;
         if !self.is_open(ctx.state()) {
             return;
         }
@@ -1015,6 +1015,13 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
         }
     }
     fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
+        if matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down(MouseButton::Left)) {
+            // An outside press can dismiss the popup before Click arrives.
+            // Only a press on a live, closed trigger may open it on release.
+            let can_open = !self.bounds.is_empty() && self.active() && !self.is_open(state);
+            PressedItem::press(ctx, Some(can_open));
+            return EventResult::Ignored;
+        }
         if !self.active() {
             return EventResult::Ignored;
         }
@@ -1024,7 +1031,7 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             return EventResult::Ignored;
         };
         let open = self.is_open(state);
-        if self.capacity == 0 {
+        if self.bounds.is_empty() {
             return if matches!(event, Event::Key(key) if key.code == KeyCode::Esc && !key.modifiers.any())
                 && open
             {
@@ -1034,12 +1041,6 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
             };
         }
         let key = match event {
-            Event::Mouse(m) if m.kind == MouseKind::Down(MouseButton::Left) => {
-                // The outside press dismisses the popup before Click arrives,
-                // so remember whether this press found the menu closed.
-                PressedItem::press(ctx, Some(!open));
-                return EventResult::Ignored;
-            }
             Event::Mouse(m) if m.kind == MouseKind::Click(MouseButton::Left) => {
                 return if PressedItem::releases_on(ctx, Some(&true)) {
                     EventResult::Emit(toggle(true))
@@ -1062,17 +1063,30 @@ impl<T: Clone + PartialEq + 'static, S: 'static, M: 'static> Component<S, M> for
         if key.traversal_step().is_some() {
             return EventResult::Emit(toggle(false));
         }
-        let levels = open_path(&self.items, read(state).as_ref());
+        let panel = MenuPanel::new(&self.items, read(state).as_ref());
+        let levels = &panel.levels;
         let Some(level) = levels.last() else {
             return EventResult::Ignored;
         };
         let current = &level.items[level.current];
+        // A submenu can use the full frame height, unless the frame is so
+        // narrow that it replaces the root. Use the same layout as paint,
+        // including when a key entered a new column since the last redraw.
+        let page = if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) || key.modifiers.ctrl
+        {
+            panel
+                .columns(ctx.area(), self.bounds)
+                .last()
+                .map_or(1, |col| usize::from(col.area.height.saturating_sub(2)))
+        } else {
+            1
+        };
         if let Some(nav) = linear_nav::nav_key_target(
             key,
             Axis::Vertical,
             level.items.len(),
             Some(level.current),
-            self.capacity.min(level.items.len()),
+            page,
             |i| !level.items[i].enabled(),
         ) {
             return match nav {
@@ -1466,6 +1480,50 @@ mod tests {
         assert!(!d.row(2).contains("File"), "{:?}", d.row(2));
         assert_eq!(d.cell(10, 1).symbol(), INDICATOR_CLOSED);
         assert_eq!(d.event(key(KeyCode::Esc), &open(4)), EventResult::Ignored);
+    }
+
+    #[test]
+    fn a_disabled_trigger_cannot_start_an_opening_click() {
+        let mut d = Driver::new(30, 8);
+        let closed = (false, None);
+        d.render(&closed, |c| {
+            c.component(
+                "menu",
+                bind(Menu::new("More", entries())).disabled(true),
+                Rect::new(2, 1, 10, 1),
+            );
+        });
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 5, 1), &closed);
+        d.render(&closed, draw);
+        assert!(!matches!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 5, 1), &closed),
+            EventResult::Emit(_)
+        ));
+    }
+
+    #[test]
+    fn paging_a_submenu_uses_its_own_height_even_before_redraw() {
+        // The trigger leaves room for three rows below. A second column
+        // alongside the first can use all five interior rows of the frame.
+        for (width, page) in [(40, 5), (18, 3)] {
+            let mut d = Driver::new(width, 7);
+            d.render(&open(20), |c| {
+                let children = (0..10).map(|id| MenuItem::new(id, format!("Run {id}")));
+                let menu = bind(Menu::new(
+                    "More",
+                    [MenuItem::new(20, "Run").submenu(children)],
+                ));
+                c.component("menu", menu, Rect::new(2, 1, 10, 1));
+            });
+            assert_eq!(
+                d.event(key(KeyCode::Right), &open(20)),
+                EventResult::Emit(Msg::Focus(0))
+            );
+            assert_eq!(
+                d.event(key(KeyCode::PageDown), &open(0)),
+                EventResult::Emit(Msg::Focus(page))
+            );
+        }
     }
 
     #[test]
