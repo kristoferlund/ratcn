@@ -2664,6 +2664,27 @@ impl<State, Msg> Ratcn<State, Msg> {
         }
     }
 
+    /// The focus the last successful render resolved, which can name a control
+    /// when the stored [`FocusState`] does not: the leaf chosen for an empty
+    /// path, for a path ending at a container, or for a modal that took over.
+    ///
+    /// Read it after [`render`](Self::render), in the same frame if you like,
+    /// say to show the focused pane's key hints in a status line. Like
+    /// [`modal_is_open`](Self::modal_is_open) it reflects what was *painted*:
+    /// a focus change shows here after the redraw, not when its message is
+    /// applied.
+    ///
+    /// The path does not always hold focus. A parked path (absent, disabled,
+    /// or covered by a modal with nothing focusable) is reported as stored,
+    /// though nothing paints focused. The path is empty before the first
+    /// render, when an empty stored path finds nothing focusable, and for
+    /// [`FocusState::none`]. [`focus_path`](Self::focus_path) returns `None`
+    /// for the reported path in all of these cases.
+    #[must_use]
+    pub const fn resolved_focus(&self) -> &FocusState {
+        &self.resolved_focus
+    }
+
     /// Whether the last successful render declared a modal.
     ///
     /// This reflects what was *painted*, which is not always what the app

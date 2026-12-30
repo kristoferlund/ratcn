@@ -1288,6 +1288,93 @@ fn step_focus_stays_inside_a_wrapping_scope_and_an_open_modal_like_tab() {
     }
 }
 
+/// An app picks its key hints from `resolved_focus`, so whatever path it
+/// stored, the answer must be where the next key really goes.
+#[test]
+fn resolved_focus_names_where_keys_are_routed() {
+    for (stored, resolved, holds_focus) in [
+        (FocusState::default(), vec!["pane", "a"], true),
+        (FocusState::intent(["pane"]), vec!["pane", "a"], true),
+        (FocusState::intent(["pane", "b"]), vec!["pane", "b"], true),
+        // Parked: it cannot hold focus, yet keys are still offered to it.
+        (FocusState::intent(["parked"]), vec!["parked"], false),
+    ] {
+        let state = FocusTestState { focus: stored };
+        let mut driver = focus_driver(30, 1);
+        driver.render(&state, |ctx| {
+            ctx.component(
+                "parked",
+                LoggingComponent {
+                    name: "parked",
+                    log: Rc::default(),
+                    focusable: false,
+                },
+                Rect::new(0, 0, 8, 1),
+            );
+            ctx.scope("pane", Rect::ZERO, ScopeOptions::default(), |ctx| {
+                ctx.component("a", FocusLeaf::enabled(), Rect::new(10, 0, 8, 1));
+                ctx.component("b", FocusLeaf::enabled(), Rect::new(20, 0, 8, 1));
+            });
+        });
+
+        let focus = driver.ratcn.resolved_focus().clone();
+        assert_eq!(focus, FocusState::intent(resolved), "{:?}", state.focus);
+        assert_eq!(
+            driver.event(Event::Key(KeyEvent::new(KeyCode::Enter)), &state),
+            EventResult::Emit(FocusTestMsg::Activated(focus.path().to_vec())),
+            "{:?}",
+            state.focus
+        );
+        assert_eq!(
+            driver.ratcn.focus_path(focus.path()).is_some(),
+            holds_focus,
+            "{:?}",
+            state.focus
+        );
+    }
+}
+
+/// Where nothing holds focus, `resolved_focus` still answers, and `focus_path`
+/// is what tells an app that the answer is not a focused control.
+#[test]
+fn resolved_focus_without_a_focus_target_is_told_apart_by_focus_path() {
+    let absent = FocusState::intent(["absent"]);
+    let base = FocusState::intent(["base"]);
+    for (stored, base_enabled, modal, resolved) in [
+        // Nothing focusable at all.
+        (FocusState::default(), false, false, FocusState::default()),
+        (FocusState::none(), true, false, FocusState::none()),
+        (absent.clone(), true, false, absent),
+        // Covered by a modal with nothing to take focus over.
+        (base.clone(), true, true, base),
+        (FocusState::default(), true, true, FocusState::default()),
+    ] {
+        let state = FocusTestState { focus: stored };
+        let mut driver = focus_driver(10, 1);
+        assert_eq!(
+            driver.ratcn.resolved_focus(),
+            &FocusState::default(),
+            "nothing has rendered yet"
+        );
+        let area = driver.area();
+        driver.render(&state, |ctx| {
+            let leaf = if base_enabled {
+                FocusLeaf::enabled()
+            } else {
+                FocusLeaf::disabled()
+            };
+            ctx.component("base", leaf, area);
+            if modal {
+                ctx.modal("modal", FocusLeaf::disabled(), area);
+            }
+        });
+
+        let focus = driver.ratcn.resolved_focus();
+        assert_eq!(focus, &resolved);
+        assert_eq!(driver.ratcn.focus_path(focus.path()), None, "{focus:?}");
+    }
+}
+
 #[test]
 fn collapsed_components_are_excluded_and_recover_when_geometry_reappears() {
     let mut state = FocusTestState {
