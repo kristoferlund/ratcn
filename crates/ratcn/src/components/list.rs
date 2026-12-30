@@ -10,7 +10,8 @@ use ratatui::{
 
 use crate::Theme;
 use crate::color::{
-    DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable, dim,
+    FIELD_FOCUS_STEP, FIELD_HOVER_STEP, LINE_FLOOR, ROW_FOCUS_STEP, away_from, disabled_well,
+    readable, step,
 };
 use crate::linear_nav::{self, Axis};
 use crate::list_core::{
@@ -96,7 +97,7 @@ impl ListStyle {
             focused_row_background: Color::Cyan,
             selected_focused_foreground: Color::Black,
             selected_focused_background: Color::Cyan,
-            selected_marker: Color::LightGreen,
+            selected_marker: Color::Green,
             unselected_marker: Color::DarkGray,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
@@ -105,10 +106,10 @@ impl ListStyle {
 
     /// Derive every list color from `theme`.
     ///
-    /// The focus and cursor-row fills are shifted from the theme's field color
+    /// The focus and cursor-row fills are stepped from the theme's field color
     /// rather than being separate theme entries, so a custom theme only
     /// supplies the base colors and the list stays consistent with the rest of
-    /// the UI. Which way they shift comes from the theme's background: away
+    /// the UI. Which way they step comes from the theme's background: away
     /// from it, so a light theme's well deepens where a dark theme's
     /// brightens.
     ///
@@ -118,20 +119,17 @@ impl ListStyle {
     /// least in need of de-emphasis. `Select` derives its focused option the
     /// same way.
     ///
-    /// Disabled dims toward the *background*, both the fill and the text. A
-    /// well sits one tone off the background by design, and the surface sits
-    /// between the two, so dimming a well toward the surface — which is what a
-    /// button does — would move it almost nowhere and leave a disabled list
-    /// looking enabled. A theme that leaves its background to the terminal
-    /// dims toward its surface instead: [`Color::Reset`] carries no channels to
-    /// blend, and blending toward it would leave the well where it was.
+    /// Disabled sits halfway from the field to the surface, so it recedes from
+    /// an enabled list and still shows as a region inside a dialog. See
+    /// [`disabled_well`].
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let backdrop = blendable(theme.background, theme.surface);
+        let (disabled_foreground, disabled_background) =
+            disabled_well(theme.muted_foreground, theme.field, theme.surface);
         let away = away_from(theme.background);
-        let focused_background = dim(theme.field, away, FIELD_FOCUS_SHIFT);
-        let hovered_background = dim(theme.field, away, FIELD_HOVER_SHIFT);
-        let focused_row_background = dim(focused_background, away, ROW_FOCUS_SHIFT);
+        let focused_background = step(theme.field, away, FIELD_FOCUS_STEP);
+        let hovered_background = step(theme.field, away, FIELD_HOVER_STEP);
+        let focused_row_background = step(theme.field, away, ROW_FOCUS_STEP);
         Self {
             foreground: theme.muted_foreground,
             background: theme.field,
@@ -142,10 +140,10 @@ impl ListStyle {
             focused_row_background,
             selected_focused_foreground: theme.foreground,
             selected_focused_background: focused_row_background,
-            selected_marker: theme.primary,
+            selected_marker: readable(theme.primary, hovered_background, LINE_FLOOR),
             unselected_marker: theme.muted_foreground,
-            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
-            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
+            disabled_foreground,
+            disabled_background,
         }
     }
 
@@ -1057,15 +1055,23 @@ fn default_item_line<T>(
     let Some(glyphs) = glyphs else {
         return Text::from(row.label.to_string());
     };
+    let mut markers = selection_indicator::MarkerColors {
+        disabled: style.disabled_foreground,
+        selected: style.selected_marker,
+        unselected: style.unselected_marker,
+    };
+    if row.focused {
+        markers = markers.on_cursor_row(if row.selected {
+            style.selected_focused_foreground
+        } else {
+            style.focused_foreground
+        });
+    }
     Text::from(selection_indicator::marker_line(
         row.label,
         row.selected,
         row.disabled,
-        selection_indicator::MarkerColors {
-            disabled: style.disabled_foreground,
-            selected: style.selected_marker,
-            unselected: style.unselected_marker,
-        },
+        markers,
         glyphs,
     ))
 }
@@ -2893,23 +2899,22 @@ mod tests {
    ○ Delta   [ ] Delta   ○ Delta      #4        |
                                      Foxtrot    |
 aabbaaaaaaaaccccddddddddeeeeeeeeeeeeeeeeeeeeeeee
-ffggffffffffhhhhhhhhhhhheeeeeeeeeeeeeiiieeeeeeee
+ffffffffffffggggggggggggeeeeeeeeeeeeehhheeeeeeee
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeffffffffffff
-jjjjjjjjjjjjhhhhhhhhhhhheeeeeeeeeeeefkkkffffffff
-jjjjjjjjjjjjhhhhhhhhhhhhllllllllllllmmmmmmmmmmmm
-a: #FAFAFA on #282828 NONE
-b: #E5E5E5 on #282828 NONE
+iiiiiiiiiiiiggggggggggggeeeeeeeeeeeefjjjffffffff
+iiiiiiiiiiiiggggggggggggkkkkkkkkkkkkllllllllllll
+a: #FAFAFA on #2F2F2F NONE
+b: #E5E5E5 on #2F2F2F NONE
 c: #E5E5E5 on #1F1F1F NONE
 d: #FAFAFA on #1F1F1F NONE
-e: #565656 on #151515 NONE
-f: #FAFAFA on #484848 NONE
-g: #A1A1A1 on #484848 NONE
-h: #A1A1A1 on #1F1F1F NONE
-i: Magenta on #151515 NONE
-j: #A1A1A1 on #282828 NONE
-k: Magenta on #484848 NONE
-l: #A1A1A1 on #151515 NONE
-m: #A1A1A1 on #313131 NONE
+e: #666666 on #191919 NONE
+f: #FAFAFA on #4A4A4A NONE
+g: #A1A1A1 on #1F1F1F NONE
+h: Magenta on #191919 NONE
+i: #A1A1A1 on #2F2F2F NONE
+j: Magenta on #4A4A4A NONE
+k: #A1A1A1 on #191919 NONE
+l: #A1A1A1 on #383838 NONE
 ",
         r"Alpha       |
 Bravo       |
@@ -2917,8 +2922,8 @@ Charlie     |
 aaaaaaaaaaaa
 aaaaaaaaaaaa
 bbbbbbbbbbbb
-a: #A1A1A1 on #313131 NONE
-b: #565656 on #151515 NONE
+a: #A1A1A1 on #383838 NONE
+b: #666666 on #191919 NONE
 ",
         r"  two       two         |
 > three     three       |
@@ -2928,10 +2933,10 @@ aaaaaaaaaaaabbbbbbbbbbbb
 ccccccccccccbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbb
 ddddddddddddbbbbbbbbbbbb
-a: #FAFAFA on #282828 NONE
-b: #565656 on #151515 NONE
-c: #FAFAFA on #484848 NONE
-d: #A1A1A1 on #282828 NONE
+a: #FAFAFA on #2F2F2F NONE
+b: #666666 on #191919 NONE
+c: #FAFAFA on #4A4A4A NONE
+d: #A1A1A1 on #2F2F2F NONE
 ",
     ];
 
@@ -2978,10 +2983,10 @@ cccccccccccccc
 dddddddddddddd
 aaaaaaaaaaaaaa
 aaaaaaaaaaaaaa
-a: #A1A1A1 on #282828 NONE
-b: #FAFAFA on #484848 NONE
-c: #565656 on #151515 NONE
-d: #FAFAFA on #282828 NONE
+a: #A1A1A1 on #2F2F2F NONE
+b: #FAFAFA on #4A4A4A NONE
+c: #666666 on #191919 NONE
+d: #FAFAFA on #2F2F2F NONE
 "
         );
     }
@@ -3007,8 +3012,8 @@ aaaaaaaaaaaaaa
 bbbbbbbbbbbbbb
 aaaaaaaaaaaaaa
 aaaaaaaaaaaaaa
-a: #A1A1A1 on #282828 NONE
-b: #FAFAFA on #282828 NONE
+a: #A1A1A1 on #2F2F2F NONE
+b: #FAFAFA on #2F2F2F NONE
 "
         );
     }
@@ -3050,13 +3055,13 @@ cccccccddddddc
 eeffffffeeeeee
 gggggggggggggg
 gggggggggggggg
-a: #FAFAFA on #282828 NONE
-b: Magenta on #282828 BOLD
-c: #FAFAFA on #484848 NONE
+a: #FAFAFA on #2F2F2F NONE
+b: Magenta on #2F2F2F BOLD
+c: #FAFAFA on #4A4A4A NONE
 d: #FAFAFA on Green NONE
-e: #565656 on #151515 NONE
-f: Cyan on #151515 ITALIC
-g: #A1A1A1 on #282828 NONE
+e: #666666 on #191919 NONE
+f: Cyan on #191919 ITALIC
+g: #A1A1A1 on #2F2F2F NONE
 "
         );
     }

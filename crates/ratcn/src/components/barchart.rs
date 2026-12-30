@@ -38,8 +38,8 @@ impl BarChartStyle {
             foreground: Color::Reset,
             background: Color::Reset,
             bar: Color::Cyan,
-            value_foreground: Color::Reset,
-            label_foreground: Color::DarkGray,
+            value_foreground: Color::Black,
+            label_foreground: Color::Reset,
         }
     }
 

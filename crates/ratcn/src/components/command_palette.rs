@@ -22,10 +22,7 @@ use std::{borrow::Cow, fmt, sync::Arc};
 
 use crate::{
     BorderStyle, InputState, ListItem, Theme,
-    color::{
-        DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable,
-        dim,
-    },
+    color::{FIELD_FOCUS_STEP, FIELD_HOVER_STEP, ROW_FOCUS_STEP, away_from, disabled_well, step},
     linear_nav::{self, Axis, NavOutcome},
     list_core::{PressedItem, RowViewport, WheelHold},
     runtime::{
@@ -117,7 +114,7 @@ impl<T> CommandPaletteItem<T> {
 /// [`Input`](crate::Input).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommandPaletteStyle {
-    /// Prompt text and highlighted command label.
+    /// Prompt text.
     pub foreground: Color,
     /// Secondary text and placeholder.
     pub muted_foreground: Color,
@@ -127,7 +124,9 @@ pub struct CommandPaletteStyle {
     pub focused_background: Color,
     /// Hovered well.
     pub hovered_background: Color,
-    /// Highlighted result fill.
+    /// Highlighted command text, its hint included.
+    pub focused_row_foreground: Color,
+    /// Highlighted command fill.
     pub focused_row_background: Color,
     /// Panel border.
     pub border: Color,
@@ -158,7 +157,8 @@ impl CommandPaletteStyle {
             background: Color::Reset,
             focused_background: Color::Reset,
             hovered_background: Color::Reset,
-            focused_row_background: Color::Blue,
+            focused_row_foreground: Color::Black,
+            focused_row_background: Color::Cyan,
             border: Color::DarkGray,
             cursor_foreground: Color::Black,
             cursor_background: Color::Gray,
@@ -173,22 +173,24 @@ impl CommandPaletteStyle {
     #[must_use]
     pub fn from_theme(t: &Theme) -> Self {
         let away = away_from(t.background);
-        let backdrop = blendable(t.background, t.surface);
-        let focused_background = dim(t.field, away, FIELD_FOCUS_SHIFT);
+        let (disabled_foreground, disabled_background) =
+            disabled_well(t.muted_foreground, t.field, t.surface);
+        let focused_background = step(t.field, away, FIELD_FOCUS_STEP);
         Self {
             foreground: t.foreground,
             muted_foreground: t.muted_foreground,
             background: t.field,
             focused_background,
-            hovered_background: dim(t.field, away, FIELD_HOVER_SHIFT),
-            focused_row_background: dim(focused_background, away, ROW_FOCUS_SHIFT),
+            hovered_background: step(t.field, away, FIELD_HOVER_STEP),
+            focused_row_foreground: t.foreground,
+            focused_row_background: step(t.field, away, ROW_FOCUS_STEP),
             border: t.border,
             cursor_foreground: t.background,
             cursor_background: t.cursor,
             selection_foreground: t.primary_foreground,
             selection_background: t.primary,
-            disabled_foreground: dim(t.muted_foreground, backdrop, DISABLED_DIM),
-            disabled_background: dim(t.field, backdrop, DISABLED_DIM),
+            disabled_foreground,
+            disabled_background,
             border_style: BorderStyle::Rounded,
         }
     }
@@ -573,12 +575,14 @@ impl<T: PartialEq> CommandPaletteWidget<'_, T> {
             let color = if self.disabled || item.disabled {
                 style.resolve_panel(false, false, true)
             } else if selected {
-                panel.bg(style.focused_row_background)
+                panel
+                    .fg(style.focused_row_foreground)
+                    .bg(style.focused_row_background)
             } else {
                 muted
             };
             buf.set_style(row, color);
-            let hint = if self.disabled || item.disabled {
+            let hint = if self.disabled || item.disabled || selected {
                 color
             } else {
                 Style::default().fg(style.muted_foreground)

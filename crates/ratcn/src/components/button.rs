@@ -9,9 +9,7 @@ use ratatui::{
 };
 
 use crate::button_shape::{BOTTOM_CAP, TOP_CAP, cap_row, filled_middle, label_style, shape_width};
-use crate::color::{
-    DISABLED_DIM, FOCUS_SHIFT, HOVER_SHIFT, away_from, blendable, dim, ghost_fills, nearest_to,
-};
+use crate::color::{away_from, disabled_fill, disabled_well, nearest_to, state_colors};
 use crate::geometry::fixed_height;
 use crate::runtime::{
     Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, MeasuredComponent, MouseButton,
@@ -53,18 +51,15 @@ pub enum ButtonVariant {
     /// Filled with the theme's primary color. The main action on a screen.
     #[default]
     Default,
-    /// Border only, no fill. A secondary action that should stay quiet.
+    /// Border only, no fill until focused or hovered. A secondary action that
+    /// should stay quiet.
     ///
-    /// Needs [`ButtonSize::Large`]: a `Small` button is a single row with no
-    /// space for a border, so at that size `Outline` paints the same cells
-    /// focused, hovered, and at rest. Use [`Ghost`](Self::Ghost) for a quiet
-    /// `Small` button — it fills on focus and hover.
+    /// A `Small` button is a single row with no space for a border, so at that
+    /// size it looks like [`Ghost`](Self::Ghost).
     Outline,
     /// Filled with the muted secondary color. Less emphasis than `Default`.
     Secondary,
-    /// No fill and no border until focused or hovered. The quietest option, and
-    /// the one to reach for at [`ButtonSize::Small`], where
-    /// [`Outline`](Self::Outline) has no edge to draw.
+    /// No border, and no fill until focused or hovered. The quietest option.
     Ghost,
     /// Filled with the theme's destructive color. Deleting, discarding.
     Destructive,
@@ -122,7 +117,10 @@ impl ButtonStyle {
     /// [`Theme`].
     ///
     /// Plain ANSI colors paint on any terminal, including ones without
-    /// truecolor. Use [`from_theme`](Self::from_theme) whenever a theme is
+    /// truecolor. Every fallback style in the crate reads the same way: cyan is
+    /// focus or the cursor, gray is the pointer, green is selected, and what is
+    /// written on those fills is black. Many terminals paint a bright color like
+    /// its plain one, so no two states differ by brightness alone. Use [`from_theme`](Self::from_theme) whenever a theme is
     /// available.
     #[must_use]
     pub const fn fallback() -> Self {
@@ -134,8 +132,8 @@ impl ButtonStyle {
             focused_background: Color::Cyan,
             focused_border: Some(Color::Cyan),
             hovered_foreground: Color::Black,
-            hovered_background: Color::LightCyan,
-            hovered_border: Some(Color::LightCyan),
+            hovered_background: Color::Gray,
+            hovered_border: Some(Color::Gray),
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
             disabled_border: Some(Color::DarkGray),
@@ -145,113 +143,77 @@ impl ButtonStyle {
 
     /// Derive the full style for `variant` from `theme`.
     ///
-    /// Focus and hover colors are computed by shifting the base fill rather than
-    /// being separate theme entries, so a custom theme only has to supply the
-    /// base colors and every variant stays consistent with it.
+    /// Focus and hover colors are computed from the base fill rather than being
+    /// separate theme entries, so a custom theme only has to supply the base
+    /// colors. Every variant moves by the same contrast in every theme, and a
+    /// label that would be hard to read on the moved fill moves with it.
     ///
     /// This is what [`Button`] and [`ButtonWidget`] call for you. Call it
     /// directly when you want a variant's colors as a starting point to tweak.
     #[must_use]
     pub fn from_theme(theme: &Theme, variant: ButtonVariant) -> Self {
-        // Focus shifts a fill by a fixed amount, in the direction the theme's
-        // own polarity gives it. A loud fill (primary, destructive) deepens
-        // toward the end the screen sits at, so it reads as pressed; a quiet
-        // one (secondary, ghost) climbs away from the screen, so it reads as
-        // raised. On a light terminal both are the other way round in absolute
-        // terms, which is why the direction comes from the background.
+        // Every fill moves by the same contrast on focus and on hover, in the
+        // direction the theme's own polarity gives it. A loud fill (primary,
+        // destructive) deepens toward the end the screen sits at, so it reads
+        // as pressed; a quiet one (secondary, ghost) climbs away from the
+        // screen, so it reads as raised. On a light terminal both are the other
+        // way round in absolute terms, which is why the direction comes from
+        // the background.
         let pressed = nearest_to(theme.background);
         let raised = away_from(theme.background);
-        // Off a loud fill, a disabled label dims as a list row does.
-        let backdrop = blendable(theme.background, theme.surface);
-        let faded = dim(theme.muted_foreground, backdrop, DISABLED_DIM);
+        let quiet_disabled = disabled_well(theme.muted_foreground, theme.field, theme.surface);
         match variant {
             ButtonVariant::Default => Self::filled(
-                theme.primary,
-                theme.primary_foreground,
-                dim(theme.primary, pressed, FOCUS_SHIFT),
-                dim(theme.primary, pressed, HOVER_SHIFT),
-                theme,
+                (theme.primary_foreground, theme.primary),
+                pressed,
+                disabled_fill(theme.muted_foreground, theme.primary, theme.surface),
             ),
-            ButtonVariant::Secondary => Self {
-                // A quiet fill has no hue to keep, so disabled it is the same
-                // dimmed well as every other disabled control.
-                disabled_foreground: faded,
-                disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
-                ..Self::filled(
-                    theme.secondary,
-                    theme.secondary_foreground,
-                    dim(theme.secondary, raised, FOCUS_SHIFT),
-                    dim(theme.secondary, raised, HOVER_SHIFT),
-                    theme,
-                )
-            },
+            // A quiet fill has no hue to keep, so disabled it is the same well
+            // as every other disabled control.
+            ButtonVariant::Secondary => Self::filled(
+                (theme.secondary_foreground, theme.secondary),
+                raised,
+                quiet_disabled,
+            ),
             ButtonVariant::Destructive => Self::filled(
-                theme.destructive,
-                theme.destructive_foreground,
-                dim(theme.destructive, pressed, FOCUS_SHIFT),
-                dim(theme.destructive, pressed, HOVER_SHIFT),
-                theme,
+                (theme.destructive_foreground, theme.destructive),
+                pressed,
+                disabled_fill(theme.muted_foreground, theme.destructive, theme.surface),
             ),
+            // An outline button is a ghost button with an edge, so it answers
+            // focus and hover at every size, the borderless `Small` included.
             ButtonVariant::Outline => Self {
+                border: Some(theme.border),
+                focused_border: Some(theme.primary),
+                hovered_border: Some(theme.primary),
+                disabled_border: Some(theme.border),
+                ..Self::from_theme(theme, ButtonVariant::Ghost)
+            },
+            ButtonVariant::Ghost => Self {
                 foreground: theme.foreground,
                 background: Color::Reset,
-                border: Some(theme.border),
-                focused_foreground: theme.foreground,
-                focused_background: Color::Reset,
-                focused_border: Some(theme.primary),
-                hovered_foreground: theme.foreground,
-                hovered_background: Color::Reset,
-                hovered_border: Some(dim(theme.primary, pressed, HOVER_SHIFT)),
-                disabled_foreground: faded,
                 disabled_background: Color::Reset,
-                disabled_border: Some(theme.border),
-                border_style: BorderStyle::Single,
+                ..Self::filled((theme.foreground, theme.secondary), raised, quiet_disabled)
             },
-            ButtonVariant::Ghost => {
-                let (focused_background, hovered_background) =
-                    ghost_fills(theme.secondary, theme.background);
-                Self {
-                    foreground: theme.foreground,
-                    background: Color::Reset,
-                    border: None,
-                    focused_foreground: theme.foreground,
-                    focused_background,
-                    focused_border: None,
-                    hovered_foreground: theme.foreground,
-                    hovered_background,
-                    hovered_border: None,
-                    disabled_foreground: faded,
-                    disabled_background: Color::Reset,
-                    disabled_border: None,
-                    border_style: BorderStyle::Single,
-                }
-            }
         }
     }
 
-    const fn filled(
-        background: Color,
-        foreground: Color,
-        focused_background: Color,
-        hovered_background: Color,
-        theme: &Theme,
-    ) -> Self {
-        // Disabled keeps the variant's hue, dimmed toward the surface, so a
-        // disabled destructive button still reads as destructive. The label
-        // stays muted: dimmed too, it would vanish into the dimmed fill.
-        let disabled_background = dim(background, theme.surface, DISABLED_DIM);
+    /// A borderless style from the resting and the disabled `(label, fill)`,
+    /// with the resting fill moving `toward` one end on focus and hover.
+    fn filled(rest: (Color, Color), toward: Color, disabled: (Color, Color)) -> Self {
+        let [focused, hovered] = state_colors(rest.0, rest.1, toward);
         Self {
-            foreground,
-            background,
+            foreground: rest.0,
+            background: rest.1,
             border: None,
-            focused_foreground: foreground,
-            focused_background,
+            focused_foreground: focused.0,
+            focused_background: focused.1,
             focused_border: None,
-            hovered_foreground: foreground,
-            hovered_background,
+            hovered_foreground: hovered.0,
+            hovered_background: hovered.1,
             hovered_border: None,
-            disabled_foreground: theme.muted_foreground,
-            disabled_background,
+            disabled_foreground: disabled.0,
+            disabled_background: disabled.1,
             disabled_border: None,
             border_style: BorderStyle::Single,
         }
@@ -967,14 +929,14 @@ mod tests {
     }
 
     // Emphasis is carried entirely by color now that the bold modifier is gone,
-    // so every variant we recommend must change something visible on focus and
-    // on hover. `Outline` is excluded on purpose: it signals through its border,
-    // which `Small` has no room to draw, and its docs point to `Ghost` instead.
+    // so every variant must change something visible on focus and on hover, in
+    // what a `Small` button has room for: its label and its fill.
     #[test]
-    fn recommended_variants_change_color_on_focus_and_hover() {
+    fn every_variant_changes_color_on_focus_and_hover() {
         let theme = Theme::default_dark();
         for variant in [
             ButtonVariant::Default,
+            ButtonVariant::Outline,
             ButtonVariant::Secondary,
             ButtonVariant::Ghost,
             ButtonVariant::Destructive,
@@ -1269,7 +1231,7 @@ mod tests {
     fn from_theme_derives_focus_and_disabled_fills_from_the_base() {
         let theme = Theme::default_dark();
 
-        // The focused fill is derived by shifting the base rather than stored
+        // The focused fill is derived by moving the base rather than stored
         // on the theme. This theme's background is dark, so a loud fill deepens
         // toward it.
         let default = ButtonStyle::from_theme(&theme, ButtonVariant::Default);

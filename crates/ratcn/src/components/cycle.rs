@@ -29,7 +29,7 @@ use ratatui::{
 use crate::{
     Theme,
     button_shape::filled_middle,
-    color::{DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, away_from, blendable, dim},
+    color::{FIELD_FOCUS_STEP, FIELD_HOVER_STEP, away_from, disabled_well, step},
     linear_nav::{Axis, step_key},
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, KeyEvent, MeasuredComponent,
@@ -78,7 +78,7 @@ impl CycleStyle {
             focused_foreground: Color::Black,
             focused_background: Color::Cyan,
             hovered_foreground: Color::Black,
-            hovered_background: Color::LightCyan,
+            hovered_background: Color::Gray,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
         }
@@ -89,17 +89,18 @@ impl CycleStyle {
     /// hover — with the value keeping the theme's foreground on them.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let backdrop = blendable(theme.background, theme.surface);
+        let (disabled_foreground, disabled_background) =
+            disabled_well(theme.muted_foreground, theme.field, theme.surface);
         let away = away_from(theme.background);
         Self {
             foreground: theme.muted_foreground,
             background: theme.field,
             focused_foreground: theme.foreground,
-            focused_background: dim(theme.field, away, FIELD_FOCUS_SHIFT),
+            focused_background: step(theme.field, away, FIELD_FOCUS_STEP),
             hovered_foreground: theme.foreground,
-            hovered_background: dim(theme.field, away, FIELD_HOVER_SHIFT),
-            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
-            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
+            hovered_background: step(theme.field, away, FIELD_HOVER_STEP),
+            disabled_foreground,
+            disabled_background,
         }
     }
 

@@ -9,7 +9,7 @@
 //! The track fills the row it is given. Before the thumb it is a heavy line
 //! in the theme's primary; after it, a thin line in the border color, so the
 //! value stays legible without color. The thumb rests hollow and fills in
-//! while focused or under the pointer, brightening further for hover and
+//! while focused or under the pointer, changing shade further for hover and
 //! drag; disabled dims the whole track.
 //!
 //! Values are `i32` only. A decimal setting slides over a scaled range, such
@@ -26,7 +26,7 @@ use ratatui::{
 
 use crate::{
     Theme,
-    color::{DISABLED_DIM, FOCUS_SHIFT, HOVER_SHIFT, away_from, blendable, dim},
+    color::{away_from, disabled_well, state_colors},
     geometry::fixed_height,
     linear_nav::{self, Axis},
     runtime::{
@@ -68,29 +68,31 @@ impl SliderStyle {
             track: Color::DarkGray,
             fill: Color::Cyan,
             thumb: Color::Reset,
-            focused_thumb: Color::LightCyan,
-            hovered_thumb: Color::Yellow,
+            focused_thumb: Color::Cyan,
+            hovered_thumb: Color::Reset,
             disabled_foreground: Color::DarkGray,
         }
     }
 
     /// Colors derived from a theme: the theme's primary for the fill, its
-    /// border for the track, and the primary shifted away from the background
-    /// for the focused thumb and further for the hovered one.
+    /// border for the track, and the primary stepped away from itself for
+    /// the focused thumb and further for the hovered one.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let away = away_from(theme.background);
+        let [focused, hovered] = state_colors(
+            theme.primary_foreground,
+            theme.primary,
+            away_from(theme.background),
+        );
+        let (disabled_foreground, _) =
+            disabled_well(theme.muted_foreground, theme.field, theme.surface);
         Self {
             track: theme.border,
             fill: theme.primary,
             thumb: theme.foreground,
-            focused_thumb: dim(theme.primary, away, FOCUS_SHIFT),
-            hovered_thumb: dim(theme.primary, away, HOVER_SHIFT),
-            disabled_foreground: dim(
-                theme.muted_foreground,
-                blendable(theme.background, theme.surface),
-                DISABLED_DIM,
-            ),
+            focused_thumb: focused.1,
+            hovered_thumb: hovered.1,
+            disabled_foreground,
         }
     }
 
