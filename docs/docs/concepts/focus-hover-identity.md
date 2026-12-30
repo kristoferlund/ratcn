@@ -45,6 +45,20 @@ You never have to compute a starting focus. `FocusState::default()` or an empty
 resolves it to the first focusable component it finds. The first time the user
 moves focus, your app receives a concrete path to store.
 
+**Reading where focus is.** Until then the stored path stays empty, and opening
+a modal empties it again. `Ratcn::resolved_focus()` returns the focus the last
+render resolved, so a status line drawn right after `render` is correct from the
+first frame:
+
+```rust
+if ratcn.resolved_focus().contains_path(["editor"]) {
+    // Show editor shortcuts in the status line.
+}
+```
+
+Rendering never sends a focus message. To run code when the resolved focus
+changes, compare it with the previous frame's.
+
 **No focus.** Store `FocusState::none()` when no component should paint as
 focused, such as in an inactive hosted pane. It is distinct from default focus,
 even though both have empty paths, and it does not disable input: Tab enters the
@@ -110,7 +124,8 @@ focused when it comes back, disabled controls ignore input meanwhile, and Tab
 simply moves on to an eligible target. The one exception is an open modal,
 which owns input until it closes: a stored path that names something real
 outside the modal is pulled into it. A path that matches nothing stays parked
-even then.
+even then. `resolved_focus` reports a parked path as it is; pass that path to
+`focus_path`, below, to learn whether it really holds focus.
 
 **Programmatic focus.** `FocusState::intent(path)` names a path without
 validating it. Use it when app policy points focus somewhere that may not exist
