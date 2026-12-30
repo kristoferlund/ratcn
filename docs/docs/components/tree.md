@@ -100,6 +100,22 @@ Tree::new(files).paint_item(|_: &AppState, row| {
 `TreeItemState` also carries `value`, `depth`, `focused`, `selected` and
 `disabled`, and the closure gets app state for anything else.
 
+## Markers
+
+Branches show `▾` when open and `▸` when closed, and leaves `●`/`○` with a
+selection. Any strings can replace them:
+
+```rust
+Tree::new(files)
+    .open_marker("[-]")
+    .closed_marker("[+]")
+    .selected_marker("*")
+    .unselected_marker(" ")
+```
+
+The marker column takes the widest marker the tree shows, so labels line up.
+`TreeStyle` sets the colors of the selection markers.
+
 ## Disabled
 
 `TreeItem::disabled(true)` dims one row and skips it for keys and clicks. A
@@ -196,9 +212,8 @@ Mouse input needs capture enabled in the host. See [Mouse input](../concepts/mou
 
 ## Limits
 
-One selection, one line per row. `paint_item` draws the label, not the indent
-or marker, and the markers are fixed. Expansion is per branch; the app owns
-bulk changes such as "expand all".
+One selection, one line per row. `paint_item` draws the label, not the indent or
+marker. Expansion is per branch; the app owns bulk changes such as "expand all".
 
 ## Full API
 
