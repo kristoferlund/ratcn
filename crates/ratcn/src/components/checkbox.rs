@@ -46,8 +46,8 @@ const DEFAULT_MARKERS: MarkerGlyphs<'static> = MarkerGlyphs::checkbox();
 /// A checkbox's colors.
 ///
 /// At rest the label carries [`foreground`](Self::foreground), the checked
-/// marker [`checked_marker_color`](Self::checked_marker_color), and the
-/// unchecked marker [`unchecked_marker_color`](Self::unchecked_marker_color),
+/// marker [`checked_marker`](Self::checked_marker), and the unchecked marker
+/// [`unchecked_marker`](Self::unchecked_marker),
 /// all on nothing — the surface shows through. Hover and focus lay their
 /// background over the row, the way a small ghost button raises, each with its
 /// own label color the way [`ButtonStyle`](crate::ButtonStyle) carries one per
@@ -68,9 +68,9 @@ pub struct CheckboxStyle {
     /// Label and marker color while disabled.
     pub disabled_foreground: Color,
     /// Checked marker color.
-    pub checked_marker_color: Color,
+    pub checked_marker: Color,
     /// Unchecked marker color.
-    pub unchecked_marker_color: Color,
+    pub unchecked_marker: Color,
 }
 
 impl CheckboxStyle {
@@ -87,8 +87,8 @@ impl CheckboxStyle {
             hovered_foreground: Color::Black,
             hovered_background: Color::LightCyan,
             disabled_foreground: Color::DarkGray,
-            checked_marker_color: Color::LightGreen,
-            unchecked_marker_color: Color::DarkGray,
+            checked_marker: Color::LightGreen,
+            unchecked_marker: Color::DarkGray,
         }
     }
 
@@ -106,8 +106,8 @@ impl CheckboxStyle {
             hovered_foreground: theme.foreground,
             hovered_background,
             disabled_foreground: theme.muted_foreground,
-            checked_marker_color: theme.primary,
-            unchecked_marker_color: theme.muted_foreground,
+            checked_marker: theme.primary,
+            unchecked_marker: theme.muted_foreground,
         }
     }
 
@@ -137,9 +137,9 @@ impl CheckboxStyle {
         let marker = if disabled {
             self.disabled_foreground
         } else if checked {
-            self.checked_marker_color
+            self.checked_marker
         } else {
-            self.unchecked_marker_color
+            self.unchecked_marker
         };
         let background = if disabled {
             None
