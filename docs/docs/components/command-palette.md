@@ -58,8 +58,9 @@ Keywords are searched but not shown, and rank after label matches.
 Ties keep declaration order. A heading shows while one of its commands
 matches, and groups follow their best match.
 
-Disabled results stay visible but can't run. While the bound command is not
-an enabled match, the first enabled match is highlighted and Enter runs it.
+Disabled results stay visible but can't run. The bound command keeps the
+highlight until the query text changes; then, or while it is not an enabled
+match, the first enabled match is highlighted and Enter runs it.
 A click on a result list that a query edit has since changed does nothing.
 
 To search yourself, for example asynchronously or with recent commands
