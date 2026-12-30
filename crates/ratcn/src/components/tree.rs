@@ -24,6 +24,7 @@ use crate::{
         MouseKind, PaintCtx, PointerShape, ScopeOptions,
     },
     selection_indicator::{self, MarkerColors, MarkerGlyphs},
+    text_width::display_width_u16,
     theme::resolve_style,
 };
 
@@ -301,6 +302,46 @@ fn visible_position<T: PartialEq>(
     })
 }
 
+/// The markers a tree shows: a pair for branches and, with a selection, a pair
+/// for leaves.
+#[derive(Debug, Clone, Copy)]
+struct TreeGlyphs<'a> {
+    open: &'a str,
+    closed: &'a str,
+    leaf: MarkerGlyphs<'a>,
+    /// Whether leaves show their pair. No selection, no leaf markers.
+    selects: bool,
+}
+
+impl TreeGlyphs<'_> {
+    /// Cells the marker column takes, as wide as its widest marker so labels
+    /// line up. A blank cell follows it.
+    fn width(self) -> u16 {
+        let branch = display_width_u16(self.open).max(display_width_u16(self.closed));
+        if self.selects {
+            branch
+                .max(display_width_u16(self.leaf.selected))
+                .max(display_width_u16(self.leaf.unselected))
+        } else {
+            branch
+        }
+    }
+
+    /// The cells before a row's marker: two a level, but always leaving the
+    /// marker, its blank and one cell of label.
+    fn indent(self, depth: u16, width: u16) -> u16 {
+        let needed = self.width().saturating_add(2);
+        depth.saturating_mul(2).min(width.saturating_sub(needed))
+    }
+}
+
+const DEFAULT_GLYPHS: TreeGlyphs<'static> = TreeGlyphs {
+    open: "▾",
+    closed: "▸",
+    leaf: MarkerGlyphs::radio(),
+    selects: false,
+};
+
 type WidgetPaintFn<'a, T> = Box<dyn for<'r> Fn(TreeItemState<'r, T>) -> Line<'static> + 'a>;
 
 /// A tree that only draws — an ordinary ratatui [`Widget`] with no focus,
@@ -338,8 +379,7 @@ pub struct TreeWidget<'a, T> {
     rows: Arc<[Row<T>]>,
     cursor: Option<&'a T>,
     selected: Option<&'a T>,
-    // Set by `selected_item`: no selection, no leaf markers.
-    markers: Option<MarkerGlyphs<'static>>,
+    glyphs: TreeGlyphs<'a>,
     first_item: usize,
     focused: bool,
     hovered: bool,
@@ -370,7 +410,7 @@ impl<'a, T> TreeWidget<'a, T> {
             rows,
             cursor: None,
             selected: None,
-            markers: None,
+            glyphs: DEFAULT_GLYPHS,
             first_item: 0,
             focused: false,
             hovered: false,
@@ -431,7 +471,31 @@ impl<'a, T> TreeWidget<'a, T> {
     /// Without it leaves show no marker.
     pub fn selected_item(mut self, value: Option<&'a T>) -> Self {
         self.selected = value;
-        self.markers = Some(MarkerGlyphs::radio());
+        self.glyphs.selects = true;
+        self
+    }
+    /// The marker shown on a selected leaf, once
+    /// [`selected_item`](Self::selected_item) is called.
+    ///
+    /// Any string works, including multi-character pairs like `[x]`. The marker
+    /// column takes the widest marker the tree shows, so labels line up.
+    pub const fn selected_marker(mut self, marker: &'a str) -> Self {
+        self.glyphs.leaf.selected = marker;
+        self
+    }
+    /// The marker shown on an unselected leaf.
+    pub const fn unselected_marker(mut self, marker: &'a str) -> Self {
+        self.glyphs.leaf.unselected = marker;
+        self
+    }
+    /// The disclosure marker shown on an open branch.
+    pub const fn open_marker(mut self, marker: &'a str) -> Self {
+        self.glyphs.open = marker;
+        self
+    }
+    /// The disclosure marker shown on a closed branch.
+    pub const fn closed_marker(mut self, marker: &'a str) -> Self {
+        self.glyphs.closed = marker;
         self
     }
     /// The visible row painted at the top of the area. Defaults to 0. The
@@ -473,27 +537,28 @@ impl<T: PartialEq> Widget for TreeWidget<'_, T> {
             .cursor
             .filter(|_| self.focused)
             .and_then(|v| self.position_of(v));
+        let column = self.glyphs.width().saturating_add(1);
         let shown = self.rows.iter().enumerate().skip(self.first_item);
         for (mut line, (index, row)) in area.rows().zip(shown) {
             let selected = self.selected == Some(&row.value);
             let disabled = self.disabled || row.disabled;
             let focused = cursor == Some(index);
             buf.set_style(line, s.resolve_row(focused, selected, disabled, background));
-            let indent = indent(row.depth, line.width);
+            let indent = self.glyphs.indent(row.depth, line.width);
             line.x += indent;
             line.width -= indent;
             let marker = if row.open {
-                Span::raw("▾")
+                Span::raw(self.glyphs.open)
             } else if row.branch {
-                Span::raw("▸")
-            } else if let Some(glyphs) = self.markers {
+                Span::raw(self.glyphs.closed)
+            } else if self.glyphs.selects {
                 let colors = MarkerColors {
                     disabled: s.disabled_foreground,
                     selected: s.selected_marker,
                     unselected: s.unselected_marker,
                 };
                 Span::styled(
-                    glyphs.marker(selected),
+                    self.glyphs.leaf.marker(selected),
                     Style::default().fg(selection_indicator::color(disabled, selected, colors)),
                 )
             } else {
@@ -502,9 +567,9 @@ impl<T: PartialEq> Widget for TreeWidget<'_, T> {
                 Span::raw("")
             };
             marker.render(line, buf);
-            if line.width > 2 {
-                line.x += 2;
-                line.width -= 2;
+            if line.width > column {
+                line.x += column;
+                line.width -= column;
                 let state = TreeItemState {
                     index,
                     value: row.value.as_ref(),
@@ -523,10 +588,6 @@ impl<T: PartialEq> Widget for TreeWidget<'_, T> {
             }
         }
     }
-}
-
-fn indent(depth: u16, width: u16) -> u16 {
-    depth.saturating_mul(2).min(width.saturating_sub(3))
 }
 
 type Binding<S, T, M> = (Box<dyn Fn(&S) -> Option<T>>, Box<dyn Fn(T) -> M>);
@@ -595,6 +656,11 @@ pub struct Tree<T, S, M> {
     expansion: Option<Expansion<S, T, M>>,
     scroll: Option<ScrollBinding<S, M>>,
     select_branches: bool,
+    /// The markers the rows show, overriding the defaults.
+    selected_marker: Option<String>,
+    unselected_marker: Option<String>,
+    open_marker: Option<String>,
+    closed_marker: Option<String>,
     disabled: bool,
     paint_item: Option<PaintItemFn<S, T>>,
     style: Option<StyleFn>,
@@ -633,6 +699,10 @@ impl<T, S, M> Tree<T, S, M> {
             expansion: None,
             scroll: None,
             select_branches: false,
+            selected_marker: None,
+            unselected_marker: None,
+            open_marker: None,
+            closed_marker: None,
             disabled: false,
             paint_item: None,
             style: None,
@@ -753,6 +823,36 @@ impl<T, S, M> Tree<T, S, M> {
         self.paint_item = Some(Box::new(move |state, row| f(state, row).into()));
         self
     }
+    /// The marker shown on the selected leaf, instead of `●`.
+    ///
+    /// Any string works, including multi-character pairs like `[x]`. The marker
+    /// column takes the widest marker the tree shows, so labels line up. Without
+    /// a [`selection`](Self::selection) binding leaves show no marker.
+    #[must_use]
+    pub fn selected_marker(mut self, marker: impl Into<String>) -> Self {
+        self.selected_marker = Some(marker.into());
+        self
+    }
+    /// The marker shown on an unselected leaf, instead of `○`.
+    #[must_use]
+    pub fn unselected_marker(mut self, marker: impl Into<String>) -> Self {
+        self.unselected_marker = Some(marker.into());
+        self
+    }
+    /// The disclosure marker shown on an open branch, instead of `▾`. A click on
+    /// it folds the branch.
+    #[must_use]
+    pub fn open_marker(mut self, marker: impl Into<String>) -> Self {
+        self.open_marker = Some(marker.into());
+        self
+    }
+    /// The disclosure marker shown on a closed branch, instead of `▸`. A click
+    /// on it opens the branch.
+    #[must_use]
+    pub fn closed_marker(mut self, marker: impl Into<String>) -> Self {
+        self.closed_marker = Some(marker.into());
+        self
+    }
     /// Replace the theme-derived [`TreeStyle`].
     ///
     /// The closure receives the active theme each render, so a style built from
@@ -773,10 +873,31 @@ impl<T, S, M> Tree<T, S, M> {
         row.branch && (disclosure || !self.select_branches || self.selection.is_none())
     }
 
+    fn glyphs(&self) -> TreeGlyphs<'_> {
+        let default = DEFAULT_GLYPHS;
+        TreeGlyphs {
+            open: self.open_marker.as_deref().unwrap_or(default.open),
+            closed: self.closed_marker.as_deref().unwrap_or(default.closed),
+            leaf: MarkerGlyphs {
+                selected: self
+                    .selected_marker
+                    .as_deref()
+                    .unwrap_or(default.leaf.selected),
+                unselected: self
+                    .unselected_marker
+                    .as_deref()
+                    .unwrap_or(default.leaf.unselected),
+            },
+            selects: self.selection.is_some(),
+        }
+    }
+
     fn toggles_at(&self, row: &Row<T>, area: Rect, column: u16) -> bool {
+        let glyphs = self.glyphs();
+        let marker = area.x.saturating_add(glyphs.indent(row.depth, area.width));
         self.toggles(
             row,
-            column == area.x.saturating_add(indent(row.depth, area.width)),
+            (marker..marker.saturating_add(glyphs.width())).contains(&column),
         )
     }
 
@@ -972,10 +1093,8 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for Tree<T, S, M> {
                 ctx.theme,
                 TreeStyle::from_theme,
             ));
-        // No selection, no leaf markers.
-        if self.selection.is_some() {
-            widget = widget.selected_item(selected.as_ref());
-        }
+        widget.selected = selected.as_ref();
+        widget.glyphs = self.glyphs();
         if let Some(paint_item) = &self.paint_item {
             widget = widget.paint_item(move |row| paint_item(state, row));
         }
@@ -1611,5 +1730,40 @@ mod tests {
         d.render(&(1, false, 3), draw);
         assert!(d.row(0).contains("src"), "{}", d.row(0));
         assert!(d.row(1).contains("last"), "{}", d.row(1));
+    }
+
+    /// Custom markers widen the one marker column, so labels stay lined up
+    /// whatever a row shows, and the whole disclosure marker is the target.
+    #[test]
+    fn custom_markers_line_labels_up_and_stay_clickable() {
+        let mut d = Driver::new(16, 5);
+        let state = (3, true);
+        let draw = |c: &mut DeclareCtx<'_, State, Msg>| {
+            let files = tree()
+                .select_branches(true)
+                .open_marker("[-]")
+                .closed_marker("+")
+                .selected_marker("*")
+                .unselected_marker("·");
+            c.component("t", files, Rect::new(1, 0, 15, 5));
+        };
+        d.render(&state, draw);
+        assert_eq!(d.row(0).trim_end(), " [-] src");
+        assert_eq!(d.row(2).trim_end(), "   ·   lib.rs");
+        assert_eq!(d.row(3).trim_end(), " ·   README.md");
+        for (column, message) in [
+            (1, Msg::Open(1, false)),
+            (3, Msg::Open(1, false)),
+            (4, Msg::Pick(1)),
+        ] {
+            d.event(mouse(MouseKind::Down(MouseButton::Left), column, 0), &state);
+            assert_eq!(
+                d.event(mouse(MouseKind::Up(MouseButton::Left), column, 0), &state),
+                EventResult::Emit(message),
+                "column {column}"
+            );
+        }
+        d.render(&(1, false), draw);
+        assert_eq!(d.row(0).trim_end(), " +   src");
     }
 }
