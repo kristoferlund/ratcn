@@ -42,8 +42,17 @@ use ratatui::{
     widgets::{Block, BorderType, Clear, Widget},
 };
 
-const INDICATOR_CLOSED: &str = "∨";
-const INDICATOR_OPEN: &str = "∧";
+// Match Select in terminals. Ratzilla's WebGL atlas lacks both chevrons.
+const INDICATOR_CLOSED: &str = if cfg!(target_arch = "wasm32") {
+    "▾"
+} else {
+    "∨"
+};
+const INDICATOR_OPEN: &str = if cfg!(target_arch = "wasm32") {
+    "▴"
+} else {
+    "∧"
+};
 
 /// One entry in a [`Menu`]: an action, a submenu, a heading or a separator.
 #[derive(Debug, Clone)]
