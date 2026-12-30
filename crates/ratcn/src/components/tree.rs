@@ -14,8 +14,8 @@ use ratatui::{
 use crate::{
     ListItem, Theme,
     color::{
-        DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable,
-        dim,
+        FIELD_FOCUS_STEP, FIELD_HOVER_STEP, LINE_FLOOR, ROW_FOCUS_STEP, away_from, disabled_well,
+        readable, step,
     },
     linear_nav::{self, Axis, NavOutcome},
     list_core::{self, PressedItem, RowIntent, RowViewport, WheelHold},
@@ -128,7 +128,7 @@ impl TreeStyle {
             focused_row_background: Color::Cyan,
             selected_focused_foreground: Color::Black,
             selected_focused_background: Color::Cyan,
-            selected_marker: Color::LightGreen,
+            selected_marker: Color::Green,
             unselected_marker: Color::DarkGray,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
@@ -139,11 +139,12 @@ impl TreeStyle {
     /// [`ListStyle::from_theme`](crate::ListStyle::from_theme) does.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let backdrop = blendable(theme.background, theme.surface);
+        let (disabled_foreground, disabled_background) =
+            disabled_well(theme.muted_foreground, theme.field, theme.surface);
         let away = away_from(theme.background);
-        let focused_background = dim(theme.field, away, FIELD_FOCUS_SHIFT);
-        let hovered_background = dim(theme.field, away, FIELD_HOVER_SHIFT);
-        let focused_row_background = dim(focused_background, away, ROW_FOCUS_SHIFT);
+        let focused_background = step(theme.field, away, FIELD_FOCUS_STEP);
+        let hovered_background = step(theme.field, away, FIELD_HOVER_STEP);
+        let focused_row_background = step(theme.field, away, ROW_FOCUS_STEP);
         Self {
             foreground: theme.muted_foreground,
             background: theme.field,
@@ -154,10 +155,10 @@ impl TreeStyle {
             focused_row_background,
             selected_focused_foreground: theme.foreground,
             selected_focused_background: focused_row_background,
-            selected_marker: theme.primary,
+            selected_marker: readable(theme.primary, hovered_background, LINE_FLOOR),
             unselected_marker: theme.muted_foreground,
-            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
-            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
+            disabled_foreground,
+            disabled_background,
         }
     }
 
@@ -543,7 +544,8 @@ impl<T: PartialEq> Widget for TreeWidget<'_, T> {
             let selected = self.selected == Some(&row.value);
             let disabled = self.disabled || row.disabled;
             let focused = cursor == Some(index);
-            buf.set_style(line, s.resolve_row(focused, selected, disabled, background));
+            let row_style = s.resolve_row(focused, selected, disabled, background);
+            buf.set_style(line, row_style);
             let indent = self.glyphs.indent(row.depth, line.width);
             line.x += indent;
             line.width -= indent;
@@ -552,11 +554,14 @@ impl<T: PartialEq> Widget for TreeWidget<'_, T> {
             } else if row.branch {
                 Span::raw(self.glyphs.closed)
             } else if self.glyphs.selects {
-                let colors = MarkerColors {
+                let mut colors = MarkerColors {
                     disabled: s.disabled_foreground,
                     selected: s.selected_marker,
                     unselected: s.unselected_marker,
                 };
+                if focused {
+                    colors = colors.on_cursor_row(row_style.fg.unwrap_or_default());
+                }
                 Span::styled(
                     self.glyphs.leaf.marker(selected),
                     Style::default().fg(selection_indicator::color(disabled, selected, colors)),
@@ -1621,19 +1626,24 @@ mod tests {
             ..TreeStyle::fallback()
         };
         let items = [TreeItem::new(1, "lib.rs"), TreeItem::new(2, "README.md")];
-        let mut buf = Buffer::empty(Rect::new(0, 0, 8, 2));
-        TreeWidget::new(&items, |_| false)
-            .focused_item(Some(&1))
-            .selected_item(Some(&1))
-            .focused(true)
-            .style(style)
-            .render(buf.area, &mut buf);
+        let paint = |focused| {
+            let mut buf = Buffer::empty(Rect::new(0, 0, 8, 2));
+            TreeWidget::new(&items, |_| false)
+                .focused_item(Some(&1))
+                .selected_item(Some(&1))
+                .focused(focused)
+                .style(style)
+                .render(buf.area, &mut buf);
+            buf
+        };
+        let buf = paint(true);
         assert_eq!(
             (buf[(2, 0)].fg, buf[(2, 0)].bg),
             (Color::Yellow, Color::Blue)
         );
-        assert_eq!(buf[(0, 0)].fg, style.selected_marker);
+        assert_eq!(buf[(0, 0)].fg, Color::Yellow, "the row's own text color");
         assert_eq!(buf[(0, 1)].fg, Color::Magenta);
+        assert_eq!(paint(false)[(0, 0)].fg, style.selected_marker);
     }
 
     /// Markers say "this is a choice", so a tree with nothing to choose shows

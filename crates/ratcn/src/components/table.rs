@@ -10,7 +10,7 @@ use ratatui::{
 
 use crate::Theme;
 use crate::color::{
-    DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable, dim,
+    FIELD_FOCUS_STEP, FIELD_HOVER_STEP, ROW_FOCUS_STEP, away_from, dim, disabled_well, step,
 };
 use crate::linear_nav::{self, Axis, NavOutcome};
 use crate::list_core::{
@@ -107,15 +107,15 @@ impl TableStyle {
             focused_background: Color::Reset,
             hovered_background: Color::Reset,
             // A list marks selection with a marker; a table row has only its text.
-            selected_foreground: Color::LightCyan,
+            selected_foreground: Color::Green,
             focused_foreground: Color::Black,
             focused_row_background: Color::Cyan,
             // Without a marker, the selected cursor row needs its own fill.
-            selected_focused_foreground: Color::White,
-            selected_focused_background: Color::Blue,
+            selected_focused_foreground: Color::Black,
+            selected_focused_background: Color::Green,
             focused_band_background: Color::Gray,
             header_foreground: Color::Reset,
-            active_header_foreground: Color::LightCyan,
+            active_header_foreground: Color::Cyan,
             hovered_header_foreground: Color::Black,
             hovered_header_background: Color::Gray,
             footer_foreground: Color::Reset,
@@ -127,8 +127,8 @@ impl TableStyle {
 
     /// Derive every table color from `theme`, rung for rung as a list does.
     ///
-    /// The band and the hovered heading sit one hover step above the focused
-    /// well, between the hovered well and the cursor row, so they read as
+    /// The band and the hovered heading sit midway between the hovered well and
+    /// the cursor row, so they read as
     /// lesser than the cursor while staying on the ladder. Text on them is the
     /// ordinary foreground, which the theme already guarantees on the higher
     /// cursor rung.
@@ -139,16 +139,18 @@ impl TableStyle {
     /// or selected text is.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let backdrop = blendable(theme.background, theme.surface);
+        let (disabled_foreground, disabled_background) =
+            disabled_well(theme.muted_foreground, theme.field, theme.surface);
         let away = away_from(theme.background);
-        let focused_background = dim(theme.field, away, FIELD_FOCUS_SHIFT);
-        let focused_row_background = dim(focused_background, away, ROW_FOCUS_SHIFT);
-        let band = dim(focused_background, away, FIELD_HOVER_SHIFT);
+        let focused_background = step(theme.field, away, FIELD_FOCUS_STEP);
+        let focused_row_background = step(theme.field, away, ROW_FOCUS_STEP);
+        let hovered_background = step(theme.field, away, FIELD_HOVER_STEP);
+        let band = dim(hovered_background, focused_row_background, 50);
         Self {
             foreground: theme.muted_foreground,
             background: theme.field,
             focused_background,
-            hovered_background: dim(theme.field, away, FIELD_HOVER_SHIFT),
+            hovered_background,
             selected_foreground: theme.foreground,
             focused_foreground: theme.foreground,
             focused_row_background,
@@ -161,8 +163,8 @@ impl TableStyle {
             hovered_header_background: band,
             footer_foreground: theme.muted_foreground,
             divider_foreground: theme.border,
-            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
-            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
+            disabled_foreground,
+            disabled_background,
         }
     }
 

@@ -22,6 +22,20 @@ pub struct MarkerColors {
     pub unselected: Color,
 }
 
+impl MarkerColors {
+    /// The same colors for the row the cursor is on, where every enabled marker
+    /// takes `text`, the color of that row's label. The row has a fill of its
+    /// own, and the label's color is the one sure to show on it.
+    #[must_use]
+    pub const fn on_cursor_row(self, text: Color) -> Self {
+        Self {
+            selected: text,
+            unselected: text,
+            ..self
+        }
+    }
+}
+
 /// The glyph pair one selection control paints: what a selected item shows and
 /// what an unselected one does.
 ///

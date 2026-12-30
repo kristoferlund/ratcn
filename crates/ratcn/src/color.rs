@@ -11,55 +11,56 @@
 
 use ratatui::style::Color;
 
-// The standard amounts the library shifts a color by to express state, applied
-// with the helpers below. Centralised so the visual design language reads in one
-// place; each names the kind of element it governs.
+// How far the library moves a color to express a state. Each is a contrast
+// ratio between the color at rest and the color in that state, not a blend
+// percentage: the same percentage is a clear change on one color and none at
+// all on another, while the same ratio looks alike on a dark theme, a light one
+// and one solved from the user's terminal. Centralised so the visual design
+// language reads in one place; each names the kind of element it governs.
 
-/// A filled control (a button, a selected tab) shifts this far on focus.
-///
-/// The amount carries no direction of its own: which end a fill moves toward
-/// comes from [`nearest_to`] and [`away_from`], so the same number deepens a
-/// light theme's control and brightens a dark theme's.
-///
-/// It is capped by the label that stays put on top of it. A fill moving toward
-/// the screen's own end is also moving toward its own label, and past about
-/// this much a palette with a mid-luminance accent (Solarized's blue, Nord's
-/// frost) loses the hovered button label the preset contrast test pins.
-pub const FOCUS_SHIFT: u16 = 6;
+/// How far a control's fill (a button, a tab) moves on focus.
+pub const FOCUS_STEP: f64 = 1.25;
 
-/// Hover is stronger than focus so moving the pointer over an already-focused
-/// control still produces a visible state change.
-pub const HOVER_SHIFT: u16 = 12;
+/// How far a control's fill moves under the pointer, measured from rest. It is
+/// as far past [`FOCUS_STEP`] as that is past rest, so moving the pointer over
+/// an already-focused control is as visible as focusing it was.
+pub const HOVER_STEP: f64 = 1.55;
 
-/// An inset well (input, list) shifts this far from the background on focus —
-/// gentler than a button, so a focused field separates subtly rather than
-/// jumping.
-pub const FIELD_FOCUS_SHIFT: u16 = 4;
+/// How far an inset well (input, list) moves on focus: gentler than a button,
+/// because a well is larger and carries muted text at every step.
+pub const FIELD_FOCUS_STEP: f64 = 1.2;
 
-/// The well counterpart to [`HOVER_SHIFT`]: double the focus shift, for the
-/// same reason — the pointer over an already-focused well still produces a
-/// visible state change.
-pub const FIELD_HOVER_SHIFT: u16 = 8;
+/// The well counterpart to [`HOVER_STEP`], measured from rest.
+pub const FIELD_HOVER_STEP: f64 = 1.4;
 
-/// The cursor row inside a well shifts this far past the focused well it sits
-/// on — the top rung of the ladder, and the only one a row rather than the
-/// whole control gets.
-///
-/// It is the largest of the state shifts because it marks one row out of many
-/// — [`DISABLED_DIM`] is larger still, but that is a blend toward another
-/// layer rather than a step along the ladder. It is also the rung where a
-/// theme's text budget runs out first, which is why a list draws it in the
-/// ordinary foreground rather than the muted one.
-pub const ROW_FOCUS_SHIFT: u16 = 15;
+/// How far the cursor row sits from the resting well it is in. The largest
+/// step, because it marks one row out of many, and it has to stay ahead of the
+/// hovered well around it.
+pub const ROW_FOCUS_STEP: f64 = 1.8;
 
-/// A disabled control blends this far toward the layer behind it — low enough
-/// that the variant's hue still reads.
-///
-/// Which layer is the caller's: a loud fill dims toward the surface, so a disabled
-/// destructive button stays red-ish, while a well and its text dim toward the
-/// background, because a well already sits one tone off the background and
-/// dimming it toward the surface would move it nowhere.
+/// How far a disabled well blends from the field toward the surface behind it:
+/// halfway, so it recedes from an enabled well and still shows on a dialog.
 pub const DISABLED_DIM: u16 = 50;
+
+/// How far a disabled loud fill blends toward the surface: far enough to be
+/// quieter than an enabled control, near enough that a destructive button is
+/// still red.
+pub const DISABLED_FILL_DIM: u16 = 70;
+
+// The contrast each kind of thing keeps against what it is drawn on.
+
+/// WCAG 2.1 normal text (1.4.3), what a label clears on every fill it can land
+/// on.
+pub const TEXT_FLOOR: f64 = 4.5;
+
+/// WCAG 2.1 non-text contrast (1.4.11), what a border, a ring or a marker
+/// clears against what it is drawn on.
+pub const LINE_FLOOR: f64 = 3.0;
+
+/// What the text of a disabled control keeps. WCAG exempts inactive controls,
+/// but what one says is still worth reading: this is quieter than any enabled
+/// text and not yet hard to make out.
+pub const DISABLED_FLOOR: f64 = 3.0;
 
 /// Resolve a color to rgb channels: `Rgb` as-is, the 16 named colors via a
 /// fixed VGA approximation, `Indexed`/`Reset` to `None` (the terminal owns
@@ -211,21 +212,122 @@ pub const fn dim(color: Color, toward: Color, amount: u16) -> Color {
     }
 }
 
-/// The fills a ghost control raises on, as `(focused, hovered)`: `secondary`
-/// climbing away from `background`, one [`FOCUS_SHIFT`] and one [`HOVER_SHIFT`]
-/// step out.
+/// The first blend of `fill` toward `toward` that is `ratio` away from it, or
+/// `toward` itself when even that is nearer.
 ///
-/// At rest a ghost control paints no background at all; these two are what
-/// appears when it gains focus or the pointer. Both climb [`away_from`] the
-/// screen color so the state reads as raised rather than pressed — the shared
-/// rule behind the ghost `Button`, `Checkbox`, and `Cycle`.
+/// `toward` is one of the two ends [`away_from`] and [`nearest_to`] return. A
+/// color without channels (see [`resolve_rgb`]) passes through unchanged.
 #[must_use]
-pub fn ghost_fills(secondary: Color, background: Color) -> (Color, Color) {
-    let raised = away_from(background);
-    (
-        dim(secondary, raised, FOCUS_SHIFT),
-        dim(secondary, raised, HOVER_SHIFT),
-    )
+pub fn step(fill: Color, toward: Color, ratio: f64) -> Color {
+    (1..100)
+        .map(|amount| dim(fill, toward, amount))
+        .find(|blend| contrast(fill, *blend).is_none_or(|moved| moved >= ratio))
+        .unwrap_or_else(|| dim(fill, toward, 100))
+}
+
+/// `text` as it is when it clears `floor` on `backdrop`, or else the nearest
+/// blend that does.
+///
+/// It moves further to the side of the backdrop it is already on, and crosses
+/// to the other only when that side has no room left. Every backdrop has a side
+/// that clears [`TEXT_FLOOR`]. Getting lighter, it brightens within its own hue
+/// before it pales, so a dark red stays a red. A color without channels (see [`resolve_rgb`])
+/// cannot be measured and passes through unchanged.
+#[must_use]
+pub fn readable(text: Color, backdrop: Color, floor: f64) -> Color {
+    let (Some(ink), Some(behind)) = (luminance(text), luminance(backdrop)) else {
+        return text;
+    };
+    // Channels, not names: a terminal paints its own black and white.
+    let (black, white) = (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255));
+    let bright = brightest(text);
+    let darker = [(text, black), (black, black)];
+    let lighter = [(text, bright), (bright, white)];
+    let paths = if ink < behind {
+        [darker, lighter]
+    } else {
+        [lighter, darker]
+    };
+    paths
+        .into_iter()
+        .flatten()
+        .flat_map(|(from, to)| (0..=100).map(move |amount| dim(from, to, amount)))
+        .find(|blend| contrast(*blend, backdrop).is_some_and(|ratio| ratio >= floor))
+        .map_or(paths[0][1].1, |blend| {
+            // An untouched color keeps its name, so the terminal paints its own.
+            if Some(blend) == resolve_rgb(text).map(|(r, g, b)| Color::Rgb(r, g, b)) {
+                text
+            } else {
+                blend
+            }
+        })
+}
+
+/// `color` with its channels scaled up until one is full: as bright as it gets
+/// without losing its hue.
+fn brightest(color: Color) -> Color {
+    let Some((red, green, blue)) = resolve_rgb(color) else {
+        return color;
+    };
+    let full = u16::from(red.max(green).max(blue));
+    let scale = |channel: u8| {
+        (u16::from(channel) * 255)
+            .checked_div(full)
+            .and_then(|scaled| u8::try_from(scaled).ok())
+            .unwrap_or(channel)
+    };
+    Color::Rgb(scale(red), scale(green), scale(blue))
+}
+
+/// A control's label and fill while focused, then while hovered, for a control
+/// that is `label` on `fill` at rest.
+///
+/// The fill moves `toward` one end by [`FOCUS_STEP`] and [`HOVER_STEP`]: a loud
+/// fill [`nearest_to`] the screen, so it reads as pressed, and a quiet one
+/// [`away_from`] it, so it reads as raised. A fill already so close to that end
+/// that the steps would not show moves the other way. The label follows only as
+/// far as [`TEXT_FLOOR`] asks.
+///
+/// Labels come back as channels. The fills are, so a label still painted in the
+/// terminal's own black or white could match one of them.
+#[must_use]
+pub fn state_colors(label: Color, fill: Color, toward: Color) -> [(Color, Color); 2] {
+    let toward = if contrast(fill, toward).is_some_and(|room| room < HOVER_STEP) {
+        away_from(toward)
+    } else {
+        toward
+    };
+    [FOCUS_STEP, HOVER_STEP].map(|ratio| {
+        let moved = step(fill, toward, ratio);
+        if resolve_rgb(moved).is_none() {
+            return (label, moved);
+        }
+        let label = blendable(label, away_from(moved));
+        (dim(readable(label, moved, TEXT_FLOOR), label, 0), moved)
+    })
+}
+
+/// The text and the fill of every disabled well, and of the controls beside it
+/// that have no fill of their own.
+///
+/// `muted` and `field` are the theme's; `surface` is the furthest-forward layer
+/// the control can sit on. The fill lands between the two, so it recedes from
+/// an enabled well without disappearing into a dialog, and the text recedes
+/// from muted text as far as [`DISABLED_FLOOR`] lets it.
+#[must_use]
+pub fn disabled_well(muted: Color, field: Color, surface: Color) -> (Color, Color) {
+    let fill = dim(field, surface, DISABLED_DIM);
+    let text = dim(muted, surface, DISABLED_DIM);
+    (readable(text, fill, DISABLED_FLOOR), fill)
+}
+
+/// The label and the fill of a disabled control that is loud when enabled, such
+/// as a default button. It keeps some of its hue, so a disabled destructive
+/// button still reads as destructive.
+#[must_use]
+pub fn disabled_fill(muted: Color, fill: Color, surface: Color) -> (Color, Color) {
+    let fill = dim(fill, surface, DISABLED_FILL_DIM);
+    (readable(muted, fill, DISABLED_FLOOR), fill)
 }
 
 #[cfg(test)]
@@ -314,6 +416,117 @@ mod tests {
             Color::Black,
             "Color::Reset stopped pointing nearest toward black, so a terminal-background \
              theme presses its fills the wrong way"
+        );
+    }
+
+    /// The whole point of a step: the same change on a fill of any lightness,
+    /// where one percentage would be 1.05:1 on a red and 1.4:1 on a near-black.
+    #[test]
+    fn a_step_is_the_same_contrast_on_any_fill() {
+        for fill in [
+            Color::Rgb(26, 26, 26),
+            Color::Rgb(210, 15, 57),
+            Color::Rgb(137, 180, 250),
+            Color::Rgb(229, 229, 229),
+        ] {
+            for toward in [Color::Black, Color::White] {
+                if contrast(fill, toward).expect("both have channels") < HOVER_STEP {
+                    continue;
+                }
+                for ratio in [FOCUS_STEP, HOVER_STEP] {
+                    let moved = contrast(fill, step(fill, toward, ratio)).expect("channels");
+                    assert!(
+                        (ratio..ratio + 0.1).contains(&moved),
+                        "{fill:?} toward {toward:?} moved {moved:.3}:1, not {ratio}:1"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A white button on a dark screen cannot brighten and a black one cannot
+    /// darken, so a state that asked for it would be the resting color again.
+    #[test]
+    fn a_fill_at_the_end_it_moves_toward_moves_the_other_way() {
+        for (fill, toward) in [
+            (Color::White, Color::White),
+            (Color::Rgb(240, 240, 240), Color::White),
+            (Color::Black, Color::Black),
+        ] {
+            let [(_, focused), (_, hovered)] = state_colors(Color::Red, fill, toward);
+            for (moved, ratio) in [(focused, FOCUS_STEP), (hovered, HOVER_STEP)] {
+                let moved = contrast(fill, moved).expect("both have channels");
+                assert!(moved >= ratio, "{fill:?} moved {moved:.2}:1, not {ratio}:1");
+            }
+        }
+    }
+
+    #[test]
+    fn readable_moves_text_no_further_than_it_has_to() {
+        let backdrop = Color::Rgb(30, 30, 46);
+        let clears = Color::LightCyan;
+        assert_eq!(
+            readable(clears, backdrop, TEXT_FLOOR),
+            clears,
+            "text that already reads keeps its color, name included"
+        );
+
+        let faint = Color::Rgb(90, 90, 110);
+        let moved = readable(faint, backdrop, TEXT_FLOOR);
+        let ratio = contrast(moved, backdrop).expect("both have channels");
+        assert!((TEXT_FLOOR..TEXT_FLOOR + 0.2).contains(&ratio), "{ratio}");
+        assert!(
+            luminance(moved) > luminance(faint),
+            "light text on a dark backdrop gets lighter"
+        );
+    }
+
+    /// Error text says error by being red. Blended straight toward white, Nord's
+    /// muted red reads on a hovered field only once it is all but white.
+    #[test]
+    fn readable_keeps_a_dark_red_red() {
+        let field = Color::Rgb(83, 89, 103);
+        let Color::Rgb(red, green, blue) = readable(Color::Rgb(191, 97, 106), field, TEXT_FLOOR)
+        else {
+            panic!("expected channels");
+        };
+        assert_eq!(red, 255);
+        assert!(green < 200 && blue < 200, "{red},{green},{blue}");
+    }
+
+    /// Light text on a mid-tone has nowhere further to go, and black reads.
+    #[test]
+    fn readable_crosses_the_backdrop_when_its_own_side_runs_out() {
+        let backdrop = Color::Rgb(230, 90, 90);
+        let pale = Color::Rgb(250, 240, 240);
+        let moved = readable(pale, backdrop, TEXT_FLOOR);
+        assert!(luminance(moved) < luminance(backdrop), "{moved:?}");
+        assert!(contrast(moved, backdrop).is_some_and(|ratio| ratio >= TEXT_FLOOR));
+    }
+
+    /// No backdrop is out of reach, or a label could be left unreadable.
+    #[test]
+    fn every_gray_has_a_side_that_reads() {
+        for gray in 0..=255 {
+            let backdrop = Color::Rgb(gray, gray, gray);
+            let text = readable(backdrop, backdrop, TEXT_FLOOR);
+            let ratio = contrast(text, backdrop).expect("both have channels");
+            assert!(ratio >= TEXT_FLOOR, "{ratio:.2}:1 on {backdrop:?}");
+        }
+    }
+
+    /// A label the terminal owns cannot be measured, and the moved fill under it
+    /// can, so the label is replaced by one that is sure to show.
+    #[test]
+    fn a_label_without_channels_gets_some_on_a_fill_that_has_them() {
+        let fill = Color::Rgb(38, 38, 38);
+        for (label, moved) in state_colors(Color::Reset, fill, Color::White) {
+            assert!(contrast(label, moved).is_some_and(|ratio| ratio >= TEXT_FLOOR));
+        }
+        assert_eq!(
+            state_colors(Color::Black, Color::Reset, Color::White),
+            [(Color::Black, Color::Reset); 2],
+            "with no fill to measure, nothing moves"
         );
     }
 

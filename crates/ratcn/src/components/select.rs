@@ -24,7 +24,8 @@ use ratatui::{
 };
 
 use crate::color::{
-    DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable, dim,
+    FIELD_FOCUS_STEP, FIELD_HOVER_STEP, LINE_FLOOR, ROW_FOCUS_STEP, TEXT_FLOOR, away_from,
+    disabled_well, readable, step,
 };
 use crate::geometry::fixed_height;
 use crate::linear_nav::{self, Axis};
@@ -58,7 +59,8 @@ const INDICATOR_OPEN: &str = "∧";
 ///   placeholder). Its fill responds to the control's interaction state:
 ///   `focused_trigger_background` while the select has focus,
 ///   `hovered_trigger_background` while it is hovered (hover wins over
-///   focus), `trigger_background` at rest. Invalid recolors its value,
+///   focus), `trigger_background` at rest. In the first two states its text
+///   takes the `active_*` colors. Invalid recolors its value,
 ///   border, and title whatever the interaction, as an
 ///   [`InputStyle`](crate::InputStyle) does; only disabled wins over it.
 /// - **The panel** — the popup listing the options, filled with
@@ -88,8 +90,15 @@ pub struct SelectStyle {
     pub hovered_trigger_background: Color,
     /// Trigger indicator color.
     pub indicator: Color,
+    /// Text color of the chosen value while the trigger is focused or hovered.
+    pub active_value_foreground: Color,
+    /// Color of the placeholder and the indicator while the trigger is focused
+    /// or hovered.
+    pub active_placeholder_foreground: Color,
     /// Value, border, and title color of the trigger while invalid.
     pub invalid_foreground: Color,
+    /// Value color of an invalid trigger while it is focused or hovered.
+    pub active_invalid_foreground: Color,
     /// Which line-drawing characters the border around a trigger with a
     /// [`title`](Select::title) uses. See [`BorderStyle`].
     pub trigger_border_style: BorderStyle,
@@ -131,10 +140,15 @@ impl SelectStyle {
             value_foreground: Color::Reset,
             placeholder_foreground: Color::DarkGray,
             trigger_background: Color::Reset,
-            focused_trigger_background: Color::Reset,
-            hovered_trigger_background: Color::Reset,
+            focused_trigger_background: Color::Cyan,
+            hovered_trigger_background: Color::Gray,
             indicator: Color::DarkGray,
+            active_value_foreground: Color::Black,
+            active_placeholder_foreground: Color::Black,
             invalid_foreground: Color::Red,
+            // Red does not read on either fill; a titled trigger keeps its red
+            // border.
+            active_invalid_foreground: Color::Black,
             trigger_border_style: BorderStyle::Single,
             border: Color::DarkGray,
             panel_background: Color::Reset,
@@ -144,7 +158,7 @@ impl SelectStyle {
             selected_foreground: Color::Reset,
             selected_focused_foreground: Color::Black,
             selected_focused_background: Color::Cyan,
-            selected_marker: Color::LightGreen,
+            selected_marker: Color::Green,
             unselected_marker: Color::DarkGray,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
@@ -155,33 +169,37 @@ impl SelectStyle {
     /// Derive every select color from `theme`.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        // Disabled dims toward the background, or the surface when the theme
-        // leaves its background to the terminal — the same answer `ListStyle`
-        // gives, so a select and a list cannot disagree about disabled.
-        let backdrop = blendable(theme.background, theme.surface);
+        let (disabled_foreground, disabled_background) =
+            disabled_well(theme.muted_foreground, theme.field, theme.surface);
         let away = away_from(theme.background);
-        let panel_background = dim(theme.field, away, FIELD_FOCUS_SHIFT);
+        let hovered_background = step(theme.field, away, FIELD_HOVER_STEP);
+        // The hovered well is the hardest of the three to read it on.
+        let invalid_foreground = readable(theme.destructive, hovered_background, TEXT_FLOOR);
+        let panel_background = step(theme.field, away, FIELD_FOCUS_STEP);
         Self {
             value_foreground: theme.foreground,
             placeholder_foreground: theme.muted_foreground,
             trigger_background: theme.field,
             focused_trigger_background: panel_background,
-            hovered_trigger_background: dim(theme.field, away, FIELD_HOVER_SHIFT),
+            hovered_trigger_background: hovered_background,
             indicator: theme.muted_foreground,
-            invalid_foreground: theme.destructive,
+            active_value_foreground: theme.foreground,
+            active_placeholder_foreground: theme.muted_foreground,
+            invalid_foreground,
+            active_invalid_foreground: invalid_foreground,
             trigger_border_style: BorderStyle::Single,
             border: theme.border,
             panel_background,
             option_foreground: theme.muted_foreground,
             focused_option_foreground: theme.foreground,
-            focused_option_background: dim(panel_background, away, ROW_FOCUS_SHIFT),
+            focused_option_background: step(theme.field, away, ROW_FOCUS_STEP),
             selected_foreground: theme.foreground,
             selected_focused_foreground: theme.foreground,
-            selected_focused_background: dim(panel_background, away, ROW_FOCUS_SHIFT),
-            selected_marker: theme.primary,
+            selected_focused_background: step(theme.field, away, ROW_FOCUS_STEP),
+            selected_marker: readable(theme.primary, hovered_background, LINE_FLOOR),
             unselected_marker: theme.muted_foreground,
-            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
-            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
+            disabled_foreground,
+            disabled_background,
             border_style: BorderStyle::Rounded,
         }
     }
@@ -453,7 +471,7 @@ impl Widget for SelectWidget<'_> {
         if area.is_empty() {
             return;
         }
-        paint_trigger(self, area, buf);
+        paint_trigger(&self, area, buf);
         if !self.open || self.disabled {
             return;
         }
@@ -477,9 +495,10 @@ impl Widget for SelectWidget<'_> {
     }
 }
 
-fn paint_trigger(widget: SelectWidget<'_>, area: Rect, buf: &mut Buffer) {
+fn paint_trigger(widget: &SelectWidget<'_>, area: Rect, buf: &mut Buffer) {
     let style = widget.style;
-    let value_foreground = if widget.disabled {
+    // The title sits on the border, not on the trigger's fill.
+    let title_foreground = if widget.disabled {
         style.disabled_foreground
     } else if widget.invalid {
         style.invalid_foreground
@@ -495,7 +514,7 @@ fn paint_trigger(widget: SelectWidget<'_>, area: Rect, buf: &mut Buffer) {
         Block::bordered()
             .border_set(style.trigger_border_style.to_border_set())
             .border_style(Style::new().fg(border))
-            .title(Line::styled(title, Style::new().fg(value_foreground)))
+            .title(Line::styled(title, Style::new().fg(title_foreground)))
             .render(trigger_area(area, true), buf);
     }
     let area = trigger_row(area, widget.title.is_some()).intersection(buf.area);
@@ -503,10 +522,27 @@ fn paint_trigger(widget: SelectWidget<'_>, area: Rect, buf: &mut Buffer) {
         return;
     }
     let background = style.resolve_surface(widget.focused, widget.hovered, widget.disabled);
+    let (value_foreground, placeholder_foreground, indicator_foreground) = if widget.disabled {
+        let disabled = style.disabled_foreground;
+        (disabled, disabled, disabled)
+    } else if widget.focused || widget.hovered {
+        let value = if widget.invalid {
+            style.active_invalid_foreground
+        } else {
+            style.active_value_foreground
+        };
+        let placeholder = style.active_placeholder_foreground;
+        (value, placeholder, placeholder)
+    } else {
+        (
+            title_foreground,
+            style.placeholder_foreground,
+            style.indicator,
+        )
+    };
     let (text, foreground) = match widget.value {
         Some(value) => (value, value_foreground),
-        None if widget.disabled => (widget.placeholder, style.disabled_foreground),
-        None => (widget.placeholder, style.placeholder_foreground),
+        None => (widget.placeholder, placeholder_foreground),
     };
     buf.set_style(area, Style::new().bg(background));
     buf.set_stringn(
@@ -522,12 +558,12 @@ fn paint_trigger(widget: SelectWidget<'_>, area: Rect, buf: &mut Buffer) {
         } else {
             INDICATOR_CLOSED
         };
-        let color = if widget.disabled {
-            style.disabled_foreground
-        } else {
-            style.indicator
-        };
-        buf.set_string(area.right() - 2, area.y, indicator, Style::new().fg(color));
+        buf.set_string(
+            area.right() - 2,
+            area.y,
+            indicator,
+            Style::new().fg(indicator_foreground),
+        );
     }
 }
 
@@ -562,27 +598,28 @@ impl Widget for SelectPanelWidget<'_> {
                 inner.width,
                 row_height,
             );
-            buf.set_style(
-                row_area,
-                widget
-                    .style
-                    .resolve_row(widget.focused_item == Some(index), selected, disabled),
-            );
+            let focused = widget.focused_item == Some(index);
+            let row_style = widget.style.resolve_row(focused, selected, disabled);
+            buf.set_style(row_area, row_style);
             if let Some(rows) = widget.item_rows {
                 if let Some(text) = rows.get(row) {
                     text.render(row_area, buf);
                 }
                 continue;
             }
+            let mut markers = selection_indicator::MarkerColors {
+                disabled: widget.style.disabled_foreground,
+                selected: widget.style.selected_marker,
+                unselected: widget.style.unselected_marker,
+            };
+            if focused {
+                markers = markers.on_cursor_row(row_style.fg.unwrap_or_default());
+            }
             selection_indicator::marker_line(
                 widget.options[index],
                 selected,
                 disabled,
-                selection_indicator::MarkerColors {
-                    disabled: widget.style.disabled_foreground,
-                    selected: widget.style.selected_marker,
-                    unselected: widget.style.unselected_marker,
-                },
+                markers,
                 selection_indicator::MarkerGlyphs {
                     selected: widget.selected_marker,
                     unselected: widget.unselected_marker,
@@ -2798,11 +2835,11 @@ cddddddcccccccec
 fggggggfffffffgf
 a: Reset on #1F1F1F NONE
 b: #A1A1A1 on #1F1F1F NONE
-c: Reset on #282828 NONE
-d: #FAFAFA on #282828 NONE
-e: #A1A1A1 on #282828 NONE
-f: Reset on #151515 NONE
-g: #565656 on #151515 NONE
+c: Reset on #2F2F2F NONE
+d: #FAFAFA on #2F2F2F NONE
+e: #A1A1A1 on #2F2F2F NONE
+f: Reset on #191919 NONE
+g: #666666 on #191919 NONE
 ",
         r"                                                |
                                                 |
@@ -2816,20 +2853,19 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 bccddddddddddddbbccccddddddddddbbeeeeeeeeeeeeeeb
-bffggggggggggggbbffffggggggggggbbhhheeeeeeeeeeeb
-beeeeeeeeeeeeeebbbbbbbbbbbbbbbbbbggggggggggggggb
-biiiiiiiiiiiiiibaaaaaaaaaaaaaaaabjjjgggggggggggb
+bffffffffffffffbbffffffffffffffbbgggeeeeeeeeeeeb
+beeeeeeeeeeeeeebbbbbbbbbbbbbbbbbbffffffffffffffb
+bhhhhhhhhhhhhhhbaaaaaaaaaaaaaaaabiiifffffffffffb
 bbbbbbbbbbbbbbbbaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb
 a: Reset on Reset NONE
-b: #5E5E5E on #282828 NONE
-c: #E5E5E5 on #282828 NONE
-d: #FAFAFA on #282828 NONE
-e: #A1A1A1 on #282828 NONE
-f: #A1A1A1 on #484848 NONE
-g: #FAFAFA on #484848 NONE
-h: Magenta on #282828 NONE
-i: #565656 on #151515 NONE
-j: Magenta on #484848 NONE
+b: #616161 on #2F2F2F NONE
+c: #E5E5E5 on #2F2F2F NONE
+d: #FAFAFA on #2F2F2F NONE
+e: #A1A1A1 on #2F2F2F NONE
+f: #FAFAFA on #4A4A4A NONE
+g: Magenta on #2F2F2F NONE
+h: #666666 on #191919 NONE
+i: Magenta on #4A4A4A NONE
 ",
         r" Papaya       ∧  Pick         ∧ |
 ╭──────────────╮╭──────────────╮|
@@ -2840,20 +2876,19 @@ j: Magenta on #484848 NONE
 abbbbbbaaaaaaacadeeeeddddddddded
 ffffffffffffffffffffffffffffffff
 fggbbbbbbbbbbbbffhhhhhhhhhhhhhhf
-fiihhhhhhhhhhhhffhhhhhhhhhhhhhhf
-fjjjjjjjjjjjjjjfffffffffffffffff
-ffffffffffffffffkkkkkkkkkkkkkkkk
-a: Reset on #282828 NONE
-b: #FAFAFA on #282828 NONE
-c: #A1A1A1 on #282828 NONE
+fhhhhhhhhhhhhhhffhhhhhhhhhhhhhhf
+fiiiiiiiiiiiiiifffffffffffffffff
+ffffffffffffffffjjjjjjjjjjjjjjjj
+a: Reset on #2F2F2F NONE
+b: #FAFAFA on #2F2F2F NONE
+c: #A1A1A1 on #2F2F2F NONE
 d: Reset on #1F1F1F NONE
 e: #A1A1A1 on #1F1F1F NONE
-f: #5E5E5E on #282828 NONE
-g: #E5E5E5 on #282828 NONE
-h: #FAFAFA on #484848 NONE
-i: #A1A1A1 on #484848 NONE
-j: #565656 on #151515 NONE
-k: Reset on Reset NONE
+f: #616161 on #2F2F2F NONE
+g: #E5E5E5 on #2F2F2F NONE
+h: #FAFAFA on #4A4A4A NONE
+i: #666666 on #191919 NONE
+j: Reset on Reset NONE
 ",
     ];
 
@@ -2864,6 +2899,10 @@ k: Reset on Reset NONE
         }
     }
 
+    #[allow(
+        clippy::large_types_passed_by_value,
+        reason = "callers build the widget in the argument"
+    )]
     fn painted(widget: SelectWidget<'_>, width: u16, height: u16) -> String {
         let area = Rect::new(0, 0, width, height);
         let mut buffer = Buffer::empty(area);
@@ -2902,18 +2941,17 @@ abbbbbbaaaaaaaca
 dddddddddddddddd
 dccccccccccccccd
 deebbbbbbbbbbbbd
-dffggggggggggggd
-dhhhhhhhhhhhhhhd
+dffffffffffffffd
+dggggggggggggggd
 dccccccccccccccd
 dddddddddddddddd
-a: Reset on #282828 NONE
-b: #FAFAFA on #282828 NONE
-c: #A1A1A1 on #282828 NONE
-d: #5E5E5E on #282828 NONE
-e: #E5E5E5 on #282828 NONE
-f: #A1A1A1 on #484848 NONE
-g: #FAFAFA on #484848 NONE
-h: #565656 on #151515 NONE
+a: Reset on #2F2F2F NONE
+b: #FAFAFA on #2F2F2F NONE
+c: #A1A1A1 on #2F2F2F NONE
+d: #616161 on #2F2F2F NONE
+e: #E5E5E5 on #2F2F2F NONE
+f: #FAFAFA on #4A4A4A NONE
+g: #666666 on #191919 NONE
 "
         );
     }
@@ -2940,18 +2978,17 @@ h: #565656 on #151515 NONE
 aaaaaaaaaaaaaaba
 cccccccccccccccc
 cddddddddddddddc
-ceeffffffffffffc
-cggggggggggggggc
-cggggggggggggggc
-cggggggggggggggc
+ceeeeeeeeeeeeeec
+cffffffffffffffc
+cffffffffffffffc
+cffffffffffffffc
 cccccccccccccccc
 a: Reset on #1F1F1F NONE
 b: #A1A1A1 on #1F1F1F NONE
-c: #5E5E5E on #282828 NONE
-d: #A1A1A1 on #282828 NONE
-e: #A1A1A1 on #484848 NONE
-f: #FAFAFA on #484848 NONE
-g: Reset on #282828 NONE
+c: #616161 on #2F2F2F NONE
+d: #A1A1A1 on #2F2F2F NONE
+e: #FAFAFA on #4A4A4A NONE
+f: Reset on #2F2F2F NONE
 "
         );
     }
@@ -3004,11 +3041,11 @@ cggggggggggggggc
 cccccccccccccccc
 a: Reset on #1F1F1F NONE
 b: #A1A1A1 on #1F1F1F NONE
-c: #5E5E5E on #282828 NONE
-d: #FAFAFA on #484848 NONE
-e: #FAFAFA on #282828 NONE
-f: #565656 on #151515 NONE
-g: #A1A1A1 on #282828 NONE
+c: #616161 on #2F2F2F NONE
+d: #FAFAFA on #4A4A4A NONE
+e: #FAFAFA on #2F2F2F NONE
+f: #666666 on #191919 NONE
+g: #A1A1A1 on #2F2F2F NONE
 "
         );
     }
@@ -3037,15 +3074,14 @@ g: #A1A1A1 on #282828 NONE
 aaaaaaaaaaba
 cccccccccccc
 cddeeeeeeeec
-cffggggggggc
+cffffffffffc
 cccccccccccc
 a: Reset on Reset NONE
 b: DarkGray on Reset NONE
 c: DarkGray on Blue NONE
 d: Red on Blue NONE
 e: Reset on Blue NONE
-f: DarkGray on #090807 NONE
-g: Black on #090807 NONE
+f: Black on #090807 NONE
 "
         );
     }

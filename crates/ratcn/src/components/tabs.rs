@@ -10,7 +10,7 @@ use ratatui::{
 
 use crate::Theme;
 use crate::button_shape::{BOTTOM_CAP, TOP_CAP, cap_row, filled_middle, label_style, shape_width};
-use crate::color::{DISABLED_DIM, FOCUS_SHIFT, HOVER_SHIFT, away_from, blendable, dim, nearest_to};
+use crate::color::{away_from, disabled_fill, disabled_well, nearest_to, state_colors};
 use crate::geometry::fixed_height;
 use crate::linear_nav::{self, Axis};
 use crate::list_core::{self, KeyIntent, PressedItem};
@@ -134,22 +134,22 @@ impl TabsStyle {
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
-            foreground: Color::Gray,
+            foreground: Color::White,
             background: Color::DarkGray,
             focused_foreground: Color::Black,
-            focused_background: Color::Gray,
+            focused_background: Color::Cyan,
             hovered_foreground: Color::Black,
             hovered_background: Color::Gray,
             selected_foreground: Color::Black,
-            selected_background: Color::Cyan,
+            selected_background: Color::Green,
             selected_focused_foreground: Color::Black,
             selected_focused_background: Color::Cyan,
             selected_hovered_foreground: Color::Black,
-            selected_hovered_background: Color::LightCyan,
+            selected_hovered_background: Color::Gray,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
-            selected_disabled_foreground: Color::DarkGray,
-            selected_disabled_background: Color::Cyan,
+            selected_disabled_foreground: Color::Black,
+            selected_disabled_background: Color::DarkGray,
         }
     }
 
@@ -159,34 +159,35 @@ impl TabsStyle {
     /// deepens toward the screen's own end, an unselected one climbs away from
     /// it) and the disabled look.
     ///
-    /// Label colors do not change with focus or hover here, since the fill
-    /// already carries that. A style that flattens the fills should set the
-    /// `*_foreground` slots instead.
+    /// A label changes with focus or hover only where the moved fill would
+    /// otherwise make it hard to read. A style that flattens the fills should
+    /// set the `*_foreground` slots instead.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let pressed = nearest_to(theme.background);
         let raised = away_from(theme.background);
-        let backdrop = blendable(theme.background, theme.surface);
+        let pressed = nearest_to(theme.background);
+        let [focused, hovered] = state_colors(theme.secondary_foreground, theme.secondary, raised);
+        let [selected_focused, selected_hovered] =
+            state_colors(theme.primary_foreground, theme.primary, pressed);
+        let disabled = disabled_well(theme.muted_foreground, theme.field, theme.surface);
+        let selected_disabled = disabled_fill(theme.muted_foreground, theme.primary, theme.surface);
         Self {
             foreground: theme.secondary_foreground,
             background: theme.secondary,
-            focused_foreground: theme.secondary_foreground,
-            focused_background: dim(theme.secondary, raised, FOCUS_SHIFT),
-            hovered_foreground: theme.secondary_foreground,
-            hovered_background: dim(theme.secondary, raised, HOVER_SHIFT),
+            focused_foreground: focused.0,
+            focused_background: focused.1,
+            hovered_foreground: hovered.0,
+            hovered_background: hovered.1,
             selected_foreground: theme.primary_foreground,
             selected_background: theme.primary,
-            selected_focused_foreground: theme.primary_foreground,
-            selected_focused_background: dim(theme.primary, pressed, FOCUS_SHIFT),
-            selected_hovered_foreground: theme.primary_foreground,
-            selected_hovered_background: dim(theme.primary, pressed, HOVER_SHIFT),
-            // A quiet tab dims into the well every disabled control does; the
-            // selected one keeps its hue, and its label stays muted, since
-            // dimmed too it would vanish into the dimmed fill.
-            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
-            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
-            selected_disabled_foreground: theme.muted_foreground,
-            selected_disabled_background: dim(theme.primary, theme.surface, DISABLED_DIM),
+            selected_focused_foreground: selected_focused.0,
+            selected_focused_background: selected_focused.1,
+            selected_hovered_foreground: selected_hovered.0,
+            selected_hovered_background: selected_hovered.1,
+            disabled_foreground: disabled.0,
+            disabled_background: disabled.1,
+            selected_disabled_foreground: selected_disabled.0,
+            selected_disabled_background: selected_disabled.1,
         }
     }
 
@@ -2832,18 +2833,18 @@ mmmmmmmmbbddddddddbbnnnnnnnnbbaaaaaaaabbbbbb
 kkkkkkkkbbhhhhhhhhbbllllllllbbffffffffbbbbbb
 a: #171717 on #E5E5E5 NONE
 b: Reset on Reset NONE
-c: #FAFAFA on #333333 NONE
-d: #FAFAFA on #404040 NONE
-e: #565656 on #151515 NONE
+c: #FAFAFA on #373737 NONE
+d: #FAFAFA on #444444 NONE
+e: #666666 on #191919 NONE
 f: #E5E5E5 on Reset NONE
-g: #333333 on Reset NONE
-h: #404040 on Reset NONE
-i: #151515 on Reset NONE
+g: #373737 on Reset NONE
+h: #444444 on Reset NONE
+i: #191919 on Reset NONE
 j: #FAFAFA on Reset NONE
-k: #D7D7D7 on Reset NONE
-l: #893B3D on Reset NONE
-m: #171717 on #D7D7D7 NONE
-n: #A1A1A1 on #893B3D NONE
+k: #CCCCCC on Reset NONE
+l: #592B2C on Reset NONE
+m: #171717 on #CCCCCC NONE
+n: #A1A1A1 on #592B2C NONE
 ";
 
     #[test]

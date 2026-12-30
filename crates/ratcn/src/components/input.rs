@@ -27,7 +27,9 @@ use ratatui::{
 
 use crate::{
     BorderStyle, Theme,
-    color::{DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, away_from, blendable, dim},
+    color::{
+        FIELD_FOCUS_STEP, FIELD_HOVER_STEP, TEXT_FLOOR, away_from, disabled_well, readable, step,
+    },
     geometry::fixed_height,
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, PaintCtx, PointerShape,
@@ -98,8 +100,8 @@ impl InputStyle {
             invalid_foreground: Color::Red,
             cursor_foreground: Color::Black,
             cursor_background: Color::Gray,
-            selection_foreground: Color::White,
-            selection_background: Color::Blue,
+            selection_foreground: Color::Black,
+            selection_background: Color::Cyan,
             border: Color::DarkGray,
             border_style: BorderStyle::Single,
         }
@@ -110,18 +112,21 @@ impl InputStyle {
     /// rows are.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let backdrop = blendable(theme.background, theme.surface);
+        let (disabled_foreground, disabled_background) =
+            disabled_well(theme.muted_foreground, theme.field, theme.surface);
         let away = away_from(theme.background);
+        let hovered_background = step(theme.field, away, FIELD_HOVER_STEP);
         Self {
             foreground: theme.foreground,
             background: theme.field,
-            focused_background: dim(theme.field, away, FIELD_FOCUS_SHIFT),
-            hovered_background: dim(theme.field, away, FIELD_HOVER_SHIFT),
+            focused_background: step(theme.field, away, FIELD_FOCUS_STEP),
+            hovered_background,
             placeholder_foreground: theme.muted_foreground,
             adornment_foreground: theme.muted_foreground,
-            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
-            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
-            invalid_foreground: theme.destructive,
+            disabled_foreground,
+            disabled_background,
+            // The hovered well is the hardest of the three to read it on.
+            invalid_foreground: readable(theme.destructive, hovered_background, TEXT_FLOOR),
             cursor_foreground: theme.background,
             cursor_background: theme.cursor,
             selection_foreground: theme.primary_foreground,
@@ -2146,11 +2151,11 @@ mod tests {
              eeeeee\n\
              ffffff\n\
              a: #FAFAFA on #1F1F1F NONE\n\
-             b: #FAFAFA on #282828 NONE\n\
+             b: #FAFAFA on #2F2F2F NONE\n\
              c: #0A0A0A on #737373 NONE\n\
-             d: #FAFAFA on #313131 NONE\n\
-             e: #565656 on #151515 NONE\n\
-             f: #FF6467 on #1F1F1F NONE\n"
+             d: #FAFAFA on #383838 NONE\n\
+             e: #666666 on #191919 NONE\n\
+             f: #FF7578 on #1F1F1F NONE\n"
         );
     }
 
