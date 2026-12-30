@@ -103,14 +103,14 @@ impl ToasterStyle {
     pub const fn fallback() -> Self {
         Self {
             foreground: Color::White,
-            muted_foreground: Color::DarkGray,
+            muted_foreground: Color::Gray,
             background: Color::Black,
             border: Color::DarkGray,
             success: Color::LightGreen,
             info: Color::LightMagenta,
             error: Color::LightRed,
             warning: Color::Yellow,
-            loading: Color::DarkGray,
+            loading: Color::Gray,
             border_style: BorderStyle::Rounded,
         }
     }

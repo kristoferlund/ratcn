@@ -20,8 +20,8 @@ use std::{fmt, rc::Rc, sync::Arc};
 use crate::{
     BorderStyle, Theme,
     color::{
-        DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, ROW_FOCUS_SHIFT, away_from, blendable,
-        dim,
+        FIELD_FOCUS_STEP, FIELD_HOVER_STEP, LINE_FLOOR, ROW_FOCUS_STEP, TEXT_FLOOR, away_from, dim,
+        disabled_well, readable, step,
     },
     geometry::fixed_height,
     linear_nav::{self, Axis, NavOutcome},
@@ -148,7 +148,8 @@ impl<T> MenuItem<T> {
 ///   responds to the control's interaction state:
 ///   `focused_trigger_background` while the menu has focus (which it keeps
 ///   while open), `hovered_trigger_background` while it is hovered (hover
-///   wins over focus), `trigger_background` at rest.
+///   wins over focus), `trigger_background` at rest. In the first two states
+///   its text takes the `active_*` colors.
 /// - **The panel** — one column per open level, each filled with
 ///   `panel_background` inside a `border`. An item row is ordinary
 ///   (`option_foreground`), the cursor (`focused_option_*`), or the open
@@ -177,6 +178,10 @@ pub struct MenuStyle {
     pub hovered_trigger_background: Color,
     /// Trigger indicator color.
     pub indicator: Color,
+    /// Trigger label color while focused or hovered.
+    pub active_trigger_foreground: Color,
+    /// Trigger indicator color while focused or hovered.
+    pub active_indicator: Color,
     /// Panel border color.
     pub border: Color,
     /// Panel fill.
@@ -214,16 +219,18 @@ impl MenuStyle {
         Self {
             trigger_foreground: Color::Reset,
             trigger_background: Color::Reset,
-            focused_trigger_background: Color::Reset,
-            hovered_trigger_background: Color::Reset,
+            focused_trigger_background: Color::Cyan,
+            hovered_trigger_background: Color::Gray,
             indicator: Color::DarkGray,
+            active_trigger_foreground: Color::Black,
+            active_indicator: Color::Black,
             border: Color::DarkGray,
             panel_background: Color::Reset,
             option_foreground: Color::Reset,
             focused_option_foreground: Color::Black,
             focused_option_background: Color::Cyan,
             open_option_background: Color::Gray,
-            selected_marker: Color::LightGreen,
+            selected_marker: Color::Green,
             unselected_marker: Color::DarkGray,
             muted_foreground: Color::DarkGray,
             destructive: Color::LightRed,
@@ -236,28 +243,32 @@ impl MenuStyle {
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
         let away = away_from(theme.background);
-        let backdrop = blendable(theme.background, theme.surface);
+        let (disabled_foreground, disabled_background) =
+            disabled_well(theme.muted_foreground, theme.field, theme.surface);
         // The panel continues the focused trigger, as a select's does.
-        let panel_background = dim(theme.field, away, FIELD_FOCUS_SHIFT);
-        let focused_option_background = dim(panel_background, away, ROW_FOCUS_SHIFT);
+        let panel_background = step(theme.field, away, FIELD_FOCUS_STEP);
+        let hovered_trigger_background = step(theme.field, away, FIELD_HOVER_STEP);
+        let focused_option_background = step(theme.field, away, ROW_FOCUS_STEP);
         Self {
             trigger_foreground: theme.foreground,
             trigger_background: theme.field,
             focused_trigger_background: panel_background,
-            hovered_trigger_background: dim(theme.field, away, FIELD_HOVER_SHIFT),
+            hovered_trigger_background,
             indicator: theme.muted_foreground,
+            active_trigger_foreground: theme.foreground,
+            active_indicator: theme.muted_foreground,
             border: theme.border,
             panel_background,
             option_foreground: theme.muted_foreground,
             focused_option_foreground: theme.foreground,
             focused_option_background,
             open_option_background: dim(panel_background, focused_option_background, 50),
-            selected_marker: theme.primary,
+            selected_marker: readable(theme.primary, hovered_trigger_background, LINE_FLOOR),
             unselected_marker: theme.muted_foreground,
             muted_foreground: theme.muted_foreground,
-            destructive: theme.destructive,
-            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
-            disabled_background: dim(theme.field, backdrop, DISABLED_DIM),
+            destructive: readable(theme.destructive, panel_background, TEXT_FLOOR),
+            disabled_foreground,
+            disabled_background,
             border_style: BorderStyle::Rounded,
         }
     }
@@ -545,16 +556,16 @@ impl<'a, T> Column<'a, T> {
                 label.width -= 1;
             }
             if let Some(checked) = item.checked {
-                let color = selection_indicator::color(
-                    !enabled,
-                    checked,
-                    MarkerColors {
-                        disabled: style.disabled_foreground,
-                        selected: style.selected_marker,
-                        unselected: style.unselected_marker,
-                    },
-                );
-                Span::styled(self.level.glyphs.marker(checked), Style::new().fg(color))
+                let mut colors = MarkerColors {
+                    disabled: style.disabled_foreground,
+                    selected: style.selected_marker,
+                    unselected: style.unselected_marker,
+                };
+                if active {
+                    colors = colors.on_cursor_row(style.focused_option_foreground);
+                }
+                let ink = selection_indicator::color(!enabled, checked, colors);
+                Span::styled(self.level.glyphs.marker(checked), Style::new().fg(ink))
                     .render(label, buf);
                 let skip = label.width.min(marker);
                 label.x += skip;
@@ -757,6 +768,8 @@ fn paint_trigger<T>(widget: &MenuWidget<'_, T>, area: Rect, buf: &mut Buffer) {
     let background = style.resolve_surface(widget.focused, widget.hovered, widget.disabled);
     let (label, indicator) = if widget.disabled {
         (style.disabled_foreground, style.disabled_foreground)
+    } else if widget.focused || widget.hovered {
+        (style.active_trigger_foreground, style.active_indicator)
     } else {
         (style.trigger_foreground, style.indicator)
     };

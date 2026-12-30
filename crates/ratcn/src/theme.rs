@@ -10,8 +10,8 @@
 use ratatui::style::Color;
 
 use crate::color::{
-    DISABLED_DIM, FIELD_FOCUS_SHIFT, FIELD_HOVER_SHIFT, FOCUS_SHIFT, HOVER_SHIFT, ROW_FOCUS_SHIFT,
-    away_from, blendable, contrast, dim, nearest_to, resolve_rgb,
+    FIELD_FOCUS_STEP, FIELD_HOVER_STEP, FOCUS_STEP, LINE_FLOOR, ROW_FOCUS_STEP, TEXT_FLOOR,
+    away_from, blendable, contrast, dim, nearest_to, resolve_rgb, step,
 };
 use ratatui::symbols::border;
 
@@ -91,12 +91,12 @@ const RING_DIM: u16 = 10;
 /// and a bar; the same `field` paints any inset "well" (lists, panels, bars).
 ///
 /// Focus and disabled variants are derived by the components that need them,
-/// not stored here (see [`crate::color`]): a focused fill shifts a fixed amount
-/// in a direction read off `background` rather than written into the component
-/// — a well climbs away from the screen, a filled control deepens toward it,
-/// and on a light theme both of those are the other way round in absolute terms
-/// — and a disabled control dims toward the layer behind it: a loud fill toward
-/// the `surface`, a well toward the `background` it already sits close to.
+/// not stored here (see [`crate::color`]): a focused fill moves until it has a
+/// fixed contrast against itself at rest, so the change is as visible in one
+/// theme as in another, in a direction read off `background` rather than
+/// written into the component — a well climbs away from the screen, a filled
+/// control deepens toward it, and on a light theme both of those are the other
+/// way round in absolute terms. A disabled control dims toward the `surface`.
 ///
 /// # The well ladder
 ///
@@ -106,9 +106,9 @@ const RING_DIM: u16 = 10;
 /// step further from the background than at rest, focused-and-hovered further
 /// still, and the cursor row inside a list is the furthest. The lift amounts
 /// live in [`crate::color`]
-/// ([`crate::color::FIELD_FOCUS_SHIFT`],
-/// [`crate::color::FIELD_HOVER_SHIFT`]), and the direction
-/// comes from [`crate::color::away_from`], so a palette that gets
+/// ([`crate::color::FIELD_FOCUS_STEP`],
+/// [`crate::color::FIELD_HOVER_STEP`], [`crate::color::ROW_FOCUS_STEP`]), and
+/// the direction comes from [`crate::color::away_from`], so a palette that gets
 /// `background` and `field` right gets the whole ladder right on either
 /// polarity.
 ///
@@ -231,7 +231,7 @@ impl Theme {
             // the floor across all three fill states.
             destructive_foreground: Color::Rgb(23, 23, 23),
             warning: Color::Rgb(250, 204, 21),
-            border: Color::Rgb(94, 94, 94),
+            border: Color::Rgb(97, 97, 97),
             ring: dim(primary, background, RING_DIM),
             cursor: Color::Rgb(115, 115, 115),
         }
@@ -247,7 +247,8 @@ impl Theme {
     ///
     /// The well surfaces are concrete dark rgb rather than [`Color::Reset`],
     /// which carries no channels for a focus, hover, or cursor-row fill to
-    /// lighten from — so a light terminal gets dark wells.
+    /// lighten from — so a light terminal gets dark wells under its own dark
+    /// text. An app that has to work there wants [`Theme::adaptive`].
     #[must_use]
     pub const fn terminal() -> Self {
         let primary = Color::White;
@@ -262,7 +263,9 @@ impl Theme {
             primary,
             primary_foreground: Color::Black,
             secondary: Color::Rgb(38, 38, 38),
-            secondary_foreground: Color::Reset,
+            // Fixed, as the fill under it is: the terminal's own text could be
+            // dark.
+            secondary_foreground: Color::Rgb(250, 250, 250),
             accent: Color::LightMagenta,
             destructive: Color::LightRed,
             destructive_foreground: Color::Black,
@@ -312,10 +315,9 @@ impl Theme {
     /// `muted_foreground` is `light2` rather than the dimmer `light4`, which
     /// does not read on the upper rungs of the well ladder.
     ///
-    /// `destructive_foreground` is `dark0_hard` rather than `dark0`: no tone
-    /// labels the mid-luminance `bright_red` across a button's states, so the
-    /// pair takes a documented contrast exception on the palette's darkest
-    /// tone.
+    /// `destructive_foreground` is `dark0_hard`, the palette's darkest tone:
+    /// `dark0` does not read on the mid-luminance `bright_red`. `border` is
+    /// `gray` rather than `dark4`, which is too faint on a dialog.
     #[must_use]
     pub const fn gruvbox() -> Self {
         let primary = Color::Rgb(250, 189, 47); // bright yellow #fabd2f
@@ -335,7 +337,7 @@ impl Theme {
             destructive: Color::Rgb(251, 73, 52),       // bright red #fb4934
             destructive_foreground: Color::Rgb(29, 32, 33), // dark0_hard #1d2021
             warning: Color::Rgb(250, 189, 47),          // bright yellow #fabd2f
-            border: Color::Rgb(124, 111, 100),          // dark4 #7c6f64
+            border: Color::Rgb(146, 131, 116),          // gray #928374
             ring: dim(primary, background, RING_DIM),
             cursor: Color::Rgb(250, 189, 47), // bright yellow #fabd2f
         }
@@ -353,9 +355,9 @@ impl Theme {
     /// `border` is off-palette: no Nord tone lands in the window a boundary
     /// needs on `nord0`.
     ///
-    /// `destructive_foreground` is the light side of `nord11`, the one red Nord
-    /// ships, and a documented contrast exception — the light side is the one
-    /// that improves as the fill darkens.
+    /// `destructive_foreground` is `nord0` deepened: `nord11`, the one red Nord
+    /// ships, is so close to the middle of the ramp that neither end of the
+    /// palette reads on it.
     #[must_use]
     pub const fn nord() -> Self {
         let primary = Color::Rgb(136, 192, 208); // nord8 #88c0d0
@@ -374,11 +376,11 @@ impl Theme {
             secondary_foreground: Color::Rgb(236, 239, 244), // nord6 #eceff4
             accent: Color::Rgb(180, 142, 173),          // nord15 #b48ead
             destructive: Color::Rgb(191, 97, 106),      // nord11 #bf616a
-            destructive_foreground: Color::Rgb(236, 239, 244), // nord6 #eceff4
-            warning: Color::Rgb(235, 203, 139),         // nord13 #ebcb8b
+            destructive_foreground: dim(background, Color::Black, 70),
+            warning: Color::Rgb(235, 203, 139), // nord13 #ebcb8b
             // Off-palette: nord3, the palette's own line color, does not clear
             // the boundary floor on nord0, and the next tone up is text.
-            border: Color::Rgb(112, 126, 155),
+            border: Color::Rgb(121, 134, 161),
             ring: dim(primary, background, RING_DIM),
             cursor: Color::Rgb(136, 192, 208), // nord8 #88c0d0
         }
@@ -403,7 +405,8 @@ impl Theme {
         Self {
             name: "Tokyo Night",
             foreground: Color::Rgb(192, 202, 245), // fg #c0caf5
-            muted_foreground: Color::Rgb(169, 177, 214), // fg_dark #a9b1d6
+            // fg_dark #a9b1d6, a shade up: it has to read on a hovered well.
+            muted_foreground: Color::Rgb(171, 179, 216),
             background,
             surface: dim(background, field, 50),
             field,
@@ -429,32 +432,36 @@ impl Theme {
     ///
     /// Text is one rung up the ramp from Schoonover's own dark mapping
     /// (`base2`/`base1` where he uses `base1`/`base0`), which leaves no
-    /// headroom for the well ladder to spend.
+    /// headroom for the well ladder to spend. Muted text is a third of the way
+    /// from `base1` to `base2`, because `base1` does not read on a hovered well.
     ///
-    /// `primary_foreground` is `base3`, the light-mode background: this blue
-    /// takes a documented contrast exception, and `base3` is the side that
-    /// improves as the fill darkens.
+    /// `secondary` is the midpoint of `base02` and `base01`; `base01` itself is
+    /// too light to climb from and keep its label. The blue and the red sit so
+    /// close to the middle of the ramp that no palette tone reads on them, so
+    /// their labels are `base03` deepened and white.
     #[must_use]
     pub const fn solarized() -> Self {
         let primary = Color::Rgb(38, 139, 210); // blue #268bd2
         let background = Color::Rgb(0, 43, 54); // base03 #002b36
         let field = Color::Rgb(7, 54, 66); // base02 #073642
+        let base1 = Color::Rgb(147, 161, 161); // #93a1a1
+        let base2 = Color::Rgb(238, 232, 213); // #eee8d5
         Self {
             name: "Solarized",
-            foreground: Color::Rgb(238, 232, 213), // base2 #eee8d5
-            muted_foreground: Color::Rgb(147, 161, 161), // base1 #93a1a1
+            foreground: base2,
+            muted_foreground: dim(base1, base2, 35),
             background,
             surface: dim(background, field, 30),
             field,
             primary,
-            primary_foreground: Color::Rgb(253, 246, 227), // base3 #fdf6e3
-            secondary: Color::Rgb(88, 110, 117),           // base01 #586e75
-            secondary_foreground: Color::Rgb(253, 246, 227), // base3 #fdf6e3
-            accent: Color::Rgb(211, 54, 130),              // magenta #d33682
-            destructive: Color::Rgb(220, 50, 47),          // red #dc322f
-            destructive_foreground: Color::Rgb(253, 246, 227), // base3 #fdf6e3
-            warning: Color::Rgb(181, 137, 0),              // yellow #b58900
-            border: Color::Rgb(101, 123, 131),             // base00 #657b83
+            primary_foreground: dim(background, Color::Black, 20),
+            secondary: dim(field, Color::Rgb(88, 110, 117), 50), // base01 #586e75
+            secondary_foreground: Color::Rgb(253, 246, 227),     // base3 #fdf6e3
+            accent: Color::Rgb(211, 54, 130),                    // magenta #d33682
+            destructive: Color::Rgb(220, 50, 47),                // red #dc322f
+            destructive_foreground: Color::Rgb(255, 255, 255),
+            warning: Color::Rgb(181, 137, 0),  // yellow #b58900
+            border: Color::Rgb(101, 123, 131), // base00 #657b83
             ring: dim(primary, background, RING_DIM),
             cursor: Color::Rgb(42, 161, 152), // cyan #2aa198
         }
@@ -547,15 +554,16 @@ impl Theme {
         theme.surface = layers.surface;
         theme.field = layers.field;
         theme.primary = layers.primary;
-        theme.primary_foreground = best_label(layers.primary, near, &labels);
+        theme.primary_foreground = best_label(layers.primary, &labels);
         theme.secondary = layers.secondary;
-        theme.secondary_foreground = best_label(layers.secondary, away, &labels);
+        theme.secondary_foreground = best_label(layers.secondary, &labels);
         theme.accent = hues.accent;
         theme.destructive = hues.destructive;
-        theme.destructive_foreground = best_label(hues.destructive, near, &labels);
+        theme.destructive_foreground = best_label(hues.destructive, &labels);
         theme.warning = hues.warning;
         theme.border = first_blend(layers.background, away, |line| {
             contrast_or_zero(line, layers.background) >= LINE_FLOOR
+                && contrast_or_zero(line, layers.surface) >= LINE_FLOOR
         });
         theme.ring = layers.ring;
         theme.cursor = layers.foreground;
@@ -600,7 +608,7 @@ const SURFACE_MIN: f64 = 1.03;
 
 /// The smallest change that is a change. Below this a focus or hover state is
 /// in the numbers but not on the screen.
-const VISIBLE_STEP: f64 = 1.05;
+const VISIBLE_STEP: f64 = 1.1;
 
 /// How far muted text has to sit from body text to be a second register rather
 /// than a rounding error.
@@ -610,18 +618,6 @@ const VISIBLE_STEP: f64 = 1.05;
 /// text. It is set just under the tightest a preset gets — Nord has the least
 /// room between its two Snow Storm tones, at 1.17:1.
 const MUTED_STEP: f64 = 1.15;
-
-/// WCAG 2.1 non-text contrast (1.4.11), what a border or a ring has to clear
-/// against what it is drawn on.
-const LINE_FLOOR: f64 = 3.0;
-
-/// WCAG 2.1 normal text (1.4.3), what every label has to clear against every
-/// fill it can land on.
-const TEXT_FLOOR: f64 = 4.5;
-
-/// What a disabled row keeps. WCAG exempts inactive controls, so this is not a
-/// text floor — it is the line between receding and gone.
-const DISABLED_LEGIBILITY: f64 = 2.0;
 
 /// How far a neutral fill sits from the background. Near enough to the far end
 /// that a label of the background's own tone reads on it, which is what makes
@@ -691,15 +687,12 @@ impl Layers {
         // surface carry it too, and the well's three rungs are the fills that
         // sit furthest from the background.
         //
-        // A ghost button's focus and hover fills are not listed. They climb
-        // from the quiet fill by [`FOCUS_SHIFT`] and [`HOVER_SHIFT`], which
-        // stays inside the headroom body text is already pushed past for muted
-        // text to exist below it — the derived sweep is what holds that.
+        // A button's focus and hover fills are not listed: a button re-solves
+        // its label for them.
         let secondary = dim(background, away, QUIET_FILL_SHIFT);
         let backdrops = [background, surface, rungs[0], rungs[1], rungs[2]];
 
-        let (foreground, muted_foreground) =
-            solve_text(queried_text, background, field, &backdrops)?;
+        let (foreground, muted_foreground) = solve_text(queried_text, background, &backdrops)?;
 
         // `primary` is placed, not searched for: the background shifted
         // [`NEUTRAL_FILL_SHIFT`] toward the far end, which is what makes it a
@@ -813,12 +806,7 @@ fn climbs_visibly(background: Color, ladder: &[Color]) -> bool {
 /// Solving against these rather than against the well is the difference between
 /// text that reads at rest and text that reads on the cursor row.
 fn well_rungs(field: Color, away: Color) -> [Color; 3] {
-    let focused = dim(field, away, FIELD_FOCUS_SHIFT);
-    [
-        focused,
-        dim(field, away, FIELD_HOVER_SHIFT),
-        dim(focused, away, ROW_FOCUS_SHIFT),
-    ]
+    [FIELD_FOCUS_STEP, FIELD_HOVER_STEP, ROW_FOCUS_STEP].map(|ratio| step(field, away, ratio))
 }
 
 /// The worst contrast `text` has against any of `backdrops`, where a pair that
@@ -843,25 +831,18 @@ fn worst_contrast(text: Color, backdrops: &[Color]) -> f64 {
 fn solve_text(
     queried_text: Color,
     background: Color,
-    field: Color,
     backdrops: &[Color],
 ) -> Option<(Color, Color)> {
-    // One predicate answers for all the text in the theme. Disabled rows are in
-    // it because they are derived from muted text and dimmed again from there,
-    // so a text this predicate admits has to leave a legible disabled twin on
-    // the disabled well.
-    let disabled_well = dim(field, background, DISABLED_DIM);
-    let readable = |text: Color| {
-        worst_contrast(text, backdrops) >= TEXT_FLOOR
-            && contrast_or_zero(dim(text, background, DISABLED_DIM), disabled_well)
-                >= DISABLED_LEGIBILITY
-    };
+    let readable = |text: Color| worst_contrast(text, backdrops) >= TEXT_FLOOR;
+    // The furthest rung is the cursor row, which paints body text alone.
+    let muted_readable =
+        |text: Color| worst_contrast(text, &backdrops[..backdrops.len() - 1]) >= TEXT_FLOOR;
     let pushed = |amount: u16| {
         [Color::White, Color::Black]
             .into_iter()
             .map(|end| dim(queried_text, end, amount))
             .filter(|text| readable(*text))
-            .find_map(|text| Some((text, recedes_from(text, background, &readable)?)))
+            .find_map(|text| Some((text, recedes_from(text, background, &muted_readable)?)))
     };
     let coarse = (0..=20)
         .map(|step| step * 5)
@@ -869,64 +850,25 @@ fn solve_text(
     (coarse.saturating_sub(4)..=coarse).find_map(pushed)
 }
 
-/// The three fills a control paints: at rest, focused, and hovered.
-fn fill_states(fill: Color, pressed: Color) -> [Color; 3] {
-    [
-        fill,
-        dim(fill, pressed, FOCUS_SHIFT),
-        dim(fill, pressed, HOVER_SHIFT),
-    ]
-}
-
-/// Whether a fill's three states are three visibly different fills.
+/// A label for a fill: the first candidate that holds [`TEXT_FLOOR`] on it,
+/// preferring the theme's own tones over the extremes, one of which always
+/// does.
 ///
-/// A fill can fail this by being too close to the end it is pressed toward, and
-/// a saturated one fails it from further away than a neutral does: blending
-/// `#ff0000` toward white moves two channels that barely carry luminance and
-/// leaves the third at the ceiling, so a light theme's red steps 1.01:1 where
-/// its neutrals step 1.29:1. The derivation therefore has to pick a hue that
-/// can move, rather than trusting that any red will do.
-fn steps_visibly(fill: Color, pressed: Color) -> bool {
-    let states = fill_states(fill, pressed);
-    contrast_or_zero(states[0], states[1]) >= VISIBLE_STEP
-        && contrast_or_zero(states[1], states[2]) >= VISIBLE_STEP
-}
-
-/// A label for a fill: the first candidate that holds [`TEXT_FLOOR`] across all
-/// three of the control's fills, preferring the theme's own tones over the
-/// extremes.
-///
-/// It satisfices rather than maximizes — the candidates are offered in the
-/// order the palette would rather use, and the search stops at the first that
-/// clears, so a label made of the theme's own background wins over a starker
-/// one that measures higher. When nothing clears, the best of them is returned
-/// and the caller's own floor check is what refuses the theme.
-///
-/// Every candidate is scored across the whole trajectory, because a label's
-/// worst moment is not always at rest: the fill moves toward the screen's own
-/// end as it gains focus, so a label on that side loses contrast exactly when
-/// the control is being used.
-fn best_label(fill: Color, pressed: Color, candidates: &[Color]) -> Color {
-    let states = fill_states(fill, pressed);
-    let score = |label: Color| worst_contrast(label, &states);
+/// Only the resting fill counts. A control re-solves its label for the fills it
+/// moves to (see [`crate::color::state_colors`]), so the hue does not have to
+/// be bent until one label survives all of them.
+fn best_label(fill: Color, candidates: &[Color]) -> Color {
     // The extremes are written as channels, not as `Color::White`/`Color::Black`:
     // those are named colors, measured here through the VGA table but painted
     // as whatever the terminal's ANSI 0 and 15 happen to be. The label that was
     // measured has to be the label that gets drawn.
-    let extremes = [Color::Rgb(255, 255, 255), Color::Rgb(0, 0, 0)];
-    let mut best = candidates.first().copied().unwrap_or(extremes[0]);
-    let mut best_score = score(best);
-    for candidate in candidates.iter().copied().chain(extremes) {
-        let candidate_score = score(candidate);
-        if candidate_score > best_score {
-            best = candidate;
-            best_score = candidate_score;
-        }
-        if best_score >= TEXT_FLOOR {
-            break;
-        }
-    }
-    best
+    let (white, black) = (Color::Rgb(255, 255, 255), Color::Rgb(0, 0, 0));
+    candidates
+        .iter()
+        .copied()
+        .chain([white])
+        .find(|label| contrast_or_zero(*label, fill) >= TEXT_FLOOR)
+        .unwrap_or(black)
 }
 
 /// The three roles a neutral cannot fill, solved from the terminal's palette
@@ -961,34 +903,25 @@ impl Hues {
                 .unwrap_or(seed)
         };
         // A palette's own accents are chosen to be read as text on the
-        // background, which is a weaker requirement than being a fill with a
-        // label on it. Each is walked toward the readable end until it clears
-        // the floors it has to clear, so an unusable hue becomes a usable one
-        // of the same family rather than being replaced by a neutral.
+        // background, and a dialog sits a little nearer to them. Each is walked
+        // toward the readable end until it clears the boundary floor there, so
+        // an unusable hue becomes a usable one of the same family rather than
+        // being replaced by a neutral.
         //
-        // A hue that is also a fill has to hold the boundary floor in all three
-        // of its states, not just at rest: focus and hover walk a fill back
-        // toward the screen, which on a light theme is the direction the page
-        // already is.
+        // A hue that is also a fill has to hold that floor while focused too:
+        // focus walks a fill back toward the screen. Hover walks it further,
+        // but a hovered control has the pointer on it to say where it is.
         let repair = |hue: Color, is_a_fill: bool, taken: &[Color]| {
             (0..=100)
                 .map(|amount| dim(hue, away, amount))
                 .find(|candidate| {
-                    let candidate = *candidate;
-                    if taken.contains(&candidate) {
-                        return false;
-                    }
-                    let states = fill_states(candidate, near);
-                    let shown = if is_a_fill { &states[..] } else { &states[..1] };
-                    shown
-                        .iter()
-                        .all(|state| contrast_or_zero(*state, layers.surface) >= LINE_FLOOR)
-                        && (!is_a_fill
-                            || (steps_visibly(candidate, near)
-                                && worst_contrast(
-                                    best_label(candidate, near, &[layers.background]),
-                                    &states,
-                                ) >= TEXT_FLOOR))
+                    let nearest = if is_a_fill {
+                        step(*candidate, near, FOCUS_STEP)
+                    } else {
+                        *candidate
+                    };
+                    !taken.contains(candidate)
+                        && contrast_or_zero(nearest, layers.surface) >= LINE_FLOOR
                 })
         };
         // Solved in turn, each refusing the answers already given: a palette
@@ -1021,10 +954,11 @@ impl Hues {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::{DISABLED_FLOOR, HOVER_STEP};
     use crate::{
-        ButtonStyle, ButtonVariant, CheckboxStyle, CommandPaletteStyle, CycleStyle, DialogStyle,
-        InputStyle, ListStyle, MenuStyle, SelectStyle, SliderStyle, TableStyle, TabsStyle,
-        TextAreaStyle, ToasterStyle, TooltipStyle, TreeStyle,
+        BarChartStyle, ButtonStyle, ButtonVariant, CheckboxStyle, CommandPaletteStyle, CycleStyle,
+        DialogStyle, InputStyle, ListStyle, MenuStyle, SelectStyle, SliderStyle, TableStyle,
+        TabsStyle, TextAreaStyle, ToasterStyle, TooltipStyle, TreeStyle,
     };
 
     /// A backdrop the crate cannot measure scores a ratio no floor accepts, so
@@ -1070,6 +1004,7 @@ mod tests {
     fn check_lines(theme: &Theme) {
         for (role, line, backdrop) in [
             ("border", theme.border, theme.background),
+            ("border on a dialog", theme.border, theme.surface),
             ("ring", theme.ring, theme.background),
             ("ring on the surface it frames", theme.ring, theme.surface),
         ] {
@@ -1113,7 +1048,8 @@ mod tests {
         check_muted_recedes(theme);
         check_accents_are_distinct(theme);
         check_cursor_is_visible(theme);
-        check_disabled_wells(theme);
+        check_disabled(theme);
+        check_selected_markers(theme);
         check_text(theme);
     }
 
@@ -1181,6 +1117,89 @@ mod tests {
             hue(143, 188, 187),
             hue(236, 239, 244),
         ]
+    }
+
+    /// Terminals as people set them up: a background, a foreground and the
+    /// sixteen colors, some light and some dark, from desktop themes and from
+    /// xterm. The first four paint ANSI black as the background and gray as the
+    /// text, and three of those have no brighter cyan than cyan.
+    #[expect(clippy::unreadable_literal, reason = "colors as palettes write them")]
+    fn desktop_terminals() -> Vec<(&'static str, Color, Color, [Color; 16])> {
+        [
+            (
+                "catppuccin-latte",
+                0xeff1f5,
+                0x4c4f69,
+                [
+                    0xeff1f5, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0x4c4f69,
+                    0xacb0be, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0x4c4f69,
+                ],
+            ),
+            (
+                "rose-pine",
+                0xfaf4ed,
+                0x575279,
+                [
+                    0xfaf4ed, 0xb4637a, 0x286983, 0xea9d34, 0x56949f, 0x907aa9, 0xd7827e, 0x575279,
+                    0xcecacd, 0xb4637a, 0x286983, 0xea9d34, 0x56949f, 0x907aa9, 0xd7827e, 0x575279,
+                ],
+            ),
+            (
+                "miasma",
+                0x222222,
+                0xc2c2b0,
+                [
+                    0x222222, 0x685742, 0x5f875f, 0xb36d43, 0x78824b, 0xbb7744, 0xc9a554, 0xc2c2b0,
+                    0x666666, 0x685742, 0x5f875f, 0xb36d43, 0x78824b, 0xbb7744, 0xc9a554, 0xc2c2b0,
+                ],
+            ),
+            (
+                "nord",
+                0x2e3440,
+                0xd8dee9,
+                [
+                    0x2e3440, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xd8dee9,
+                    0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xd8dee9,
+                ],
+            ),
+            (
+                "xterm, dark",
+                0x000000,
+                0xe5e5e5,
+                [
+                    0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5,
+                    0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
+                ],
+            ),
+            (
+                "xterm, light",
+                0xffffff,
+                0x000000,
+                [
+                    0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5,
+                    0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff,
+                ],
+            ),
+            (
+                "Solarized Light",
+                0xfdf6e3,
+                0x657b83,
+                [
+                    0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
+                    0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3,
+                ],
+            ),
+        ]
+        .into_iter()
+        .map(|(name, background, foreground, palette)| {
+            (
+                name,
+                Color::from_u32(background),
+                Color::from_u32(foreground),
+                palette.map(Color::from_u32),
+            )
+        })
+        .collect()
     }
 
     /// The (background, foreground) pairs the derivation is swept over.
@@ -1356,11 +1375,8 @@ mod tests {
     /// The derivation is total: every pair, with or without a palette to take
     /// hues from, has to produce a theme that passes what the presets pass.
     ///
-    /// Each derived theme is renamed after the pair that produced it, which
-    /// does two things: a failure names the input, and the name stops matching
-    /// the exceptions `contrast_floor` grants three presets — a solved theme is
-    /// held to 4.5:1 everywhere, because unlike a palette it can always be
-    /// solved further.
+    /// Each derived theme is renamed after the pair that produced it, so a
+    /// failure names the input.
     #[test]
     fn every_derived_theme_holds_every_invariant() {
         let (vga, muted, monochrome) = (vga_palette(), muted_palette(), monochrome_palette());
@@ -1382,6 +1398,17 @@ mod tests {
                     check_hues_come_from_the_palette(&theme, palette, away_from(theme.background));
                 }
             }
+        }
+    }
+
+    /// The same, for terminals whose three parts come from one theme.
+    #[test]
+    fn desktop_terminals_solve_to_themes_that_hold_every_invariant() {
+        for (name, background, foreground, palette) in desktop_terminals() {
+            let mut theme = Theme::adaptive(background, foreground, Some(&palette));
+            theme.name = name;
+            check_every_invariant(&theme);
+            assert_eq!(theme.background, background, "{name}");
         }
     }
 
@@ -1427,8 +1454,8 @@ mod tests {
                 "Solarized Light",
                 (Color::Rgb(253, 246, 227), Color::Rgb(101, 123, 131)),
                 (
-                    Color::Rgb(45, 55, 59),
-                    Color::Rgb(66, 74, 76),
+                    Color::Rgb(49, 60, 64),
+                    Color::Rgb(69, 79, 80),
                     Color::Rgb(253, 246, 227),
                     Color::Rgb(249, 242, 224),
                     Color::Rgb(230, 224, 207),
@@ -1440,26 +1467,26 @@ mod tests {
                 "Tokyo Night",
                 (Color::Rgb(26, 27, 38), Color::Rgb(192, 202, 245)),
                 (
-                    Color::Rgb(208, 216, 248),
-                    Color::Rgb(190, 197, 227),
+                    Color::Rgb(192, 202, 245),
+                    Color::Rgb(165, 174, 212),
                     Color::Rgb(26, 27, 38),
                     Color::Rgb(29, 30, 40),
                     Color::Rgb(42, 43, 53),
                     Color::Rgb(232, 232, 233),
-                    Color::Rgb(102, 102, 110),
+                    Color::Rgb(104, 105, 112),
                 ),
             ),
             (
                 "Gruvbox Light",
                 (Color::Rgb(251, 241, 199), Color::Rgb(60, 56, 54)),
                 (
-                    Color::Rgb(53, 50, 48),
-                    Color::Rgb(73, 69, 63),
+                    Color::Rgb(59, 55, 53),
+                    Color::Rgb(78, 74, 68),
                     Color::Rgb(251, 241, 199),
                     Color::Rgb(247, 237, 196),
                     Color::Rgb(228, 219, 181),
                     Color::Rgb(25, 24, 20),
-                    Color::Rgb(143, 137, 113),
+                    Color::Rgb(141, 135, 111),
                 ),
             ),
             (
@@ -1467,12 +1494,12 @@ mod tests {
                 (Color::Rgb(255, 255, 255), Color::Rgb(0, 0, 0)),
                 (
                     Color::Rgb(0, 0, 0),
-                    Color::Rgb(77, 77, 77),
+                    Color::Rgb(82, 82, 82),
                     Color::Rgb(255, 255, 255),
                     Color::Rgb(251, 251, 251),
                     Color::Rgb(232, 232, 232),
                     Color::Rgb(26, 26, 26),
-                    Color::Rgb(148, 148, 148),
+                    Color::Rgb(145, 145, 145),
                 ),
             ),
             (
@@ -1480,12 +1507,12 @@ mod tests {
                 (Color::Rgb(10, 10, 10), Color::Rgb(250, 250, 250)),
                 (
                     Color::Rgb(250, 250, 250),
-                    Color::Rgb(185, 185, 185),
+                    Color::Rgb(164, 164, 164),
                     Color::Rgb(10, 10, 10),
                     Color::Rgb(15, 15, 15),
                     Color::Rgb(32, 32, 32),
                     Color::Rgb(231, 231, 231),
-                    Color::Rgb(93, 93, 93),
+                    Color::Rgb(96, 96, 96),
                 ),
             ),
             (
@@ -1495,13 +1522,13 @@ mod tests {
                 "amber on mid-ramp blue",
                 (Color::Rgb(0, 64, 255), Color::Rgb(255, 191, 0)),
                 (
-                    Color::Rgb(255, 254, 252),
-                    Color::Rgb(230, 233, 245),
-                    Color::Rgb(0, 45, 181),
-                    Color::Rgb(4, 49, 182),
-                    Color::Rgb(23, 64, 188),
+                    Color::Rgb(255, 254, 250),
+                    Color::Rgb(222, 227, 241),
+                    Color::Rgb(0, 46, 184),
+                    Color::Rgb(4, 50, 185),
+                    Color::Rgb(23, 65, 190),
                     Color::Rgb(230, 234, 248),
-                    Color::Rgb(112, 137, 214),
+                    Color::Rgb(117, 142, 217),
                 ),
             ),
         ] {
@@ -1522,8 +1549,6 @@ mod tests {
 
     /// [`best_label`] satisfices: the first candidate that clears
     /// [`TEXT_FLOOR`] is the answer, even when a later one measures higher.
-    /// Pressing the fill toward itself flattens the trajectory, so the only
-    /// thing under test is the order.
     #[test]
     fn a_label_is_the_first_candidate_that_clears() {
         let fill = Color::Rgb(255, 255, 255);
@@ -1532,34 +1557,10 @@ mod tests {
         assert!(contrast(preferred, fill) >= TEXT_FLOOR);
         assert!(contrast(starker, fill) > contrast(preferred, fill));
 
-        let label = best_label(fill, fill, &[preferred, starker]);
+        let label = best_label(fill, &[preferred, starker]);
         assert_eq!(
             label, preferred,
             "the starker candidate was taken over one that already cleared"
-        );
-    }
-
-    /// A label's worst moment is not always at rest: Solarized Dark's screen
-    /// color, used as a label on the seed red, clears [`TEXT_FLOOR`] on the
-    /// resting fill and fails on the fills the button moves to. A label chosen
-    /// at rest would lose contrast exactly when the button is being used.
-    #[test]
-    fn a_label_is_scored_across_the_fill_it_will_move_to() {
-        let fill = Color::Rgb(255, 100, 103);
-        let background = Color::Rgb(0, 43, 54);
-        let pressed = nearest_to(background);
-        assert!(contrast(background, fill) >= TEXT_FLOOR);
-
-        let states = fill_states(fill, pressed);
-        let worst = worst_contrast(background, &states);
-        assert!(
-            worst < TEXT_FLOOR,
-            "at rest is the worst moment: {worst:.3}"
-        );
-        assert_ne!(
-            best_label(fill, pressed, &[background]),
-            background,
-            "a label was taken that only holds while the button is at rest"
         );
     }
 
@@ -1654,24 +1655,12 @@ mod tests {
         }
     }
 
-    /// The floor a pair must clear: WCAG 2.1 normal text (1.4.3), except for
-    /// Solarized, Nord, and Gruvbox, whose palettes take a documented exception
-    /// where they cannot serve a pair — keyed by pair-name prefix, so name new
-    /// pairs with that in mind.
-    fn contrast_floor(theme: &Theme, pair: &str) -> f64 {
-        match theme.name {
-            "Nord" | "Gruvbox" if pair.starts_with("destructive button") => 3.5,
-            "Solarized" => 3.4,
-            _ => TEXT_FLOOR,
-        }
-    }
-
     /// Every foreground-on-fill pair a themed component paints as text, named by
     /// what a reader would call it — including the fills the components derive
     /// for focus and hover, which is where a label's contrast is spent, and
     /// which are taken from the real style constructors rather than recomputed.
     ///
-    /// Disabled pairs are checked by `preset_disabled_wells_read_as_disabled`.
+    /// Disabled pairs are checked by `check_disabled`.
     /// WCAG 1.4.3 exempts inactive components, and a disabled control that met
     /// the text floor would not look disabled.
     fn text_pairs(theme: &Theme) -> Vec<(String, Color, Color)> {
@@ -1781,6 +1770,17 @@ mod tests {
                 style.selected_focused_background,
             ),
         ];
+        // An invalid field keeps its error color whatever its interaction.
+        let error = InputStyle::from_theme(theme).invalid_foreground;
+        for (rung, fill) in &well_ladder(theme)[..3] {
+            pairs.push((format!("error text on {rung}"), error, *fill));
+        }
+        let menu = MenuStyle::from_theme(theme);
+        pairs.push((
+            "destructive menu item".to_owned(),
+            menu.destructive,
+            menu.panel_background,
+        ));
         // Ordinary and selected rows both keep whichever backdrop the list
         // has, so each of the first three rungs carries two row colors.
         for (rung, fill) in &well_ladder(theme)[..3] {
@@ -1896,12 +1896,12 @@ mod tests {
         accents
     }
 
-    /// A fill that is also a severity color has to stay on the page in every
-    /// state, not just at rest.
+    /// A fill that is also a severity color has to stay on the page while
+    /// focused, not just at rest.
     ///
-    /// Focus and hover walk a fill toward the screen's own end, and on a light
-    /// theme that is where the page already is — so a resting state that passes
-    /// says nothing about the hovered one.
+    /// Focus walks a fill toward the screen's own end, and on a light theme
+    /// that is where the page already is — so a resting state that passes says
+    /// nothing about the focused one. A hovered control has the pointer on it.
     ///
     /// Nord and Solarized are excused for the same reason they are excused
     /// elsewhere: their one red is mid-luminance and already misses at rest, so
@@ -1915,7 +1915,6 @@ mod tests {
         for (state, fill) in [
             ("at rest", button.background),
             ("focused", button.focused_background),
-            ("hovered", button.hovered_background),
         ] {
             let ratio = contrast(fill, surface);
             assert!(
@@ -1975,15 +1974,20 @@ mod tests {
 
     /// A control's three fills, checked for size *and* direction.
     ///
-    /// Size alone leaves the direction unpinned. Direction is the sign of two
-    /// successive luminance steps agreeing: whichever way a theme's polarity
-    /// sends a fill, it has to keep going that way.
+    /// The sizes are a window: a step below it goes unnoticed, and one above it
+    /// makes a control in this theme behave unlike the same control in another.
+    /// Direction is the sign of two successive luminance steps agreeing:
+    /// whichever way a theme's polarity sends a fill, it has to keep going that
+    /// way.
     fn check_three_fills(theme: &Theme, role: &str, rest: Color, focused: Color, hovered: Color) {
-        for (step, from, to) in [("focus", rest, focused), ("hover", focused, hovered)] {
-            let ratio = contrast(from, to);
+        for (state, fill, target) in [
+            ("focused", focused, FOCUS_STEP),
+            ("hovered", hovered, HOVER_STEP),
+        ] {
+            let ratio = contrast(rest, fill);
             assert!(
-                ratio >= VISIBLE_STEP,
-                "{} {role}: the {step} step is {ratio:.3}:1, an invisible change",
+                (target..target + 0.1).contains(&ratio),
+                "{} {role}: {state} is {ratio:.3}:1 from rest, not {target}:1",
                 theme.name
             );
         }
@@ -2013,6 +2017,38 @@ mod tests {
                 button.focused_background,
                 button.hovered_background,
             );
+        }
+        // Without a fill to compare at rest, a raised control is compared with
+        // the quiet fill it raises to, and has to show on what is behind it.
+        let ghost = ButtonStyle::from_theme(theme, ButtonVariant::Ghost);
+        let outline = ButtonStyle::from_theme(theme, ButtonVariant::Outline);
+        let checkbox = CheckboxStyle::from_theme(theme);
+        for (role, focused, hovered) in [
+            (
+                "ghost button",
+                ghost.focused_background,
+                ghost.hovered_background,
+            ),
+            (
+                "outline button",
+                outline.focused_background,
+                outline.hovered_background,
+            ),
+            (
+                "checkbox",
+                checkbox.focused_background,
+                checkbox.hovered_background,
+            ),
+        ] {
+            check_three_fills(theme, role, theme.secondary, focused, hovered);
+            for (layer, behind) in [("background", theme.background), ("surface", theme.surface)] {
+                let ratio = contrast(focused, behind);
+                assert!(
+                    ratio >= FOCUS_STEP,
+                    "{} {role}: focused is {ratio:.3}:1 on the {layer}",
+                    theme.name
+                );
+            }
         }
         let tabs = TabsStyle::from_theme(theme);
         check_three_fills(
@@ -2482,38 +2518,112 @@ mod tests {
         }
     }
 
-    /// A disabled well has to look disabled, which needs both halves to move: a
-    /// fill alone reads as "unfocused", and text alone leaves a well that still
-    /// invites a click. Both dim toward the background, and the floors here are
-    /// the same 1.05:1 step the ladder uses — enough to see.
+    /// A disabled control has to look disabled, still be there, and still be
+    /// read, on the screen and inside a dialog.
     ///
-    /// The pair they form is held to 2:1 rather than the text floor. Disabled
-    /// text is exempt from WCAG 1.4.3 and is supposed to recede; what it may
-    /// not do is disappear.
-    fn check_disabled_wells(theme: &Theme) {
-        let style = ListStyle::from_theme(theme);
-        for (half, enabled, disabled) in [
-            ("fill", style.background, style.disabled_background),
-            ("text", style.foreground, style.disabled_foreground),
+    /// Looking disabled needs both halves to move: a fill alone reads as
+    /// "unfocused", and text alone leaves a well that still invites a click. The
+    /// room between a field and the surface is small and the fill has to show
+    /// against both, so each side gets about half of it. Disabled text is exempt
+    /// from WCAG 1.4.3 and is supposed to recede, below enabled muted text; what
+    /// it may not do is become hard to make out.
+    fn check_disabled(theme: &Theme) {
+        const HALF_A_WELL: f64 = 1.03;
+        let list = ListStyle::from_theme(theme);
+        for (beside, other) in [
+            ("an enabled well", list.background),
+            ("the surface", theme.surface),
+            ("the background", theme.background),
         ] {
-            let ratio = contrast(enabled, disabled);
+            let ratio = contrast(list.disabled_background, other);
             assert!(
-                ratio >= VISIBLE_STEP,
-                "{}: the disabled {half} is {ratio:.3}:1 from the enabled one, no change",
-                theme.name
-            );
-            assert!(
-                contrast(disabled, theme.background) < contrast(enabled, theme.background),
-                "{}: the disabled {half} moved away from the background, not toward it",
+                ratio >= HALF_A_WELL,
+                "{}: a disabled well is {ratio:.3}:1 from {beside}",
                 theme.name
             );
         }
-        let legibility = contrast(style.disabled_foreground, style.disabled_background);
+        let recedes = contrast(list.foreground, list.disabled_foreground);
         assert!(
-            legibility >= DISABLED_LEGIBILITY,
-            "{}: disabled rows are {legibility:.2}:1, past receding into gone",
+            recedes >= MUTED_STEP,
+            "{}: disabled text is {recedes:.2}:1 from enabled muted text",
             theme.name
         );
+
+        let default = ButtonStyle::from_theme(theme, ButtonVariant::Default);
+        let destructive = ButtonStyle::from_theme(theme, ButtonVariant::Destructive);
+        let tabs = TabsStyle::from_theme(theme);
+        for (text, foreground, background) in [
+            (
+                "text in a well",
+                list.disabled_foreground,
+                list.disabled_background,
+            ),
+            (
+                "text on the surface",
+                list.disabled_foreground,
+                theme.surface,
+            ),
+            (
+                "text on the background",
+                list.disabled_foreground,
+                theme.background,
+            ),
+            (
+                "default button",
+                default.disabled_foreground,
+                default.disabled_background,
+            ),
+            (
+                "destructive button",
+                destructive.disabled_foreground,
+                destructive.disabled_background,
+            ),
+            (
+                "selected tab",
+                tabs.selected_disabled_foreground,
+                tabs.selected_disabled_background,
+            ),
+        ] {
+            let ratio = contrast(foreground, background);
+            assert!(
+                ratio >= DISABLED_FLOOR,
+                "{}: disabled {text} is {ratio:.2}:1, below {DISABLED_FLOOR}:1",
+                theme.name
+            );
+        }
+        for (control, enabled, disabled) in [
+            (
+                "default button",
+                default.background,
+                default.disabled_background,
+            ),
+            (
+                "destructive button",
+                destructive.background,
+                destructive.disabled_background,
+            ),
+        ] {
+            assert!(
+                contrast(disabled, theme.surface) < contrast(enabled, theme.surface),
+                "{}: a disabled {control} is louder than an enabled one",
+                theme.name
+            );
+        }
+    }
+
+    /// A marker is a graphic, and it is what says a row is selected, so it holds
+    /// the line floor on every fill it is painted on. On the cursor row it takes
+    /// the color of the row's text, which is measured as text.
+    fn check_selected_markers(theme: &Theme) {
+        let marker = ListStyle::from_theme(theme).selected_marker;
+        for (rung, fill) in &well_ladder(theme)[..3] {
+            let ratio = contrast(marker, *fill);
+            assert!(
+                ratio >= LINE_FLOOR,
+                "{}: a selected marker is {ratio:.2}:1 on {rung}",
+                theme.name
+            );
+        }
     }
 
     /// A fill one tone off still reads as a fill; text one tone off is hard to
@@ -2521,47 +2631,111 @@ mod tests {
     /// the background.
     fn check_text(theme: &Theme) {
         for (pair, foreground, background) in text_pairs(theme) {
-            let floor = contrast_floor(theme, &pair);
             let ratio = contrast(foreground, background);
             assert!(
-                ratio >= floor,
-                "{}: {pair} is {ratio:.2}:1, below the {floor}:1 floor",
+                ratio >= TEXT_FLOOR,
+                "{}: {pair} is {ratio:.2}:1, below the {TEXT_FLOOR}:1 floor",
                 theme.name
             );
         }
     }
 
-    /// Without a theme the terminal's palette is unknown, so ordinary text on
-    /// the terminal's own background has to be the terminal's own text: white
-    /// vanishes on a light terminal and black on a dark one. On a fixed fill
-    /// it has to be a fixed color, for the same reason.
+    /// Without a theme the terminal's palette is unknown, so text on the
+    /// terminal's own background has to be the terminal's own text: white
+    /// vanishes on a light terminal and black on a dark one.
     #[test]
-    fn fallback_text_reads_on_a_light_and_a_dark_terminal() {
+    fn fallback_text_off_a_fill_is_the_terminals_own() {
         let button = ButtonStyle::fallback();
-        let checkbox = CheckboxStyle::fallback();
         let cycle = CycleStyle::fallback();
         let list = ListStyle::fallback();
         let palette = CommandPaletteStyle::fallback();
-        let tree = TreeStyle::fallback();
         let menu = MenuStyle::fallback();
         let select = SelectStyle::fallback();
-        let tabs = TabsStyle::fallback();
-        let toast = ToasterStyle::fallback();
+        let table = TableStyle::fallback();
         let tooltip = TooltipStyle::fallback();
         for (text, foreground, background) in [
             ("button", button.foreground, button.background),
+            (
+                "checkbox",
+                CheckboxStyle::fallback().foreground,
+                Color::Reset,
+            ),
+            ("cycle", cycle.foreground, cycle.background),
+            ("list", list.foreground, list.background),
+            ("table", table.foreground, table.background),
+            ("prompt", palette.foreground, palette.background),
+            ("command", palette.muted_foreground, palette.background),
+            (
+                "menu trigger",
+                menu.trigger_foreground,
+                menu.trigger_background,
+            ),
+            ("menu item", menu.option_foreground, menu.panel_background),
+            (
+                "select value",
+                select.value_foreground,
+                select.trigger_background,
+            ),
+            (
+                "selected option",
+                select.selected_foreground,
+                select.panel_background,
+            ),
+            ("tooltip", tooltip.foreground, tooltip.background),
+        ] {
+            assert_eq!(
+                (foreground, background),
+                (Color::Reset, Color::Reset),
+                "{text} vanishes on some terminal"
+            );
+        }
+    }
+
+    /// Text on a fallback fill, measured in the colors real terminals paint.
+    ///
+    /// The floor is under [`LINE_FLOOR`] because the palette is the user's: a
+    /// light theme's cyan against its own background is what it is. What the
+    /// floor rules out is a pair no terminal gets right, such as anything on
+    /// blue, and one that is a color on itself where bright colors are not.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "a table of pairs, checked one way")]
+    fn fallback_fills_carry_their_text_and_differ_on_real_terminals() {
+        const FLOOR: f64 = 2.5;
+        let button = ButtonStyle::fallback();
+        let chart = BarChartStyle::fallback();
+        let checkbox = CheckboxStyle::fallback();
+        let cycle = CycleStyle::fallback();
+        let input = InputStyle::fallback();
+        let list = ListStyle::fallback();
+        let menu = MenuStyle::fallback();
+        let palette = CommandPaletteStyle::fallback();
+        let select = SelectStyle::fallback();
+        let table = TableStyle::fallback();
+        let tabs = TabsStyle::fallback();
+        let textarea = TextAreaStyle::fallback();
+        let toast = ToasterStyle::fallback();
+        let tree = TreeStyle::fallback();
+        let filled = [
             (
                 "focused button",
                 button.focused_foreground,
                 button.focused_background,
             ),
-            ("checkbox", checkbox.foreground, Color::Reset),
+            (
+                "hovered button",
+                button.hovered_foreground,
+                button.hovered_background,
+            ),
             (
                 "focused checkbox",
                 checkbox.focused_foreground,
                 checkbox.focused_background,
             ),
-            ("cycle", cycle.foreground, cycle.background),
+            (
+                "hovered checkbox",
+                checkbox.hovered_foreground,
+                checkbox.hovered_background,
+            ),
             (
                 "focused cycle",
                 cycle.focused_foreground,
@@ -2573,9 +2747,14 @@ mod tests {
                 cycle.hovered_background,
             ),
             (
-                "menu trigger",
-                menu.trigger_foreground,
-                menu.trigger_background,
+                "input selection",
+                input.selection_foreground,
+                input.selection_background,
+            ),
+            (
+                "text area selection",
+                textarea.selection_foreground,
+                textarea.selection_background,
             ),
             (
                 "list cursor row",
@@ -2587,28 +2766,68 @@ mod tests {
                 tree.focused_foreground,
                 tree.focused_row_background,
             ),
-            ("command", palette.muted_foreground, palette.background),
-            // The chevron once shared its color with the hover fill.
+            (
+                "highlighted command",
+                palette.focused_row_foreground,
+                palette.focused_row_background,
+            ),
+            (
+                "focused menu trigger",
+                menu.active_trigger_foreground,
+                menu.focused_trigger_background,
+            ),
             (
                 "hovered menu trigger",
-                menu.trigger_foreground,
+                menu.active_trigger_foreground,
                 menu.hovered_trigger_background,
             ),
             (
-                "select value",
-                select.value_foreground,
-                select.trigger_background,
+                "hovered menu indicator",
+                menu.active_indicator,
+                menu.hovered_trigger_background,
+            ),
+            (
+                "open menu item",
+                menu.focused_option_foreground,
+                menu.open_option_background,
+            ),
+            (
+                "focused select value",
+                select.active_value_foreground,
+                select.focused_trigger_background,
             ),
             (
                 "hovered select value",
-                select.value_foreground,
+                select.active_value_foreground,
                 select.hovered_trigger_background,
             ),
             (
-                "selected option",
-                select.selected_foreground,
-                select.panel_background,
+                "focused placeholder",
+                select.active_placeholder_foreground,
+                select.focused_trigger_background,
             ),
+            (
+                "focused invalid select",
+                select.active_invalid_foreground,
+                select.focused_trigger_background,
+            ),
+            (
+                "table cursor row",
+                table.focused_foreground,
+                table.focused_row_background,
+            ),
+            (
+                "selected table cursor row",
+                table.selected_focused_foreground,
+                table.selected_focused_background,
+            ),
+            (
+                "hovered heading",
+                table.hovered_header_foreground,
+                table.hovered_header_background,
+            ),
+            ("value on a bar", chart.value_foreground, chart.bar),
+            ("tab", tabs.foreground, tabs.background),
             (
                 "focused tab",
                 tabs.focused_foreground,
@@ -2619,17 +2838,80 @@ mod tests {
                 tabs.hovered_foreground,
                 tabs.hovered_background,
             ),
+            (
+                "selected tab",
+                tabs.selected_foreground,
+                tabs.selected_background,
+            ),
             ("toast", toast.foreground, toast.background),
-            ("tooltip", tooltip.foreground, tooltip.background),
-        ] {
-            if background == Color::Reset {
-                assert_eq!(foreground, Color::Reset, "{text} vanishes on some terminal");
-            } else {
-                // Named colors measure as their VGA approximation, so this
-                // floor is the looser one.
+            ("toast body", toast.muted_foreground, toast.background),
+        ];
+        for (terminal, background, foreground, palette) in desktop_terminals() {
+            let painted = |color: Color, reset: Color| match color {
+                Color::Reset => reset,
+                named => {
+                    let slot = vga_palette().iter().position(|entry| *entry == named);
+                    palette[slot.expect("a fallback style uses named colors")]
+                }
+            };
+            for (text, ink, fill) in filled {
+                let ratio = contrast(painted(ink, foreground), painted(fill, background));
                 assert!(
-                    contrast(foreground, background) >= LINE_FLOOR,
-                    "{text}: {foreground:?} on {background:?}"
+                    ratio >= FLOOR,
+                    "{terminal}: {text} is {ink:?} on {fill:?}, {ratio:.2}:1"
+                );
+            }
+            for (control, states) in [
+                (
+                    "button",
+                    vec![
+                        button.background,
+                        button.focused_background,
+                        button.hovered_background,
+                    ],
+                ),
+                (
+                    "select",
+                    vec![
+                        select.trigger_background,
+                        select.focused_trigger_background,
+                        select.hovered_trigger_background,
+                    ],
+                ),
+                (
+                    "menu",
+                    vec![
+                        menu.trigger_background,
+                        menu.focused_trigger_background,
+                        menu.hovered_trigger_background,
+                    ],
+                ),
+                (
+                    "tab",
+                    vec![
+                        tabs.background,
+                        tabs.focused_background,
+                        tabs.hovered_background,
+                        tabs.selected_background,
+                    ],
+                ),
+                (
+                    "table row",
+                    vec![
+                        table.background,
+                        table.focused_row_background,
+                        table.selected_focused_background,
+                    ],
+                ),
+            ] {
+                let fills: std::collections::HashSet<_> = states
+                    .iter()
+                    .map(|fill| painted(*fill, background))
+                    .collect();
+                assert_eq!(
+                    fills.len(),
+                    states.len(),
+                    "{terminal}: two states of a {control} paint alike: {states:?}"
                 );
             }
         }
@@ -2648,7 +2930,7 @@ mod tests {
         assert!(matches!(theme.surface, Color::Rgb(_, _, _)));
         assert!(matches!(theme.field, Color::Rgb(_, _, _)));
         assert_ne!(
-            dim(theme.field, away_from(theme.background), FIELD_FOCUS_SHIFT),
+            step(theme.field, away_from(theme.background), FIELD_FOCUS_STEP),
             theme.field
         );
         assert_ne!(
@@ -2676,7 +2958,7 @@ mod tests {
         let theme = Theme::terminal();
 
         let pressed = nearest_to(theme.background);
-        for color in [theme.primary, dim(theme.primary, pressed, FOCUS_SHIFT)] {
+        for color in [theme.primary, step(theme.primary, pressed, FOCUS_STEP)] {
             let (r, g, b) = resolve_rgb(color).expect("the terminal primary resolves to channels");
             assert!(
                 r == g && g == b,
@@ -2692,42 +2974,38 @@ mod tests {
 
     /// `destructive` keeps a hue in this preset: the hue *is* the role, and a
     /// red button is red on every palette. Its derived fills resolve through
-    /// the VGA table before they darken, so focus lands on a fixed `#f00000`
-    /// and hover on `#e00000` whatever red the terminal paints at rest.
-    ///
-    /// What can still be checked is which side of that red the label sits on.
-    /// Black holds 4.17:1 at its worst against the approximation and white
-    /// 3.998:1, while the same label on `Color::Red` — the terminal's *dark*
-    /// red — collapses to 1.70:1. The floor is 4:1 rather than 4.5:1 because
-    /// the table is a stand-in for a palette this preset cannot read: it says
-    /// the choice is the right side of the red, not that any user's terminal
-    /// meets a ratio. The margin it turns on is thousandths, so the failure
-    /// prints thousandths.
+    /// the VGA table before they darken, so they land on fixed reds whatever red
+    /// the terminal paints at rest. A label on a fixed fill has to be fixed too:
+    /// the terminal's own black is its background, and light on a light theme.
     #[test]
-    fn terminal_destructive_label_is_on_the_readable_side_of_its_red() {
+    fn terminal_button_labels_are_as_fixed_as_the_fills_under_them() {
         let theme = Theme::terminal();
-        let button = ButtonStyle::from_theme(&theme, ButtonVariant::Destructive);
-
-        for (state, fill) in [
-            ("at rest", button.background),
-            ("focused", button.focused_background),
-            ("hovered", button.hovered_background),
+        for variant in [
+            ButtonVariant::Default,
+            ButtonVariant::Secondary,
+            ButtonVariant::Destructive,
+            ButtonVariant::Ghost,
         ] {
-            let (label, fill) = (resolved(theme.destructive_foreground), resolved(fill));
-            let ratio = contrast(label, fill);
-            assert!(
-                ratio >= 4.0,
-                "the terminal destructive label is {ratio:.3}:1 {state}, below the 4:1 the \
-                 fallback table can promise"
-            );
+            let button = ButtonStyle::from_theme(&theme, variant);
+            for (state, label, fill) in [
+                (
+                    "focused",
+                    button.focused_foreground,
+                    button.focused_background,
+                ),
+                (
+                    "hovered",
+                    button.hovered_foreground,
+                    button.hovered_background,
+                ),
+            ] {
+                assert!(
+                    matches!((label, fill), (Color::Rgb(..), Color::Rgb(..))),
+                    "{variant:?} {state}: {label:?} on {fill:?}"
+                );
+                let ratio = contrast(label, fill);
+                assert!(ratio >= TEXT_FLOOR, "{variant:?} {state}: {ratio:.2}:1");
+            }
         }
-    }
-
-    /// A named color as the channels the crate would derive from it. Named
-    /// colors are the terminal preset's whole point, and they are exactly what
-    /// [`luminance`] cannot read.
-    fn resolved(color: Color) -> Color {
-        let (r, g, b) = resolve_rgb(color).expect("a named or rgb color resolves to channels");
-        Color::Rgb(r, g, b)
     }
 }

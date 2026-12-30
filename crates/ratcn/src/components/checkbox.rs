@@ -29,7 +29,7 @@ use ratatui::{
 
 use crate::{
     Theme,
-    color::{DISABLED_DIM, blendable, dim, ghost_fills},
+    color::{FIELD_HOVER_STEP, TEXT_FLOOR, away_from, disabled_well, readable, state_colors, step},
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, KeyEvent, MeasuredComponent,
         MouseButton, MouseKind, PaintCtx, PointerShape, ScopeOptions,
@@ -51,8 +51,8 @@ const DEFAULT_MARKERS: MarkerGlyphs<'static> = MarkerGlyphs::checkbox();
 /// all on nothing — the surface shows through. Hover and focus lay their
 /// background over the row, the way a small ghost button raises, each with its
 /// own label color the way [`ButtonStyle`](crate::ButtonStyle) carries one per
-/// state; the markers keep their colors on the fills, the way a list's markers
-/// do on its cursor row. Invalid recolors the label and marker at rest; on a
+/// state; the marker takes the label's color on the fills, the way a list's
+/// marker does on its cursor row. Invalid recolors the label and marker at rest; on a
 /// fill they read as on any other checkbox, since no red reads on every fill,
 /// as on a [`MenuStyle`](crate::MenuStyle)'s destructive row. Disabled dims
 /// everything and wins over all of them.
@@ -81,8 +81,7 @@ pub struct CheckboxStyle {
 impl CheckboxStyle {
     /// The no-theme starting point: plain ANSI colors that render on any
     /// terminal. The fills and the label colors under them are the ghost
-    /// button's; the marker colors are the list's, chosen to read on the fills
-    /// as well as at rest.
+    /// button's; the marker colors are the list's.
     #[must_use]
     pub const fn fallback() -> Self {
         Self {
@@ -90,30 +89,36 @@ impl CheckboxStyle {
             focused_foreground: Color::Black,
             focused_background: Color::Cyan,
             hovered_foreground: Color::Black,
-            hovered_background: Color::LightCyan,
+            hovered_background: Color::Gray,
             disabled_foreground: Color::DarkGray,
             invalid_foreground: Color::Red,
-            checked_marker: Color::LightGreen,
+            checked_marker: Color::Green,
             unchecked_marker: Color::DarkGray,
         }
     }
 
     /// Colors derived from a theme: the ghost button's raised fills with the
-    /// label keeping the theme's foreground on them, and the theme's primary
-    /// marking the checked box.
+    /// theme's foreground on them, and the theme's primary marking the checked
+    /// box.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let backdrop = blendable(theme.background, theme.surface);
-        let (focused_background, hovered_background) =
-            ghost_fills(theme.secondary, theme.background);
+        let (disabled_foreground, _) =
+            disabled_well(theme.muted_foreground, theme.field, theme.surface);
+        let raised = away_from(theme.background);
+        let [focused, hovered] = state_colors(theme.foreground, theme.secondary, raised);
         Self {
             foreground: theme.foreground,
-            focused_foreground: theme.foreground,
-            focused_background,
-            hovered_foreground: theme.foreground,
-            hovered_background,
-            disabled_foreground: dim(theme.muted_foreground, backdrop, DISABLED_DIM),
-            invalid_foreground: theme.destructive,
+            focused_foreground: focused.0,
+            focused_background: focused.1,
+            hovered_foreground: hovered.0,
+            hovered_background: hovered.1,
+            disabled_foreground,
+            // An error is one color on a form, so this is the input's.
+            invalid_foreground: readable(
+                theme.destructive,
+                step(theme.field, raised, FIELD_HOVER_STEP),
+                TEXT_FLOOR,
+            ),
             checked_marker: theme.primary,
             unchecked_marker: theme.muted_foreground,
         }
@@ -148,6 +153,10 @@ impl CheckboxStyle {
         };
         let marker = if disabled {
             self.disabled_foreground
+        } else if hovered || focused {
+            // Neither marker color is sure to show on the raised fill, and the
+            // label's is.
+            foreground
         } else if invalid {
             self.invalid_foreground
         } else if checked {
@@ -975,9 +984,11 @@ mod tests {
 
         let red = style.invalid_foreground;
         assert_eq!(paint(widget()), (red, red));
-        let on_fill = (style.checked_marker, style.focused_foreground);
-        assert_eq!(paint(widget().focused(true)), on_fill);
-        assert_eq!(paint(widget().hovered(true)), on_fill);
+        // On a fill the marker takes the label's color, which is sure to show.
+        let focused = style.focused_foreground;
+        assert_eq!(paint(widget().focused(true)), (focused, focused));
+        let hovered = style.hovered_foreground;
+        assert_eq!(paint(widget().hovered(true)), (hovered, hovered));
         let dimmed = style.disabled_foreground;
         assert_eq!(paint(widget().disabled(true)), (dimmed, dimmed));
     }

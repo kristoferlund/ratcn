@@ -30,11 +30,39 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   ignoring it.
 - Disabled controls share one look. A disabled Checkbox, Cycle, Input, TextArea,
   unselected tab, and secondary, outline or ghost Button dims like a disabled
-  List, so a filled Input no longer looks like an empty one. Default and
-  destructive buttons and the selected tab look as before.
+  List, so a filled Input no longer looks like an empty one.
 - Dialog, CommandPalette and toasts have rounded borders by default, like the
   Select, Menu and Tooltip that already float above the content. Set
   `border_style` to `BorderStyle::Single` for the old look.
+- **Breaking:** `ratcn::color` expresses states as contrast ratios. `FOCUS_STEP`,
+  `HOVER_STEP`, `FIELD_FOCUS_STEP`, `FIELD_HOVER_STEP` and `ROW_FOCUS_STEP`
+  replace the `*_SHIFT` percentages: write `step(color, toward, FOCUS_STEP)` for
+  `dim(color, toward, FOCUS_SHIFT)`. `state_colors` replaces `ghost_fills`.
+- **Breaking:** `SelectStyle` has new `active_value_foreground`,
+  `active_placeholder_foreground` and `active_invalid_foreground` fields,
+  `MenuStyle` new `active_trigger_foreground` and `active_indicator` fields, and
+  `CommandPaletteStyle` a new `focused_row_foreground`.
+- Focus and hover are easier to see. Buttons, tabs, fields and cursor rows move
+  by the same contrast in every theme, light and adaptive ones included, where a
+  red button on a light terminal used to barely change. Their labels stay at
+  4.5:1 or more on the moved fill.
+- An outline Button fills on focus and hover, so a `Small` one, which has no
+  room for its border, no longer looks the same in every state.
+- Disabled controls show inside a Dialog, where their fill used to be the
+  dialog's own color, and disabled text is at least 3:1. A disabled default or
+  destructive Button and selected tab are quieter than enabled controls.
+- Error text, destructive menu items and selection markers are at least as
+  readable as other text and markers. On a cursor row, or a focused or hovered
+  Checkbox, the marker takes the label's color.
+- The Nord, Solarized, Gruvbox, Tokyo Night and Default presets adjust the few
+  colors that were too faint, such as Solarized's white on blue. Every preset
+  that sets its own colors now holds WCAG AA text contrast in every state.
+- `Theme::adaptive` keeps body text and reds closer to the terminal's own, and
+  its borders are visible on a dialog.
+- Unthemed `fallback()` styles use cyan for focus and the cursor, gray for hover
+  and green for selected, with black text on all three. Nothing sits on blue, or
+  differs only by a bright color, since many terminals paint both alike. Select
+  and Menu triggers show focus and hover.
 
 ### Added
 
@@ -66,8 +94,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - More unthemed `fallback()` styles read on light and dark terminals. A focused
   Cycle was black on the terminal's own background, a Tooltip and the Select and
   Menu triggers were white on it, and a toast was the terminal's text on black.
-  Hovering a List, Tree, Table, CommandPalette, or a Select or Menu trigger no
-  longer fills it dark gray, which hid the gray marks on it. List and Tree cursor
+  Hovering a List, Tree, Table or CommandPalette no longer fills it dark gray,
+  which hid the gray marks on it. List and Tree cursor
   rows, resting commands, Menu hints and Progress labels read on both too.
 - A Menu that is short of room drops a checked item's hint rather than cut its
   label.
