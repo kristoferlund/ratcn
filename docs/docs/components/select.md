@@ -69,6 +69,23 @@ Esc, Tab, a click on the trigger, and a press outside the panel all close it
 through the `open` binding as `on_open_change(false)`, so one message handles
 every way of dismissing it. A press outside leaves the control underneath clickable.
 
+## Title and invalid
+
+`.title(...)` draws a border around the trigger with the title on it, as on an
+[Input](./input). The trigger then takes three rows instead of one, which
+`Select::height()` reports, and the open panel covers them.
+
+`.invalid(true)` paints the chosen value, the border, and the title in the
+theme's destructive color. It is a look and nothing more: what counts as invalid
+is your decision, made from the value you already own. The placeholder keeps its
+color, so give a `Select` that can be invalid while empty a title.
+
+```rust
+Select::new(items)
+    .title("Fruit")
+    .invalid(state.submitted && state.selected.is_none())
+```
+
 ## Disabled
 
 `ListItem::disabled(true)` dims one option and skips it for keys and clicks.
@@ -116,7 +133,8 @@ Select::new(items).style(|theme| {
 ```
 
 `SelectStyle::border_style` picks the line-drawing glyphs of the panel's border,
-`BorderStyle::Rounded` by default.
+`BorderStyle::Rounded` by default, and `trigger_border_style` those of a titled
+trigger's, `BorderStyle::Single` by default.
 
 `SelectStyle::fallback()` is the no-theme starting point: plain ANSI colors that
 render on any terminal.
