@@ -17,6 +17,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with, so clicks land on what shows. `PaintCtx::with_buffer` and `widget` pass
   that whole area rather than the visible part; to fit a layer to the frame,
   declare it inside `ctx.frame_area()`. One paint over 262,144 cells panics.
+- **Breaking:** `CheckboxStyle::checked_marker_color` and
+  `unchecked_marker_color` are now `checked_marker` and `unchecked_marker`, as
+  the marker colors of the other styles are named.
 
 ### Added
 
