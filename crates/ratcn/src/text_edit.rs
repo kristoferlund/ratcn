@@ -450,7 +450,8 @@ pub fn single_line_event(
     text: Rect,
     ctx: &mut EventCtx<'_>,
 ) -> EventResult<InputState> {
-    let mut next = editor.clone();
+    // Leave keys to single_line_key and skip cloning the editor on hover.
+    let mut next;
     match event {
         Event::Key(key) if !key.modifiers.ctrl || key.modifiers.alt => {
             return single_line_key(editor, *key);
@@ -467,6 +468,7 @@ pub fn single_line_event(
             // second Ctrl+C would no longer find one, and bubble.
             let mut copied = editor.clone();
             copied.copy();
+            next = editor.clone();
             next.set_yank_text(copied.yank_text());
             ctx.set_clipboard(next.yank_text());
         }
@@ -478,6 +480,7 @@ pub fn single_line_event(
             if !has_selection(editor) {
                 return EventResult::Ignored;
             }
+            next = editor.clone();
             next.cut();
             ctx.set_clipboard(next.yank_text());
         }
@@ -487,6 +490,7 @@ pub fn single_line_event(
             if pasted.is_empty() {
                 return EventResult::Ignored;
             }
+            next = editor.clone();
             next.insert_str(pasted);
         }
         Event::Mouse(mouse) => {
@@ -507,11 +511,13 @@ pub fn single_line_event(
                     return EventResult::Ignored;
                 }
                 MouseKind::Click(MouseButton::Left) if ctx.pointer_captured() => {
+                    next = editor.clone();
                     next.cancel_selection();
                     next.move_cursor(press(editor));
                 }
                 MouseKind::Drag(MouseButton::Left) if ctx.pointer_captured() => {
                     let DragAnchor(anchor) = *ctx.transient();
+                    next = editor.clone();
                     select_dragged(&mut next, anchor, cursor_at(editor, text, pointer));
                 }
                 _ => return EventResult::Ignored,

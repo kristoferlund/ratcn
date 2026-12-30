@@ -50,7 +50,7 @@ const EMPTY: &str = "No matching commands";
 /// A command, or a heading over the commands after it.
 #[derive(Debug, Clone)]
 pub struct CommandPaletteItem<T> {
-    value: Option<T>,
+    value: Option<Arc<T>>,
     label: String,
     hint: String,
     keywords: Vec<String>,
@@ -61,7 +61,7 @@ impl<T> CommandPaletteItem<T> {
     /// Use a unique value for each command.
     pub fn new(value: T, label: impl Into<String>) -> Self {
         Self {
-            value: Some(value),
+            value: Some(Arc::new(value)),
             label: label.into(),
             hint: String::new(),
             keywords: Vec::new(),
@@ -100,7 +100,7 @@ impl<T> CommandPaletteItem<T> {
         self
     }
     fn runnable(&self) -> Option<&T> {
-        self.value.as_ref().filter(|_| !self.disabled)
+        self.value.as_deref().filter(|_| !self.disabled)
     }
 }
 
@@ -623,7 +623,9 @@ pub struct CommandPalette<T, S, M> {
     filter: bool,
     // Mapping for the last declared result list. Fast keyboard edits instead
     // resolve matches from the live query, even before a second declaration.
-    visible: Vec<ListItem<usize>>,
+    // The wheel holds the highlighted command by key, even when an app
+    // replaces the results with a different set of the same length.
+    visible: Vec<ListItem<Option<Arc<T>>>>,
     declared_query: String,
     hits: Arc<[usize]>,
     // As in Input, a rendered editor knows its horizontal scroll offset.
@@ -645,6 +647,7 @@ impl<T, S, M> CommandPalette<T, S, M> {
         Self::from_shared(items.into_iter().collect())
     }
     /// Reuse a command list across frames.
+    #[must_use]
     pub fn from_shared(items: Arc<[CommandPaletteItem<T>]>) -> Self {
         Self {
             items,
@@ -765,7 +768,7 @@ impl<T, S, M> CommandPalette<T, S, M> {
     }
     fn item_at(&self, area: Rect, p: Position) -> Option<&CommandPaletteItem<T>> {
         let i = self.viewport.row_at(area, self.visible.len(), p.x, p.y)?;
-        Some(&self.items[*self.visible[i].value()])
+        Some(&self.items[self.hits[i]])
     }
     /// The painted editor while the app still holds the state it painted,
     /// since only it knows how far the prompt is scrolled.
@@ -788,7 +791,7 @@ fn lift<M>(edited: EventResult<InputState>, change: &dyn Fn(InputState) -> M) ->
     }
 }
 
-impl<T: PartialEq, S, M> CommandPalette<T, S, M> {
+impl<T: PartialEq + 'static, S, M> CommandPalette<T, S, M> {
     fn scroll_view(
         &mut self,
         dir: crate::runtime::ScrollDirection,
@@ -894,7 +897,11 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
         self.hits = matches(&self.items, &self.declared_query, self.filter).into();
         let value = self.focus.as_ref().and_then(|(read, _)| read(state));
         let current = cursor(&self.items, &self.hits, value.as_ref());
-        self.visible = self.hits.iter().map(|&i| ListItem::new(i, "")).collect();
+        self.visible = self
+            .hits
+            .iter()
+            .map(|&i| ListItem::new(self.items[i].value.clone(), ""))
+            .collect();
         let rows = parts(self.panel(ctx.area())).1;
         WheelHold::settle_in(ctx, &self.visible, current, None, &mut self.viewport, rows);
         let painted = self.viewport.painted_offset();
@@ -906,7 +913,7 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
             rows.height.into(),
         );
         if offset != painted {
-            ctx.transient::<WheelHold<usize>>()
+            ctx.transient::<WheelHold<Option<Arc<T>>>>()
                 .reveal(offset, &mut self.viewport);
         }
     }
@@ -955,6 +962,13 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
             .map(|editor| (query.version(), editor));
     }
     fn handle_event(&mut self, event: &Event, state: &S, ctx: &mut EventCtx<'_>) -> EventResult<M> {
+        // A press outside a live result cannot become a command click if
+        // the panel moves or the palette becomes active before release.
+        if matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Down(MouseButton::Left))
+        {
+            PressedItem::<T>::press(ctx, None);
+            ctx.transient::<BackdropPress>().0 = false;
+        }
         let (Some((read, change)), Some((focused, move_to)), Some(run)) =
             (&self.query, &self.focus, &self.select)
         else {
@@ -973,12 +987,6 @@ impl<T: Clone + PartialEq + 'static, S, M> Component<S, M> for CommandPalette<T,
                 .as_ref()
                 .map_or(EventResult::Ignored, |close| EventResult::Emit(close())),
             Event::Mouse(mouse) => {
-                // The backdrop, prompt and results share a single runtime
-                // target. A press outside a live row must not become a row
-                // click on release, even if a redraw moves the panel.
-                if mouse.kind == MouseKind::Down(MouseButton::Left) {
-                    PressedItem::<T>::press(ctx, None);
-                }
                 if let Some(result) = self.backdrop(mouse, ctx, area) {
                     return result;
                 }
@@ -1393,6 +1401,51 @@ mod tests {
             d.event(key(KeyCode::Enter), &s),
             EventResult::Emit(Msg::Run(_))
         ));
+    }
+
+    #[test]
+    fn a_disabled_palette_cannot_start_a_command_click() {
+        let mut d = Driver::new(24, 9);
+        let s = State::default();
+        d.render(&s, |c| c.component("p", palette().disabled(true), c.area()));
+        d.event(mouse(MouseKind::Down(MouseButton::Left), 4, 3), &s);
+        d.render(&s, draw);
+        assert!(!matches!(
+            d.event(mouse(MouseKind::Up(MouseButton::Left), 4, 3), &s),
+            EventResult::Emit(Msg::Run(_))
+        ));
+    }
+
+    #[test]
+    fn replacing_commands_reveals_the_new_highlight_after_wheeling() {
+        let mut d = Driver::new(24, 6);
+        let s = State::default();
+        let render = |base: u8| {
+            move |c: &mut DeclareCtx<'_, State, Msg>| {
+                let items =
+                    (base..base + 6).map(|i| CommandPaletteItem::new(i, format!("Run {i}")));
+                let commands = CommandPalette::new(items)
+                    .filter(false)
+                    .query(|s: &State| &s.query, Msg::Query)
+                    .item_focus(|s| s.focus, Msg::Focus)
+                    .on_select(Msg::Run);
+                c.component("p", commands, c.area());
+            }
+        };
+        d.render(&s, render(0));
+        d.event(
+            mouse(
+                MouseKind::Scroll(crate::runtime::ScrollDirection::Down),
+                4,
+                3,
+            ),
+            &s,
+        );
+        d.render(&s, render(0));
+        assert!(!d.row(3).contains("Run 0"));
+        d.render(&s, render(10));
+        assert!(d.row(3).contains("Run 10"));
+        assert!(highlighted(&d, 3));
     }
 
     #[test]
