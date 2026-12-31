@@ -955,6 +955,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "gallery"
+version = "0.2.1"
+dependencies = [
+ "ratatui",
+ "ratcn",
+ "shared",
+]
+
+[[package]]
 name = "getopts"
 version = "0.2.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
