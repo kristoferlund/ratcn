@@ -40,12 +40,12 @@ pub const ROW_FOCUS_STEP: f64 = 1.8;
 
 /// How far a disabled well blends from the field toward the surface behind it:
 /// halfway, so it recedes from an enabled well and still shows on a dialog.
-pub const DISABLED_DIM: u16 = 50;
+const DISABLED_DIM: u16 = 50;
 
 /// How far a disabled loud fill blends toward the surface: far enough to be
-/// quieter than an enabled control, near enough that a destructive button is
-/// still red.
-pub const DISABLED_FILL_DIM: u16 = 70;
+/// quieter than the same control enabled, near enough that a destructive button
+/// is still red.
+const DISABLED_FILL_DIM: u16 = 70;
 
 // The contrast each kind of thing keeps against what it is drawn on.
 
@@ -225,19 +225,32 @@ pub fn step(fill: Color, toward: Color, ratio: f64) -> Color {
         .unwrap_or_else(|| dim(fill, toward, 100))
 }
 
-/// `text` as it is when it clears `floor` on `backdrop`, or else the nearest
-/// blend that does.
+/// `text` as it is when it clears `floor` on every one of `backdrops`, or else
+/// the nearest blend that does.
 ///
-/// It moves further to the side of the backdrop it is already on, and crosses
-/// to the other only when that side has no room left. Every backdrop has a side
-/// that clears [`TEXT_FLOOR`]. Getting lighter, it brightens within its own hue
-/// before it pales, so a dark red stays a red. A color without channels (see [`resolve_rgb`])
-/// cannot be measured and passes through unchanged.
+/// It moves further to the side of the first backdrop it is already on, and
+/// crosses to the other only when that side has no room left. A single backdrop
+/// always has a side that clears [`TEXT_FLOOR`]; when several have none in
+/// common, the blend that does best on its worst backdrop wins. Getting
+/// lighter, text brightens within its own hue before it pales, so a dark red
+/// stays a red. Backdrops without channels (see [`resolve_rgb`]) cannot be
+/// measured and do not count, and a `text` without them passes through.
 #[must_use]
-pub fn readable(text: Color, backdrop: Color, floor: f64) -> Color {
-    let (Some(ink), Some(behind)) = (luminance(text), luminance(backdrop)) else {
+pub fn readable(text: Color, backdrops: &[Color], floor: f64) -> Color {
+    let first = backdrops.iter().find_map(|backdrop| luminance(*backdrop));
+    let (Some(ink), Some(behind)) = (luminance(text), first) else {
         return text;
     };
+    let worst = |blend: Color| {
+        backdrops
+            .iter()
+            .filter_map(|backdrop| contrast(blend, *backdrop))
+            .fold(f64::INFINITY, f64::min)
+    };
+    // An untouched color keeps its name, so the terminal paints its own.
+    if worst(text) >= floor {
+        return text;
+    }
     // Channels, not names: a terminal paints its own black and white.
     let (black, white) = (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255));
     let bright = brightest(text);
@@ -248,19 +261,20 @@ pub fn readable(text: Color, backdrop: Color, floor: f64) -> Color {
     } else {
         [lighter, darker]
     };
-    paths
-        .into_iter()
-        .flatten()
-        .flat_map(|(from, to)| (0..=100).map(move |amount| dim(from, to, amount)))
-        .find(|blend| contrast(*blend, backdrop).is_some_and(|ratio| ratio >= floor))
-        .map_or(paths[0][1].1, |blend| {
-            // An untouched color keeps its name, so the terminal paints its own.
-            if Some(blend) == resolve_rgb(text).map(|(r, g, b)| Color::Rgb(r, g, b)) {
-                text
-            } else {
-                blend
+    let mut best = (0.0, text);
+    for (from, to) in paths.into_iter().flatten() {
+        for amount in 0..=100 {
+            let blend = dim(from, to, amount);
+            let ratio = worst(blend);
+            if ratio >= floor {
+                return blend;
             }
-        })
+            if ratio > best.0 {
+                best = (ratio, blend);
+            }
+        }
+    }
+    best.1
 }
 
 /// `color` with its channels scaled up until one is full: as bright as it gets
@@ -303,7 +317,7 @@ pub fn state_colors(label: Color, fill: Color, toward: Color) -> [(Color, Color)
             return (label, moved);
         }
         let label = blendable(label, away_from(moved));
-        (dim(readable(label, moved, TEXT_FLOOR), label, 0), moved)
+        (dim(readable(label, &[moved], TEXT_FLOOR), label, 0), moved)
     })
 }
 
@@ -311,14 +325,15 @@ pub fn state_colors(label: Color, fill: Color, toward: Color) -> [(Color, Color)
 /// that have no fill of their own.
 ///
 /// `muted` and `field` are the theme's; `surface` is the furthest-forward layer
-/// the control can sit on. The fill lands between the two, so it recedes from
+/// the control can sit on, or the background when the terminal owns that. The
+/// fill lands between the two, so it recedes from
 /// an enabled well without disappearing into a dialog, and the text recedes
 /// from muted text as far as [`DISABLED_FLOOR`] lets it.
 #[must_use]
 pub fn disabled_well(muted: Color, field: Color, surface: Color) -> (Color, Color) {
     let fill = dim(field, surface, DISABLED_DIM);
     let text = dim(muted, surface, DISABLED_DIM);
-    (readable(text, fill, DISABLED_FLOOR), fill)
+    (readable(text, &[fill, surface], DISABLED_FLOOR), fill)
 }
 
 /// The label and the fill of a disabled control that is loud when enabled, such
@@ -327,7 +342,7 @@ pub fn disabled_well(muted: Color, field: Color, surface: Color) -> (Color, Colo
 #[must_use]
 pub fn disabled_fill(muted: Color, fill: Color, surface: Color) -> (Color, Color) {
     let fill = dim(fill, surface, DISABLED_FILL_DIM);
-    (readable(muted, fill, DISABLED_FLOOR), fill)
+    (readable(muted, &[fill], DISABLED_FLOOR), fill)
 }
 
 #[cfg(test)]
@@ -466,13 +481,13 @@ mod tests {
         let backdrop = Color::Rgb(30, 30, 46);
         let clears = Color::LightCyan;
         assert_eq!(
-            readable(clears, backdrop, TEXT_FLOOR),
+            readable(clears, &[backdrop], TEXT_FLOOR),
             clears,
             "text that already reads keeps its color, name included"
         );
 
         let faint = Color::Rgb(90, 90, 110);
-        let moved = readable(faint, backdrop, TEXT_FLOOR);
+        let moved = readable(faint, &[backdrop], TEXT_FLOOR);
         let ratio = contrast(moved, backdrop).expect("both have channels");
         assert!((TEXT_FLOOR..TEXT_FLOOR + 0.2).contains(&ratio), "{ratio}");
         assert!(
@@ -486,7 +501,7 @@ mod tests {
     #[test]
     fn readable_keeps_a_dark_red_red() {
         let field = Color::Rgb(83, 89, 103);
-        let Color::Rgb(red, green, blue) = readable(Color::Rgb(191, 97, 106), field, TEXT_FLOOR)
+        let Color::Rgb(red, green, blue) = readable(Color::Rgb(191, 97, 106), &[field], TEXT_FLOOR)
         else {
             panic!("expected channels");
         };
@@ -499,7 +514,7 @@ mod tests {
     fn readable_crosses_the_backdrop_when_its_own_side_runs_out() {
         let backdrop = Color::Rgb(230, 90, 90);
         let pale = Color::Rgb(250, 240, 240);
-        let moved = readable(pale, backdrop, TEXT_FLOOR);
+        let moved = readable(pale, &[backdrop], TEXT_FLOOR);
         assert!(luminance(moved) < luminance(backdrop), "{moved:?}");
         assert!(contrast(moved, backdrop).is_some_and(|ratio| ratio >= TEXT_FLOOR));
     }
@@ -509,7 +524,7 @@ mod tests {
     fn every_gray_has_a_side_that_reads() {
         for gray in 0..=255 {
             let backdrop = Color::Rgb(gray, gray, gray);
-            let text = readable(backdrop, backdrop, TEXT_FLOOR);
+            let text = readable(backdrop, &[backdrop], TEXT_FLOOR);
             let ratio = contrast(text, backdrop).expect("both have channels");
             assert!(ratio >= TEXT_FLOOR, "{ratio:.2}:1 on {backdrop:?}");
         }
@@ -527,6 +542,25 @@ mod tests {
             state_colors(Color::Black, Color::Reset, Color::White),
             [(Color::Black, Color::Reset); 2],
             "with no fill to measure, nothing moves"
+        );
+    }
+
+    /// Text that is clear of the darkest fill can still be lost on the lightest.
+    #[test]
+    fn readable_clears_every_backdrop_it_is_given() {
+        let wells = [Color::Rgb(231, 38, 244), Color::Rgb(247, 60, 255)];
+        let text = readable(Color::Rgb(255, 100, 103), &wells, LINE_FLOOR);
+        for well in wells {
+            assert!(contrast(text, well).is_some_and(|ratio| ratio >= LINE_FLOOR));
+        }
+        assert_eq!(
+            readable(
+                Color::Red,
+                &[Color::Reset, Color::Rgb(255, 255, 255)],
+                LINE_FLOOR
+            ),
+            Color::Red,
+            "a backdrop the terminal owns does not count"
         );
     }
 

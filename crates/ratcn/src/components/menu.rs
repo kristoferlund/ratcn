@@ -20,8 +20,8 @@ use std::{fmt, rc::Rc, sync::Arc};
 use crate::{
     BorderStyle, Theme,
     color::{
-        FIELD_FOCUS_STEP, FIELD_HOVER_STEP, LINE_FLOOR, ROW_FOCUS_STEP, TEXT_FLOOR, away_from, dim,
-        disabled_well, readable, step,
+        FIELD_FOCUS_STEP, FIELD_HOVER_STEP, LINE_FLOOR, ROW_FOCUS_STEP, TEXT_FLOOR, away_from,
+        blendable, dim, disabled_well, readable, step,
     },
     geometry::fixed_height,
     linear_nav::{self, Axis, NavOutcome},
@@ -243,8 +243,11 @@ impl MenuStyle {
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
         let away = away_from(theme.background);
-        let (disabled_foreground, disabled_background) =
-            disabled_well(theme.muted_foreground, theme.field, theme.surface);
+        let (disabled_foreground, disabled_background) = disabled_well(
+            theme.muted_foreground,
+            theme.field,
+            blendable(theme.surface, theme.background),
+        );
         // The panel continues the focused trigger, as a select's does.
         let panel_background = step(theme.field, away, FIELD_FOCUS_STEP);
         let hovered_trigger_background = step(theme.field, away, FIELD_HOVER_STEP);
@@ -263,10 +266,14 @@ impl MenuStyle {
             focused_option_foreground: theme.foreground,
             focused_option_background,
             open_option_background: dim(panel_background, focused_option_background, 50),
-            selected_marker: readable(theme.primary, hovered_trigger_background, LINE_FLOOR),
+            selected_marker: readable(
+                theme.primary,
+                &[theme.field, panel_background, hovered_trigger_background],
+                LINE_FLOOR,
+            ),
             unselected_marker: theme.muted_foreground,
             muted_foreground: theme.muted_foreground,
-            destructive: readable(theme.destructive, panel_background, TEXT_FLOOR),
+            destructive: readable(theme.destructive, &[panel_background], TEXT_FLOOR),
             disabled_foreground,
             disabled_background,
             border_style: BorderStyle::Rounded,
@@ -2125,6 +2132,41 @@ mod tests {
         assert_eq!(share.y, file.y);
         // The submenu paints its own corner over the root's.
         assert_eq!(buf[(file.x, file.y)].symbol(), "╮");
+    }
+
+    /// Every color on a filled row or trigger is that fill's own: the marker
+    /// and the arrow of a resting one can vanish there.
+    #[test]
+    fn markers_and_the_arrow_follow_the_fill_under_them() {
+        let style = MenuStyle {
+            focused_option_foreground: Color::Rgb(1, 0, 0),
+            active_indicator: Color::Rgb(2, 0, 0),
+            ..MenuStyle::from_theme(&Theme::default_dark())
+        };
+        let items = [
+            MenuItem::new(1, "On").checked(true),
+            MenuItem::new(2, "Off").checked(true),
+        ];
+        let area = Rect::new(0, 0, 20, 6);
+        let mut buf = Buffer::empty(area);
+        MenuWidget::new("Go", &items)
+            .open(true)
+            .focused(true)
+            .focused_item(Some(&1))
+            .style(style)
+            .render(area, &mut buf);
+        let color = |symbol: &str| -> Vec<Color> {
+            let cells = buf.content().iter();
+            cells
+                .filter(|cell| cell.symbol() == symbol)
+                .map(|cell| cell.fg)
+                .collect()
+        };
+        assert_eq!(
+            color(MarkerGlyphs::radio().marker(true)),
+            [style.focused_option_foreground, style.selected_marker]
+        );
+        assert_eq!(color(INDICATOR_OPEN), [style.active_indicator]);
     }
 
     #[test]

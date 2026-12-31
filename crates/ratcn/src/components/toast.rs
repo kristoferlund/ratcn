@@ -8,6 +8,7 @@ use ratatui::{
     widgets::{Block, Clear, Padding, Paragraph, Widget},
 };
 
+use crate::color::{LINE_FLOOR, readable};
 use crate::text_width::{display_width, wrap_to_width};
 use crate::toast::{Toast, ToastEntry, ToastKind, ToasterState};
 use crate::{BorderStyle, Theme};
@@ -117,16 +118,17 @@ impl ToasterStyle {
 
     /// Derive toast colors from `theme`.
     #[must_use]
-    pub const fn from_theme(theme: &Theme) -> Self {
+    pub fn from_theme(theme: &Theme) -> Self {
+        let accent = |color| readable(color, &[theme.surface], LINE_FLOOR);
         Self {
             foreground: theme.foreground,
             muted_foreground: theme.muted_foreground,
             background: theme.surface,
             border: theme.border,
-            success: theme.primary,
-            info: theme.accent,
-            error: theme.destructive,
-            warning: theme.warning,
+            success: accent(theme.primary),
+            info: accent(theme.accent),
+            error: accent(theme.destructive),
+            warning: accent(theme.warning),
             loading: theme.muted_foreground,
             border_style: BorderStyle::Rounded,
         }
@@ -202,7 +204,7 @@ impl<'a, 'toast: 'a> ToasterWidget<'a, 'toast> {
 
     /// Take colors from `theme`.
     #[must_use]
-    pub const fn themed(mut self, theme: &Theme) -> Self {
+    pub fn themed(mut self, theme: &Theme) -> Self {
         self.style = ToasterStyle::from_theme(theme);
         self
     }

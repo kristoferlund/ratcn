@@ -10,7 +10,8 @@ use ratatui::{
 
 use crate::Theme;
 use crate::color::{
-    FIELD_FOCUS_STEP, FIELD_HOVER_STEP, ROW_FOCUS_STEP, away_from, dim, disabled_well, step,
+    FIELD_FOCUS_STEP, FIELD_HOVER_STEP, ROW_FOCUS_STEP, away_from, blendable, dim, disabled_well,
+    step,
 };
 use crate::linear_nav::{self, Axis, NavOutcome};
 use crate::list_core::{
@@ -139,8 +140,11 @@ impl TableStyle {
     /// or selected text is.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let (disabled_foreground, disabled_background) =
-            disabled_well(theme.muted_foreground, theme.field, theme.surface);
+        let (disabled_foreground, disabled_background) = disabled_well(
+            theme.muted_foreground,
+            theme.field,
+            blendable(theme.surface, theme.background),
+        );
         let away = away_from(theme.background);
         let focused_background = step(theme.field, away, FIELD_FOCUS_STEP);
         let focused_row_background = step(theme.field, away, ROW_FOCUS_STEP);

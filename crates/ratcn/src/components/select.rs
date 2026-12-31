@@ -25,7 +25,7 @@ use ratatui::{
 
 use crate::color::{
     FIELD_FOCUS_STEP, FIELD_HOVER_STEP, LINE_FLOOR, ROW_FOCUS_STEP, TEXT_FLOOR, away_from,
-    disabled_well, readable, step,
+    blendable, disabled_well, readable, step,
 };
 use crate::geometry::fixed_height;
 use crate::linear_nav::{self, Axis};
@@ -169,13 +169,25 @@ impl SelectStyle {
     /// Derive every select color from `theme`.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let (disabled_foreground, disabled_background) =
-            disabled_well(theme.muted_foreground, theme.field, theme.surface);
+        let (disabled_foreground, disabled_background) = disabled_well(
+            theme.muted_foreground,
+            theme.field,
+            blendable(theme.surface, theme.background),
+        );
         let away = away_from(theme.background);
         let hovered_background = step(theme.field, away, FIELD_HOVER_STEP);
-        // The hovered well is the hardest of the three to read it on.
-        let invalid_foreground = readable(theme.destructive, hovered_background, TEXT_FLOOR);
         let panel_background = step(theme.field, away, FIELD_FOCUS_STEP);
+        // The title and the border are drawn on the surface, not the well.
+        let invalid_foreground = readable(
+            theme.destructive,
+            &[
+                theme.surface,
+                theme.field,
+                panel_background,
+                hovered_background,
+            ],
+            TEXT_FLOOR,
+        );
         Self {
             value_foreground: theme.foreground,
             placeholder_foreground: theme.muted_foreground,
@@ -196,7 +208,11 @@ impl SelectStyle {
             selected_foreground: theme.foreground,
             selected_focused_foreground: theme.foreground,
             selected_focused_background: step(theme.field, away, ROW_FOCUS_STEP),
-            selected_marker: readable(theme.primary, hovered_background, LINE_FLOOR),
+            selected_marker: readable(
+                theme.primary,
+                &[theme.field, panel_background, hovered_background],
+                LINE_FLOOR,
+            ),
             unselected_marker: theme.muted_foreground,
             disabled_foreground,
             disabled_background,

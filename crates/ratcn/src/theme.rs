@@ -10,8 +10,8 @@
 use ratatui::style::Color;
 
 use crate::color::{
-    FIELD_FOCUS_STEP, FIELD_HOVER_STEP, FOCUS_STEP, LINE_FLOOR, ROW_FOCUS_STEP, TEXT_FLOOR,
-    away_from, blendable, contrast, dim, nearest_to, resolve_rgb, step,
+    DISABLED_FLOOR, FIELD_FOCUS_STEP, FIELD_HOVER_STEP, FOCUS_STEP, LINE_FLOOR, ROW_FOCUS_STEP,
+    TEXT_FLOOR, away_from, blendable, contrast, dim, disabled_well, nearest_to, resolve_rgb, step,
 };
 use ratatui::symbols::border;
 
@@ -233,7 +233,7 @@ impl Theme {
             warning: Color::Rgb(250, 204, 21),
             border: Color::Rgb(97, 97, 97),
             ring: dim(primary, background, RING_DIM),
-            cursor: Color::Rgb(115, 115, 115),
+            cursor: Color::Rgb(140, 140, 140),
         }
     }
 
@@ -463,7 +463,7 @@ impl Theme {
             warning: Color::Rgb(181, 137, 0),  // yellow #b58900
             border: Color::Rgb(101, 123, 131), // base00 #657b83
             ring: dim(primary, background, RING_DIM),
-            cursor: Color::Rgb(42, 161, 152), // cyan #2aa198
+            cursor: Color::Rgb(44, 168, 159), // cyan #2aa198, lifted to show in a hovered field
         }
     }
 
@@ -561,10 +561,7 @@ impl Theme {
         theme.destructive = hues.destructive;
         theme.destructive_foreground = best_label(hues.destructive, &labels);
         theme.warning = hues.warning;
-        theme.border = first_blend(layers.background, away, |line| {
-            contrast_or_zero(line, layers.background) >= LINE_FLOOR
-                && contrast_or_zero(line, layers.surface) >= LINE_FLOOR
-        });
+        theme.border = layers.border;
         theme.ring = layers.ring;
         theme.cursor = layers.foreground;
         theme
@@ -664,6 +661,7 @@ struct Layers {
     secondary: Color,
     primary: Color,
     ring: Color,
+    border: Color,
     foreground: Color,
     muted_foreground: Color,
 }
@@ -699,6 +697,19 @@ impl Layers {
         // neutral rather than one of the terminal's accents.
         let primary = dim(background, away, NEUTRAL_FILL_SHIFT);
         let ring = ring_of(primary, background, surface)?;
+        let border = first_blend(background, away, |line| {
+            contrast_or_zero(line, background) >= LINE_FLOOR
+                && contrast_or_zero(line, surface) >= LINE_FLOOR
+        });
+        // On a saturated mid-tone the border can climb all the way to `primary`
+        // and vanish on it, and text dimmed for a disabled control can end up
+        // on the wrong side of the screen behind it.
+        let (disabled, _) = disabled_well(muted_foreground, field, surface);
+        if contrast_or_zero(border, primary) < VISIBLE_STEP
+            || contrast_or_zero(disabled, background) < DISABLED_FLOOR
+        {
+            return None;
+        }
 
         Some(Self {
             background,
@@ -707,6 +718,7 @@ impl Layers {
             secondary,
             primary,
             ring,
+            border,
             foreground,
             muted_foreground,
         })
@@ -924,22 +936,27 @@ impl Hues {
                         && contrast_or_zero(nearest, layers.surface) >= LINE_FLOOR
                 })
         };
+        // A role whose slot cannot give a color of its own falls back to the
+        // seed: a terminal with black in every slot is still a terminal with a
+        // background, and giving up on it would throw that away.
+        let solve = |index: usize, seed: Color, is_a_fill: bool, taken: &[Color]| {
+            repair(from_palette(index, seed), is_a_fill, taken)
+                .or_else(|| repair(seed, is_a_fill, taken))
+        };
         // Solved in turn, each refusing the answers already given: a palette
         // whose red slot holds a yellow repairs both roles to the same color
         // otherwise, and an error that looks like a warning is worse than
         // either being slightly off-hue.
-        let destructive = repair(
-            from_palette(Self::RED, Color::Rgb(255, 100, 103)),
-            true,
-            &[],
-        )?;
-        let warning = repair(
-            from_palette(Self::YELLOW, Color::Rgb(250, 204, 21)),
+        let destructive = solve(Self::RED, Color::Rgb(255, 100, 103), true, &[])?;
+        let warning = solve(
+            Self::YELLOW,
+            Color::Rgb(250, 204, 21),
             false,
             &[destructive],
         )?;
-        let accent = repair(
-            from_palette(Self::MAGENTA, Color::Rgb(139, 92, 246)),
+        let accent = solve(
+            Self::MAGENTA,
+            Color::Rgb(139, 92, 246),
             false,
             &[destructive, warning],
         )?;
@@ -954,7 +971,7 @@ impl Hues {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::color::{DISABLED_FLOOR, HOVER_STEP};
+    use crate::color::HOVER_STEP;
     use crate::{
         BarChartStyle, ButtonStyle, ButtonVariant, CheckboxStyle, CommandPaletteStyle, CycleStyle,
         DialogStyle, InputStyle, ListStyle, MenuStyle, SelectStyle, SliderStyle, TableStyle,
@@ -1002,11 +1019,17 @@ mod tests {
     /// it is a weaker line, and pinning that would mean retuning the theme the
     /// others are tuned against.
     fn check_lines(theme: &Theme) {
+        let input = InputStyle::from_theme(theme);
         for (role, line, backdrop) in [
             ("border", theme.border, theme.background),
             ("border on a dialog", theme.border, theme.surface),
             ("ring", theme.ring, theme.background),
             ("ring on the surface it frames", theme.ring, theme.surface),
+            (
+                "caret in a hovered field",
+                input.cursor_background,
+                input.hovered_background,
+            ),
         ] {
             let ratio = contrast(line, backdrop);
             assert!(
@@ -1240,6 +1263,9 @@ mod tests {
             (Color::Rgb(0, 255, 64), Color::Rgb(0, 0, 0)),
             (Color::Rgb(0, 64, 255), Color::Rgb(255, 191, 0)),
             (Color::Rgb(0, 128, 255), Color::Rgb(255, 127, 0)),
+            // Saturated mid-tones, where red text has to be dark: the darkest
+            // fill is the hard one, not the hovered one.
+            (Color::Rgb(221, 17, 238), Color::Rgb(255, 255, 255)),
             (Color::Rgb(46, 52, 64), Color::Rgb(236, 239, 244)),
         ]);
         let steps = [0_u8, 64, 128, 192, 255];
@@ -1409,6 +1435,23 @@ mod tests {
             theme.name = name;
             check_every_invariant(&theme);
             assert_eq!(theme.background, background, "{name}");
+        }
+    }
+
+    /// Every slot can hold one color, and it can be the one the text has. That
+    /// says nothing against the background, which used to be thrown away.
+    #[test]
+    fn a_palette_with_no_hues_keeps_the_terminals_background() {
+        let (black, white) = (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255));
+        for (background, foreground, slots) in [
+            (white, black, black),
+            (Color::Rgb(239, 241, 245), Color::Rgb(76, 79, 105), black),
+            (Color::Rgb(0, 43, 54), white, white),
+            (black, white, white),
+        ] {
+            let theme = Theme::adaptive(background, foreground, Some(&[slots; 16]));
+            assert_eq!(theme.background, background, "{slots:?} in every slot");
+            check_every_invariant(&theme);
         }
     }
 
@@ -1775,6 +1818,30 @@ mod tests {
         for (rung, fill) in &well_ladder(theme)[..3] {
             pairs.push((format!("error text on {rung}"), error, *fill));
         }
+        let dialog = DialogStyle::from_theme(theme);
+        let input = InputStyle::from_theme(theme);
+        let checkbox = CheckboxStyle::from_theme(theme);
+        for (pair, foreground, background) in [
+            ("error title", error, theme.surface),
+            ("dialog title", dialog.title_foreground, dialog.background),
+            (
+                "text under the caret",
+                input.cursor_foreground,
+                input.cursor_background,
+            ),
+            (
+                "focused invalid checkbox",
+                checkbox.focused_invalid_foreground,
+                checkbox.focused_background,
+            ),
+            (
+                "hovered invalid checkbox",
+                checkbox.hovered_invalid_foreground,
+                checkbox.hovered_background,
+            ),
+        ] {
+            pairs.push((pair.to_owned(), foreground, background));
+        }
         let menu = MenuStyle::from_theme(theme);
         pairs.push((
             "destructive menu item".to_owned(),
@@ -1878,22 +1945,15 @@ mod tests {
     /// text — the title and body are covered as text above. Both are graphical,
     /// so WCAG 1.4.11's 3:1 is the floor, measured on the surface the icon sits
     /// on.
-    ///
-    /// Nord's `nord11` is the exception, and a palette-level one: it is 3.05:1
-    /// on `nord0` itself, so *any* lifted surface puts it under 3:1, and it is
-    /// the only red Nord ships.
     fn severity_accents(theme: &Theme) -> Vec<(&'static str, Color, Color)> {
         let toast = ToasterStyle::from_theme(theme);
-        let mut accents = vec![
+        vec![
             ("success", toast.success, toast.background),
             ("info", toast.info, toast.background),
             ("warning", toast.warning, toast.background),
             ("loading", toast.loading, toast.background),
-        ];
-        if theme.name != "Nord" {
-            accents.push(("error", toast.error, toast.background));
-        }
-        accents
+            ("error", toast.error, toast.background),
+        ]
     }
 
     /// A fill that is also a severity color has to stay on the page while
@@ -2286,6 +2346,7 @@ mod tests {
                 palette.disabled_foreground,
                 list.disabled_foreground,
             ),
+            ("border", palette.border, input.border),
             ("caret", palette.cursor_background, input.cursor_background),
             (
                 "caret text",
@@ -2302,7 +2363,6 @@ mod tests {
                 palette.selection_background,
                 input.selection_background,
             ),
-            ("border", palette.border, input.border),
         ] {
             assert_eq!(left, right, "{}: a palette's {role} differs", theme.name);
         }
@@ -2611,6 +2671,21 @@ mod tests {
         }
     }
 
+    /// A theme may leave its surface to the terminal, and a disabled control
+    /// still has to look disabled.
+    #[test]
+    fn disabled_differs_from_enabled_when_the_terminal_owns_the_surface() {
+        let theme = Theme {
+            surface: Color::Reset,
+            ..Theme::default_dark()
+        };
+        let input = InputStyle::from_theme(&theme);
+        assert_ne!(input.disabled_background, input.background);
+        assert_ne!(input.disabled_foreground, input.placeholder_foreground);
+        let button = ButtonStyle::from_theme(&theme, ButtonVariant::Default);
+        assert_ne!(button.disabled_background, button.background);
+    }
+
     /// A marker is a graphic, and it is what says a row is selected, so it holds
     /// the line floor on every fill it is painted on. On the cursor row it takes
     /// the color of the row's text, which is measured as text.
@@ -2627,7 +2702,7 @@ mod tests {
     }
 
     /// A fill one tone off still reads as a fill; text one tone off is hard to
-    /// read. Every pair a component paints is measured, including the ones off
+    /// read. The pairs are the ones [`text_pairs`] lists, including the ones off
     /// the background.
     fn check_text(theme: &Theme) {
         for (pair, foreground, background) in text_pairs(theme) {
@@ -2652,6 +2727,7 @@ mod tests {
         let menu = MenuStyle::fallback();
         let select = SelectStyle::fallback();
         let table = TableStyle::fallback();
+        let tabs = TabsStyle::fallback();
         let tooltip = TooltipStyle::fallback();
         for (text, foreground, background) in [
             ("button", button.foreground, button.background),
@@ -2682,6 +2758,11 @@ mod tests {
                 select.panel_background,
             ),
             ("tooltip", tooltip.foreground, tooltip.background),
+            (
+                "selected tab, disabled",
+                tabs.selected_disabled_foreground,
+                tabs.selected_disabled_background,
+            ),
         ] {
             assert_eq!(
                 (foreground, background),
@@ -2689,6 +2770,18 @@ mod tests {
                 "{text} vanishes on some terminal"
             );
         }
+    }
+
+    /// How far apart two colors are in channels, from 0 to 441. Cyan and green
+    /// differ by hue, which contrast does not see.
+    fn distance(a: Color, b: Color) -> f64 {
+        let channels = |color| resolve_rgb(color).expect("a painted color has channels");
+        let ((r1, g1, b1), (r2, g2, b2)) = (channels(a), channels(b));
+        [(r1, r2), (g1, g2), (b1, b2)]
+            .map(|(one, other)| f64::from(one.abs_diff(other)).powi(2))
+            .iter()
+            .sum::<f64>()
+            .sqrt()
     }
 
     /// Text on a fallback fill, measured in the colors real terminals paint.
@@ -2904,15 +2997,16 @@ mod tests {
                     ],
                 ),
             ] {
-                let fills: std::collections::HashSet<_> = states
-                    .iter()
-                    .map(|fill| painted(*fill, background))
-                    .collect();
-                assert_eq!(
-                    fills.len(),
-                    states.len(),
-                    "{terminal}: two states of a {control} paint alike: {states:?}"
-                );
+                for (index, state) in states.iter().enumerate() {
+                    for other in &states[..index] {
+                        let apart =
+                            distance(painted(*state, background), painted(*other, background));
+                        assert!(
+                            apart >= 20.0,
+                            "{terminal}: a {control} on {state:?} and on {other:?} look alike"
+                        );
+                    }
+                }
             }
         }
     }

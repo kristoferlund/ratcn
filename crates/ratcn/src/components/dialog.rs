@@ -7,6 +7,7 @@ use ratatui::{
     widgets::{Block, Clear, Padding, Paragraph},
 };
 
+use crate::color::{TEXT_FLOOR, readable};
 use crate::geometry::{is_border, wrapped_height};
 use crate::runtime::{
     CellOffset, ChildId, Component, DeclareCtx, DragOptions, DragPhase, Event, EventCtx,
@@ -54,10 +55,10 @@ impl DialogStyle {
     /// it directly when a dialog should start from the active theme and alter
     /// only selected colors.
     #[must_use]
-    pub const fn from_theme(theme: &Theme) -> Self {
+    pub fn from_theme(theme: &Theme) -> Self {
         Self {
             border: theme.ring,
-            title_foreground: theme.ring,
+            title_foreground: readable(theme.ring, &[theme.surface], TEXT_FLOOR),
             background: theme.surface,
             description_foreground: theme.muted_foreground,
             border_style: BorderStyle::Rounded,

@@ -40,8 +40,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `dim(color, toward, FOCUS_SHIFT)`. `state_colors` replaces `ghost_fills`.
 - **Breaking:** `SelectStyle` has new `active_value_foreground`,
   `active_placeholder_foreground` and `active_invalid_foreground` fields,
-  `MenuStyle` new `active_trigger_foreground` and `active_indicator` fields, and
-  `CommandPaletteStyle` a new `focused_row_foreground`.
+  `MenuStyle` new `active_trigger_foreground` and `active_indicator` fields,
+  `CommandPaletteStyle` a new `focused_row_foreground` and `CheckboxStyle` new
+  `focused_invalid_foreground` and `hovered_invalid_foreground` fields.
+  `DialogStyle::from_theme` and
+  `ToasterStyle::from_theme` are no longer `const`.
 - Focus and hover are easier to see. Buttons, tabs, fields and cursor rows move
   by the same contrast in every theme, light and adaptive ones included, where a
   red button on a light terminal used to barely change. Their labels stay at
@@ -50,15 +53,18 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   room for its border, no longer looks the same in every state.
 - Disabled controls show inside a Dialog, where their fill used to be the
   dialog's own color, and disabled text is at least 3:1. A disabled default or
-  destructive Button and selected tab are quieter than enabled controls.
+  destructive Button and selected tab are quieter than before, and a disabled
+  Input or TextArea no longer highlights its selection.
 - Error text, destructive menu items and selection markers are at least as
-  readable as other text and markers. On a cursor row, or a focused or hovered
-  Checkbox, the marker takes the label's color.
+  readable as other text and markers, and so are Dialog titles. On a cursor row,
+  or a focused or hovered Checkbox, the marker takes the label's color. An
+  invalid Checkbox stays in its error color there.
 - The Nord, Solarized, Gruvbox, Tokyo Night and Default presets adjust the few
   colors that were too faint, such as Solarized's white on blue. Every preset
   that sets its own colors now holds WCAG AA text contrast in every state.
 - `Theme::adaptive` keeps body text and reds closer to the terminal's own, and
-  its borders are visible on a dialog.
+  its borders are visible on a dialog. It keeps the terminal's background even
+  when every color in the palette is the same, where it used to turn dark.
 - Unthemed `fallback()` styles use cyan for focus and the cursor, gray for hover
   and green for selected, with black text on all three. Nothing sits on blue, or
   differs only by a bright color, since many terminals paint both alike. Select
