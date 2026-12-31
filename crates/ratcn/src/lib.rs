@@ -24,7 +24,7 @@
 //! The recommended way to set up a terminal project is with the `cargo-ratcn` CLI:
 //!
 //! ```sh
-//! cargo install cargo-ratcn
+//! cargo install cargo-ratcn --locked
 //! cargo new my-app
 //! cd my-app
 //! cargo ratcn init
