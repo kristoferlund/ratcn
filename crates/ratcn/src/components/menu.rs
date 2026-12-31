@@ -1868,7 +1868,7 @@ mod tests {
             MenuItem::new(2, "Print"),
         ];
         let light = Theme::adaptive(Color::White, Color::Black, None);
-        for theme in [Theme::default_dark(), light, Theme::terminal()] {
+        for theme in [Theme::default_dark(), light] {
             let select = crate::SelectStyle::from_theme(&theme);
             let mut d = Driver::new(40, 8);
             d.render(&open(3), |c| {

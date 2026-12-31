@@ -67,9 +67,8 @@ impl BorderStyle {
 }
 
 /// Backing storage for [`Theme::presets`].
-const PRESETS: [Theme; 7] = [
+const PRESETS: [Theme; 6] = [
     Theme::default_dark(),
-    Theme::terminal(),
     Theme::catppuccin(),
     Theme::gruvbox(),
     Theme::nord(),
@@ -234,45 +233,6 @@ impl Theme {
             border: Color::Rgb(97, 97, 97),
             ring: dim(primary, background, RING_DIM),
             cursor: Color::Rgb(140, 140, 140),
-        }
-    }
-
-    /// The terminal's own palette: [`Color::Reset`] for the outer background
-    /// and body text, named colors for the rest, whose derived states resolve
-    /// through [`resolve_rgb`]'s fixed VGA approximation.
-    ///
-    /// `primary` is a neutral rather than a hue, because that approximation
-    /// replaces a named accent with a fixed rgb the moment a state derives from
-    /// it, and a neutral degrades into a neutral.
-    ///
-    /// The well surfaces are concrete dark rgb rather than [`Color::Reset`],
-    /// which carries no channels for a focus, hover, or cursor-row fill to
-    /// lighten from — so a light terminal gets dark wells under its own dark
-    /// text. An app that has to work there wants [`Theme::adaptive`].
-    #[must_use]
-    pub const fn terminal() -> Self {
-        let primary = Color::White;
-        let background = Color::Reset;
-        Self {
-            name: "Terminal",
-            foreground: Color::Reset,
-            muted_foreground: Color::Gray,
-            background,
-            surface: Color::Rgb(18, 18, 18),
-            field: Color::Rgb(31, 31, 31),
-            primary,
-            primary_foreground: Color::Black,
-            secondary: Color::Rgb(38, 38, 38),
-            // Fixed, as the fill under it is: the terminal's own text could be
-            // dark.
-            secondary_foreground: Color::Rgb(250, 250, 250),
-            accent: Color::LightMagenta,
-            destructive: Color::LightRed,
-            destructive_foreground: Color::Black,
-            warning: Color::Yellow,
-            border: Color::DarkGray,
-            ring: dim(primary, background, RING_DIM),
-            cursor: Color::LightBlue,
         }
     }
 
@@ -1040,15 +1000,6 @@ mod tests {
         }
     }
 
-    /// Every preset whose colors are ours to measure. The terminal preset
-    /// inherits the user's own ANSI palette, so none of these floors apply
-    /// to it.
-    fn measurable_presets() -> impl Iterator<Item = &'static Theme> {
-        Theme::presets()
-            .iter()
-            .filter(|theme| theme.name != "Terminal")
-    }
-
     /// Every invariant a theme has to hold, whatever produced it.
     ///
     /// The checks are written against one theme rather than looped over the
@@ -1078,7 +1029,7 @@ mod tests {
 
     #[test]
     fn every_preset_holds_every_invariant() {
-        for theme in measurable_presets() {
+        for theme in Theme::presets() {
             check_every_invariant(theme);
         }
     }
@@ -3049,69 +3000,55 @@ mod tests {
         }
     }
 
-    /// The preset the contrast floors cannot reach, checked for the one thing
-    /// they would have caught: a derived state that derives to nothing. Every
-    /// state here is a blend, and a blend against [`Color::Reset`] returns its
-    /// input, so each one has to be shown to have actually moved.
+    /// A theme an app wrote with the terminal's own colors by name, over fields
+    /// that are fixed.
+    fn named_colors() -> Theme {
+        Theme {
+            foreground: Color::Reset,
+            muted_foreground: Color::Gray,
+            background: Color::Reset,
+            primary: Color::White,
+            primary_foreground: Color::Black,
+            destructive: Color::LightRed,
+            destructive_foreground: Color::Black,
+            border: Color::DarkGray,
+            ring: Color::White,
+            cursor: Color::LightBlue,
+            ..Theme::default_dark()
+        }
+    }
+
+    /// The contrast floors cannot reach a theme of named colors, so it is
+    /// checked for the one thing they would have caught: a derived state that
+    /// derives to nothing. Every state here is a blend, and a blend against
+    /// [`Color::Reset`] returns its input, so each one has to be shown to have
+    /// actually moved.
     #[test]
-    fn terminal_theme_has_derived_component_surfaces() {
-        let theme = Theme::terminal();
+    fn named_colors_have_derived_component_surfaces() {
+        let theme = named_colors();
         let style = ListStyle::from_theme(&theme);
 
-        assert_eq!(theme.background, Color::Reset);
-        assert!(matches!(theme.surface, Color::Rgb(_, _, _)));
-        assert!(matches!(theme.field, Color::Rgb(_, _, _)));
         assert_ne!(
             step(theme.field, away_from(theme.background), FIELD_FOCUS_STEP),
             theme.field
         );
         assert_ne!(
             style.disabled_background, style.background,
-            "a disabled terminal well is the same fill as an enabled one"
+            "a disabled well is the same fill as an enabled one"
         );
         assert_ne!(
             style.disabled_foreground, style.foreground,
-            "disabled terminal rows are the same text color as enabled ones"
+            "disabled rows are the same text color as enabled ones"
         );
     }
 
-    /// A named accent survives only until something derives from it: focus
-    /// resolves it through the VGA approximation, which replaces the terminal's
-    /// own shade with a fixed one. A neutral primary makes that harmless — the
-    /// derived states stay gray — so the preset's primary has to have no hue to
-    /// lose.
-    ///
-    /// Being neutral is not enough on its own, which is why the second half is
-    /// here: a list draws its selected marker in `primary` and its unselected
-    /// one in `muted_foreground`, so the two neutrals the terminal palette
-    /// offers cannot be the same one.
+    /// The fills derived from a named color resolve through the VGA table, so
+    /// they are fixed whatever the terminal paints at rest. A label on a fixed
+    /// fill has to be fixed too: the terminal's own black is its background, and
+    /// light on a light theme.
     #[test]
-    fn terminal_primary_is_neutral_and_distinct_from_muted_text() {
-        let theme = Theme::terminal();
-
-        let pressed = nearest_to(theme.background);
-        for color in [theme.primary, step(theme.primary, pressed, FOCUS_STEP)] {
-            let (r, g, b) = resolve_rgb(color).expect("the terminal primary resolves to channels");
-            assert!(
-                r == g && g == b,
-                "terminal primary derived {color:?}, which carries a hue",
-            );
-        }
-        assert_ne!(
-            theme.primary, theme.muted_foreground,
-            "the terminal primary and its muted text are the same color, so a \
-             selected marker cannot be told from an unselected one"
-        );
-    }
-
-    /// `destructive` keeps a hue in this preset: the hue *is* the role, and a
-    /// red button is red on every palette. Its derived fills resolve through
-    /// the VGA table before they darken, so they land on fixed reds whatever red
-    /// the terminal paints at rest. A label on a fixed fill has to be fixed too:
-    /// the terminal's own black is its background, and light on a light theme.
-    #[test]
-    fn terminal_button_labels_are_as_fixed_as_the_fills_under_them() {
-        let theme = Theme::terminal();
+    fn named_button_labels_are_as_fixed_as_the_fills_under_them() {
+        let theme = named_colors();
         for variant in [
             ButtonVariant::Default,
             ButtonVariant::Secondary,

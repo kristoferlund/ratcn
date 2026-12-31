@@ -42,9 +42,8 @@ impl Backend {
 /// The preset constructor behind each theme name, so the theme step can show the
 /// line a reader would actually write rather than a name they would have to
 /// translate. Covered for every preset by a test below.
-const THEME_CONSTRUCTORS: [(&str, &str); 7] = [
+const THEME_CONSTRUCTORS: [(&str, &str); 6] = [
     ("Default", "default_dark"),
-    ("Terminal", "terminal"),
     ("Catppuccin", "catppuccin"),
     ("Gruvbox", "gruvbox"),
     ("Nord", "nord"),

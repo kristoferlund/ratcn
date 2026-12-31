@@ -16,9 +16,9 @@ use crate::shared::{ChoiceMsg, Choices};
 use crate::steps;
 
 const DEMO_WIDTH: u16 = 60;
-/// Sized so the tallest step — the seven-row theme list, with its caption and
+/// Sized so the tallest step — the six-row theme list, with its caption and
 /// its code line — fills the panel exactly.
-const DEMO_HEIGHT: u16 = 23;
+const DEMO_HEIGHT: u16 = 22;
 const PADDING_X: u16 = 2;
 const PADDING_Y: u16 = 1;
 
