@@ -97,7 +97,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   as List's can.
 - `Select::from_shared` and `Menu::from_shared` take items the app keeps in an
   `Arc`, as List does, so a large set is not rebuilt every frame.
-- The `gallery` demo: the components side by side in every state, in any theme.
+- The `gallery` demo: the components side by side in their states, in any theme.
   Terminal only: `cargo run -p gallery`.
 
 ### Fixed

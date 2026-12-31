@@ -205,6 +205,14 @@ macro_rules! styled {
     };
 }
 
+/// As `styled!`, for a component that shows its cursor row under the pointer as
+/// well as in focus.
+macro_rules! with_cursor {
+    ($cell:expr, $widget:expr) => {
+        styled!($cell, $widget).focused(matches!($cell.state, State::Focused | State::Hovered))
+    };
+}
+
 const ENTRIES: &[Entry] = &[
     Entry::states("Button", 1, |c| button(c, ButtonVariant::Default)),
     Entry::states("Button, secondary", 1, |c| {
@@ -264,7 +272,7 @@ const ENTRIES: &[Entry] = &[
             .selected_items(&[0])
             .focused_item(Some(1))
             .disabled_items(&[false, false, false, true]);
-        styled!(c, widget).render(c.area, c.buf);
+        with_cursor!(c, widget).render(c.area, c.buf);
     }),
     Entry::states("Tree, last row disabled", 4, |c| {
         let items = [
@@ -275,14 +283,19 @@ const ENTRIES: &[Entry] = &[
         let widget = TreeWidget::new(&items, |_| true)
             .selected_item(Some(&2))
             .focused_item(Some(&3));
-        styled!(c, widget).render(c.area, c.buf);
+        with_cursor!(c, widget).render(c.area, c.buf);
     }),
     Entry::states("Table", 4, |c| {
         let rows = [["Ada", "36"], ["Grace", "85"], ["Edsger", "72"]].map(Row::new);
         let widget = TableWidget::new(rows, [Constraint::Fill(1), Constraint::Length(3)])
             .header(Row::new(["Name", "Age"]));
         let mut state = TableState::new().with_selected(1);
-        StatefulWidget::render(styled!(c, widget).into_inner(), c.area, c.buf, &mut state);
+        StatefulWidget::render(
+            with_cursor!(c, widget).into_inner(),
+            c.area,
+            c.buf,
+            &mut state,
+        );
     }),
     Entry::states("CommandPalette, last command disabled", 8, |c| {
         let query = InputState::default();

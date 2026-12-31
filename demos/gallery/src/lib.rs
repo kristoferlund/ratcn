@@ -1,4 +1,4 @@
-//! Every component in every state, side by side, in any theme.
+//! The components in their states, side by side, in any theme.
 //!
 //! For looking rather than clicking: it shows at a glance how a theme sits on
 //! the whole library, and whether two components at rest, focused, hovered,
@@ -22,7 +22,7 @@ use ratcn::{
     Button, Dialog, ListItem, ScrollArea, Select, Theme,
     runtime::{
         Component, DeclareCtx, Event, EventResult, FocusState, KeyCode, PaintCtx, PointerShape,
-        Ratcn,
+        Ratcn, TabWrap,
     },
 };
 
@@ -78,13 +78,25 @@ impl Look {
 struct State {
     focus: FocusState,
     look: Look,
-    /// Whether the last frame's theme was solved from the terminal.
-    solved: bool,
+    /// The preset the host passed for the last frame because the terminal did
+    /// not say what its colors are.
+    fallback: Option<usize>,
     /// Whether the sheet lies on the dialog surface instead of the background.
     raised: bool,
     open: bool,
     cursor: Option<Look>,
     scroll: u16,
+}
+
+impl State {
+    /// The look on screen: the chosen one, or the preset standing in for a
+    /// theme there are no colors to solve.
+    fn look(&self) -> Look {
+        match (self.look, self.fallback) {
+            (Look::Adaptive, Some(preset)) => Look::Preset(preset),
+            (look, _) => look,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -114,13 +126,15 @@ impl App {
                 // Unset, focus would start on the Dialog and scroll down to it.
                 focus: FocusState::intent([PICKER]),
                 look: Look::Adaptive,
-                solved: true,
+                fallback: None,
                 raised: false,
                 open: false,
                 cursor: None,
                 scroll: 0,
             },
-            ratcn: Ratcn::new().focus(|s: &State| &s.focus, Msg::Focus),
+            ratcn: Ratcn::new()
+                .focus(|s: &State| &s.focus, Msg::Focus)
+                .tab_wrap(TabWrap::Wrap),
             page: 0,
             max_scroll: 0,
         }
@@ -136,7 +150,7 @@ impl App {
             Msg::Raise => self.state.raised = !self.state.raised,
             Msg::Open(open) => {
                 self.state.open = open;
-                self.state.cursor = Some(self.state.look);
+                self.state.cursor = Some(self.state.look());
                 self.state.focus = FocusState::intent([PICKER]);
             }
             Msg::Cursor(look) => self.state.cursor = Some(look),
@@ -146,17 +160,14 @@ impl App {
     }
 
     fn shortcut(&self, code: KeyCode) -> Option<Msg> {
-        let State {
-            look,
-            solved,
-            scroll,
-            ..
-        } = self.state;
+        let (look, scroll) = (self.state.look(), self.state.scroll);
+        let solved = self.state.fallback.is_none();
         let to = match code {
             KeyCode::Left | KeyCode::Char('h') => return Some(Msg::Look(look.step(-1, solved))),
             KeyCode::Right | KeyCode::Char('l') => return Some(Msg::Look(look.step(1, solved))),
             KeyCode::Char('t') => return Some(Msg::Open(true)),
-            KeyCode::Char('d') => return Some(Msg::Raise),
+            // Without a theme there is no dialog surface.
+            KeyCode::Char('d') if look != Look::Unthemed => return Some(Msg::Raise),
             KeyCode::Up | KeyCode::Char('k') => scroll.saturating_sub(STEP),
             KeyCode::Down | KeyCode::Char('j') => scroll.saturating_add(STEP),
             KeyCode::PageUp => scroll.saturating_sub(self.page),
@@ -199,13 +210,8 @@ impl demo_shared::Demo for App {
     }
 
     fn draw(&mut self, buffer: &mut Buffer, area: Rect, adaptive: &Theme) {
-        // Without an answer from the terminal the host passes `THEME`, a preset.
-        let preset = Theme::presets().iter().position(|theme| theme == adaptive);
-        self.state.solved = preset.is_none();
-        if let (Look::Adaptive, Some(preset)) = (self.state.look, preset) {
-            self.state.look = Look::Preset(preset);
-        }
-        let State { look, solved, .. } = self.state;
+        self.state.fallback = Theme::presets().iter().position(|theme| theme == adaptive);
+        let (look, solved) = (self.state.look(), self.state.fallback.is_none());
         let theme = match look {
             // Unthemed samples still need a picker that reads around them.
             Look::Adaptive | Look::Unthemed => *adaptive,
@@ -222,6 +228,10 @@ impl demo_shared::Demo for App {
 
         let [header, body] =
             Layout::vertical([Constraint::Length(HEADER), Constraint::Fill(1)]).areas(area);
+        if look == Look::Unthemed {
+            // The header is themed, so it brings the background it reads on.
+            buffer.set_style(header, Style::new().bg(theme.background));
+        }
         let header = Rect {
             x: header.x + 1,
             width: header.width.saturating_sub(2),
@@ -262,7 +272,7 @@ impl demo_shared::Demo for App {
                         .title("Theme")
                         .open(|s: &State| s.open, Msg::Open)
                         .item_focus(|s: &State| s.cursor, Msg::Cursor)
-                        .selection(|s: &State| Some(s.look), Msg::Look)
+                        .selection(|s: &State| Some(s.look()), Msg::Look)
                         .max_visible_items(12);
                 let area = Rect {
                     width: header.width.min(34),
@@ -273,7 +283,14 @@ impl demo_shared::Demo for App {
             });
         if let Some(info) = self.ratcn.scroll_info(&[SHEET.into()]) {
             self.max_scroll = info.max_offset;
-            self.state.scroll = self.state.scroll.min(info.max_offset);
+            // Focus moving to the Dialog scrolls too, and without a message. The
+            // area holds that view until it is declared with an offset that
+            // moved, so declare it again or Home, back to the old offset, would
+            // change nothing.
+            if self.state.scroll != info.offset {
+                self.state.scroll = info.offset;
+                self.draw(buffer, area, adaptive);
+            }
         }
     }
 }
@@ -281,7 +298,10 @@ impl demo_shared::Demo for App {
 /// The key hints and the headings that stay put while the sheet scrolls.
 fn paint_header(area: Rect, buffer: &mut Buffer, theme: &Theme) {
     let muted = Style::new().fg(theme.muted_foreground);
-    let hints = ["←/→ theme   ↑/↓ scroll", "PgUp/PgDn page   d on a dialog"];
+    let hints = [
+        "←/→ or t theme   ↑/↓ scroll",
+        "PgUp/PgDn page   d on a dialog",
+    ];
     for (hint, y) in hints.into_iter().zip(area.y + 1..area.bottom()) {
         let x = area.x + 36;
         let width = usize::from(area.right().saturating_sub(x));
@@ -317,7 +337,7 @@ fn dialog(look: Look) -> Dialog<State, Msg> {
     Dialog::new()
         .title("Dialog")
         .description(if look == Look::Unthemed {
-            "Never unthemed: this one uses the adaptive theme."
+            "Never unthemed: a Dialog always has a theme."
         } else {
             "The one live sample: Tab reaches its buttons."
         })
@@ -347,7 +367,7 @@ impl Component<State, Msg> for Sheet {
 #[cfg(test)]
 mod tests {
     use demo_shared::Demo;
-    use ratcn::runtime::KeyEvent;
+    use ratcn::runtime::{KeyEvent, MouseEvent, MouseKind};
 
     use super::*;
 
@@ -433,18 +453,105 @@ mod tests {
         assert_eq!(app.state.scroll, 0, "the picker's arrows do not scroll");
     }
 
+    /// Focus reveals the Dialog without a message, and the sheet's own keys go
+    /// on from what is on screen.
+    #[test]
+    fn tab_reaches_the_dialog_and_scrolling_goes_on_from_there() {
+        for (key, moved) in [
+            (KeyCode::Up, true),
+            (KeyCode::Down, false),
+            (KeyCode::Home, true),
+        ] {
+            let mut app = App::new();
+            draw(&mut app, 80, 24);
+            press(&mut app, KeyCode::Tab);
+            let revealed = draw(&mut app, 80, 24);
+            assert!(
+                revealed.iter().any(|row| row.contains("Cancel")),
+                "{revealed:#?}"
+            );
+            let offset = app.state.scroll;
+            assert!(offset > 0);
+
+            press(&mut app, key);
+            let shown = draw(&mut app, 80, 24);
+            let expected = match key {
+                KeyCode::Up => offset - STEP,
+                KeyCode::Down => (offset + STEP).min(app.max_scroll),
+                _ => 0,
+            };
+            assert_eq!(app.state.scroll, expected, "{key:?}");
+            if moved {
+                assert_ne!(shown, revealed, "{key:?} left the view where it was");
+            }
+        }
+    }
+
+    /// A live list shows its cursor row under the pointer as well as in focus,
+    /// so a hovered sample without one would show a state nobody sees.
+    #[test]
+    fn a_hovered_list_sample_looks_like_a_hovered_list() {
+        let theme = solved();
+        let area = Rect::new(0, 0, 20, 4);
+        let list = || {
+            ratcn::List::new(["Ada", "Grace"].map(|name| ListItem::new(name, name)))
+                .item_focus(|_: &()| Some("Grace"), |_, _| ())
+                .selection(|_: &()| Some("Ada"), |_| ())
+        };
+        let mut ratcn = Ratcn::<(), ()>::new();
+        let mut live = Buffer::empty(area);
+        ratcn.render_into(&mut live, area, &(), &theme, |ctx| {
+            ctx.component("list", list(), area);
+        });
+        let moved = MouseEvent {
+            kind: MouseKind::Moved,
+            column: 2,
+            row: 3,
+            modifiers: ratcn::runtime::Modifiers::NONE,
+        };
+        ratcn.handle_event(Event::Mouse(moved), &());
+        ratcn.render_into(&mut live, area, &(), &theme, |ctx| {
+            ctx.component("list", list(), area);
+        });
+
+        let sheet = Rect::new(0, 0, 80, sheet::height());
+        let mut sample = Buffer::empty(sheet);
+        sheet::paint(sheet, &mut sample, Some(&theme));
+        let top = (0..sheet.height)
+            .find(|y| {
+                (0..4)
+                    .map(|x| sample[(x, *y)].symbol())
+                    .eq(["L", "i", "s", "t"])
+            })
+            .expect("the sheet has a list");
+        let hovered = 2 * sheet.width / 5;
+        for row in [1, 2] {
+            assert_eq!(
+                sample[(hovered, top + 1 + row)].bg,
+                live[(0, row)].bg,
+                "row {row}"
+            );
+        }
+    }
+
     /// A terminal that does not answer gets a preset from the host. Offering that
     /// one as "This terminal" too would be untrue.
     #[test]
     fn without_terminal_colors_the_adaptive_look_is_not_offered() {
         let mut app = App::new();
         let shown = draw_with(&mut app, 80, 24, &App::THEME);
-        assert_eq!(app.state.look, Look::Preset(0));
+        assert_eq!(app.state.look(), Look::Preset(0));
         assert!(shown[1].contains("Default"), "{shown:#?}");
         press(&mut app, KeyCode::Left);
         assert_eq!(app.state.look, Look::Unthemed);
         press(&mut app, KeyCode::Right);
         assert_eq!(app.state.look, Look::Preset(0));
+
+        // One that answers late is followed, unless a theme was chosen.
+        let mut app = App::new();
+        draw_with(&mut app, 80, 24, &App::THEME);
+        draw(&mut app, 80, 24);
+        assert_eq!(app.state.look(), Look::Adaptive);
     }
 
     #[test]
