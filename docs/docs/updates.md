@@ -7,6 +7,30 @@ description: "What is new in ratcn, release by release: the highlights of each v
 The highlights of each ratcn release, newest first. For every API change and
 fix, see the [changelog](https://github.com/kristoferlund/ratcn/blob/main/CHANGELOG.md).
 
+## 0.3.0 — December 31, 2026
+
+**Focus and hover you can see, and text you can read, in every theme.**
+
+- Focus and hover stand out by the same contrast in every
+  [theme](/docs/concepts/themes), light ones and the one solved from your
+  terminal's colors included. Every preset keeps its text at WCAG AA contrast
+  in every state.
+- Pick the border of every component that has one: set `border_style` in its
+  style to `BorderStyle::Single`, `Rounded`, `Double` or `Heavy`.
+  [Dialog](/docs/components/dialog#styling), CommandPalette and toasts are now
+  rounded unless you say otherwise.
+- Components side by side look and behave alike, and disabled controls share one
+  look.
+- [Select](/docs/components/select) takes a title and an invalid state, and
+  [Checkbox](/docs/components/checkbox) an invalid state, as Input does.
+- [See a theme on every component](/docs/concepts/themes#seeing-a-theme-on-every-component):
+  run `cargo run -p gallery` in the repository.
+- Upgrading: components you copied with `cargo ratcn add` need porting, or
+  copying again. `Theme::terminal()` is gone, so use `Theme::adaptive`. Most
+  component styles have new fields, which matters if you write them out in full.
+  The [changelog](https://github.com/kristoferlund/ratcn/blob/main/CHANGELOG.md)
+  lists every breaking change.
+
 ## 0.2.1 — December 30, 2026
 
 **Four new components, for browsing, acting, adjusting, and finding.**
