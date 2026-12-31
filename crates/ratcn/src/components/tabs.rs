@@ -10,7 +10,7 @@ use ratatui::{
 
 use crate::Theme;
 use crate::button_shape::{BOTTOM_CAP, TOP_CAP, cap_row, filled_middle, label_style, shape_width};
-use crate::color::{away_from, disabled_fill, disabled_well, nearest_to, state_colors};
+use crate::color::{away_from, blendable, disabled_fill, disabled_well, nearest_to, state_colors};
 use crate::geometry::fixed_height;
 use crate::linear_nav::{self, Axis};
 use crate::list_core::{self, KeyIntent, PressedItem};
@@ -148,8 +148,10 @@ impl TabsStyle {
             selected_hovered_background: Color::Gray,
             disabled_foreground: Color::DarkGray,
             disabled_background: Color::Reset,
-            selected_disabled_foreground: Color::Black,
-            selected_disabled_background: Color::DarkGray,
+            // No fill reads on every palette and is still quieter than an
+            // enabled tab, so it is the plain text among the faint ones.
+            selected_disabled_foreground: Color::Reset,
+            selected_disabled_background: Color::Reset,
         }
     }
 
@@ -169,8 +171,16 @@ impl TabsStyle {
         let [focused, hovered] = state_colors(theme.secondary_foreground, theme.secondary, raised);
         let [selected_focused, selected_hovered] =
             state_colors(theme.primary_foreground, theme.primary, pressed);
-        let disabled = disabled_well(theme.muted_foreground, theme.field, theme.surface);
-        let selected_disabled = disabled_fill(theme.muted_foreground, theme.primary, theme.surface);
+        let disabled = disabled_well(
+            theme.muted_foreground,
+            theme.field,
+            blendable(theme.surface, theme.background),
+        );
+        let selected_disabled = disabled_fill(
+            theme.muted_foreground,
+            theme.primary,
+            blendable(theme.surface, theme.background),
+        );
         Self {
             foreground: theme.secondary_foreground,
             background: theme.secondary,

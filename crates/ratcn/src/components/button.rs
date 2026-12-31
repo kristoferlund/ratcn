@@ -9,7 +9,7 @@ use ratatui::{
 };
 
 use crate::button_shape::{BOTTOM_CAP, TOP_CAP, cap_row, filled_middle, label_style, shape_width};
-use crate::color::{away_from, disabled_fill, disabled_well, nearest_to, state_colors};
+use crate::color::{away_from, blendable, disabled_fill, disabled_well, nearest_to, state_colors};
 use crate::geometry::fixed_height;
 use crate::runtime::{
     Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, MeasuredComponent, MouseButton,
@@ -161,12 +161,20 @@ impl ButtonStyle {
         // the background.
         let pressed = nearest_to(theme.background);
         let raised = away_from(theme.background);
-        let quiet_disabled = disabled_well(theme.muted_foreground, theme.field, theme.surface);
+        let quiet_disabled = disabled_well(
+            theme.muted_foreground,
+            theme.field,
+            blendable(theme.surface, theme.background),
+        );
         match variant {
             ButtonVariant::Default => Self::filled(
                 (theme.primary_foreground, theme.primary),
                 pressed,
-                disabled_fill(theme.muted_foreground, theme.primary, theme.surface),
+                disabled_fill(
+                    theme.muted_foreground,
+                    theme.primary,
+                    blendable(theme.surface, theme.background),
+                ),
             ),
             // A quiet fill has no hue to keep, so disabled it is the same well
             // as every other disabled control.
@@ -178,7 +186,11 @@ impl ButtonStyle {
             ButtonVariant::Destructive => Self::filled(
                 (theme.destructive_foreground, theme.destructive),
                 pressed,
-                disabled_fill(theme.muted_foreground, theme.destructive, theme.surface),
+                disabled_fill(
+                    theme.muted_foreground,
+                    theme.destructive,
+                    blendable(theme.surface, theme.background),
+                ),
             ),
             // An outline button is a ghost button with an edge, so it answers
             // focus and hover at every size, the borderless `Small` included.

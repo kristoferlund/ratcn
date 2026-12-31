@@ -32,12 +32,12 @@ another:
 | Focused, hovered button or tab | 1.25:1, 1.55:1 from its own fill at rest |
 | Focused, hovered field | 1.2:1, 1.4:1 from its own fill at rest |
 | Text and labels, in every state | At least 4.5:1, as WCAG AA asks |
-| Borders, rings and markers | At least 3:1 |
+| Borders and rings on the page or a dialog, markers | At least 3:1 |
 | Disabled text | At least 3:1 |
 
-The built-in presets and every solved theme hold these numbers. A palette of
-your own holds the state steps by construction, and the rest as far as the
-colors you pick allow. `ratcn::color` has the helpers, for deriving the same
+The built-in presets and every solved theme hold these numbers, except
+`terminal`, whose colors are the user's. A palette of your own holds them as far
+as the colors you pick allow: a field that is already white cannot get lighter. `ratcn::color` has the helpers, for deriving the same
 states in a component of your own.
 
 ## Using a preset
