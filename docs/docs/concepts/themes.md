@@ -31,6 +31,7 @@ another:
 |---|---|
 | Focused, hovered button or tab | 1.25:1, 1.55:1 from its own fill at rest |
 | Focused, hovered field | 1.2:1, 1.4:1 from its own fill at rest |
+| Focused, hovered border of an outline button | At least 2:1, 3:1 from its own color at rest, where there is room |
 | Text and labels, in every state | At least 4.5:1, as WCAG AA asks |
 | Borders and rings on the page or a dialog, markers | At least 3:1 |
 | Disabled text | At least 3:1 |

@@ -44,12 +44,13 @@ the same way. Each has a shorthand builder, or pass one to `.variant(...)`.
 | --- | --- | --- |
 | `Default` | (the default) | The main action on a screen. Filled with the primary color. |
 | `Secondary` | `.secondary()` | A supporting action. Filled, but muted. |
-| `Outline` | `.outline()` | A quiet action that still needs an edge. Border, no fill until focused or hovered. |
+| `Outline` | `.outline()` | A quiet action that still needs an edge. Border, never a fill: focus and hover change the border's color. |
 | `Ghost` | `.ghost()` | The quietest. No border, no fill until focused or hovered. |
 | `Destructive` | `.destructive()` | Deleting or discarding. Filled with the destructive color. |
 
-`Outline` needs a `Large` button to have a border to paint. At `Small` it looks
-like `Ghost`.
+Use `Outline` with `ButtonSize::Large` only. A `Small` button is one row, with no
+room for a border, so an outline one is plain text that does not react to focus or
+hover. For a small button, pick `Secondary`, or `Ghost` for a quieter one.
 
 ## Large
 

@@ -37,7 +37,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `ratcn::color` expresses states as contrast ratios. `FOCUS_STEP`,
   `HOVER_STEP`, `FIELD_FOCUS_STEP`, `FIELD_HOVER_STEP` and `ROW_FOCUS_STEP`
   replace the `*_SHIFT` percentages: write `step(color, toward, FOCUS_STEP)` for
-  `dim(color, toward, FOCUS_SHIFT)`. `state_colors` replaces `ghost_fills`.
+  `dim(color, toward, FOCUS_SHIFT)`. `state_colors` replaces `ghost_fills`, and
+  `line_states` does the same for a control that shows its state in a border.
 - **Breaking:** `SelectStyle` has new `active_value_foreground`,
   `active_placeholder_foreground` and `active_invalid_foreground` fields,
   `MenuStyle` new `active_trigger_foreground` and `active_indicator` fields,
@@ -49,8 +50,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   by the same contrast in every theme, light and adaptive ones included, where a
   red button on a light terminal used to barely change. Their labels stay at
   4.5:1 or more on the moved fill.
-- An outline Button fills on focus and hover, so a `Small` one, which has no
-  room for its border, no longer looks the same in every state.
+- An outline Button's border is at least 2:1 from rest on focus and 3:1 on hover,
+  in every preset and adaptive theme with room for it. Hover used to be fainter
+  than focus.
+  Use it at `Large`: a `Small` one has no room for a border, so it looks the same
+  in every state.
 - Disabled controls show inside a Dialog, where their fill used to be the
   dialog's own color, and disabled text is at least 3:1. A disabled default or
   destructive Button and selected tab are quieter than before, and a disabled
