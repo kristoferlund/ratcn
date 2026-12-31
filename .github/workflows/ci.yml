@@ -131,6 +131,13 @@ jobs:
         run: |
           cargo --version
           cargo test -p ratcn --features crossterm,termina --locked
+      # Offline CLI fixtures use all-platform metadata, which needs non-native crates too.
+      - name: Fetch dependencies for offline tests
+        run: cargo fetch --locked
+      # The CLI declares the same minimum. `--locked` is also how the docs tell
+      # people to install it, so this covers the versions they get.
+      - name: CLI tests on the minimum toolchain
+        run: cargo test -p cargo-ratcn --locked
 
   docs:
     name: Docs site

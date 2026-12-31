@@ -146,9 +146,13 @@ neighbours — the build script fails with that instruction if you forget.
 that flag clippy skips all of it.
 
 **The MSRV is not the pinned toolchain.** The pin is for consistent lints; the
-minimum supported version is lower (see below). To check against it, override
-the pin explicitly:
-`cargo +1.88.0 test -p ratcn --features crossterm,termina --locked`.
+minimum supported version is lower (see below). To check the library and the CLI
+against it, override the pin explicitly:
+
+```sh
+cargo +1.88.0 test -p ratcn --features crossterm,termina --locked
+cargo +1.88.0 test -p cargo-ratcn --locked
+```
 
 ### Verify the affected behavior
 
@@ -185,7 +189,7 @@ changes still need the site build above.
 | Each component compiles in isolation | Components stay copyable |
 | Rustdoc with warnings denied | No broken doc links |
 | `cargo package` | The crate can actually be published |
-| Tests on Rust 1.88 | The MSRV stays true |
+| Library and CLI tests on Rust 1.88 | The MSRV stays true |
 | Docs site build | All demos still compile to WebAssembly |
 
 ## Things worth knowing
