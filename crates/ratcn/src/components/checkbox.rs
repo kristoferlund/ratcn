@@ -984,9 +984,8 @@ mod tests {
         assert!(row.starts_with("[x] Vim bindings"), "{row:?}");
     }
 
-    /// The error shows at rest on both halves. On a fill it gives way, since
-    /// the red vanishes into some themes' fills, and disabled wins over it: a
-    /// box the user cannot tick must not ask them to fix it.
+    /// The error shows on both halves, at rest and on a fill, where it pales as
+    /// far as reading it takes. Disabled wins over it: a box the user cannot tick must not ask them to fix it.
     #[test]
     fn invalid_recolors_a_checkbox_until_it_is_disabled() {
         let theme = Theme::default_dark();

@@ -931,7 +931,7 @@ impl Hues {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::color::{HOVER_STEP, LINE_FOCUS_STEP, LINE_HOVER_STEP};
+    use crate::color::HOVER_STEP;
     use crate::{
         BarChartStyle, ButtonStyle, ButtonVariant, CheckboxStyle, CommandPaletteStyle, CycleStyle,
         DialogStyle, InputStyle, ListStyle, MenuStyle, SelectStyle, SliderStyle, TableStyle,
@@ -2036,24 +2036,21 @@ mod tests {
             outline.focused_border,
             outline.hovered_border,
         ) {
+            // A mid-gray page leaves its border less room than the full steps.
             let room = contrast(rest, away_from(theme.background));
-            let between = (LINE_HOVER_STEP / LINE_FOCUS_STEP).min(room.sqrt());
+            let (focus, hover) = if room >= 3.0 {
+                (2.0, 3.0)
+            } else {
+                (room.sqrt(), room)
+            };
             for (moved, ratio, floor) in [
-                (
-                    "focused from rest",
-                    contrast(focused, rest),
-                    LINE_FOCUS_STEP.min(room / between),
-                ),
-                (
-                    "hovered from rest",
-                    contrast(hovered, rest),
-                    LINE_HOVER_STEP.min(room),
-                ),
+                ("focused from rest", contrast(focused, rest), focus),
+                ("hovered from rest", contrast(hovered, rest), hover),
                 // Focus can overshoot by a channel, which counts near black.
                 (
                     "hovered from focused",
                     contrast(hovered, focused),
-                    between * 0.95,
+                    hover / focus * 0.95,
                 ),
             ] {
                 assert!(

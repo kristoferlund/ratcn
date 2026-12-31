@@ -114,7 +114,8 @@ A state whose `border` is `Some` paints as an outline; `None` paints a fill.
 `border_style` picks the outline's line-drawing glyphs, `BorderStyle::Single`
 by default, for every state.
 `ButtonStyle::fallback()` is the no-theme starting point: plain ANSI colors
-that render on any terminal.
+that render on any terminal. It is one look for all five variants, a border at
+rest and a fill on focus and hover.
 
 ## Paint-only widget
 
