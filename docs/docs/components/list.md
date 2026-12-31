@@ -142,6 +142,36 @@ focused or hovered.
 ListItem::new(Folder::Settings, "Settings").disabled(!state.is_admin)
 ```
 
+Use disabled rows as section headers in a model picker. Two headers can both
+say "Models" as long as each has its own value. Here `paint_item` makes the
+headers bold and shows selection markers only on models.
+
+```rust
+use ratatui::{style::Stylize, text::Span};
+
+List::new([
+    ListItem::new("local-header", "Models").disabled(true),
+    ListItem::new("local-small", "Local Small"),
+    ListItem::new("cloud-header", "Models").disabled(true),
+    ListItem::new("cloud-large", "Cloud Large"),
+])
+.item_focus(
+    |s: &AppState| s.focused_model,
+    |model, offset| Msg::ModelFocused { model, offset },
+)
+.selection(|s: &AppState| s.selected_model, Msg::ModelSelected)
+.paint_item(|_, row| {
+    if row.value.ends_with("-header") {
+        return row.label.to_owned().bold();
+    }
+    let marker = if row.selected { "●" } else { "○" };
+    Span::raw(format!("{marker} {}", row.label))
+})
+```
+
+Up and Down skip the headers, so Down moves the cursor from Local Small
+straight to Cloud Large. Clicking a header leaves the selection unchanged.
+
 ## Scrolling
 
 The list scrolls itself to keep the cursor visible, and the wheel scrolls it
