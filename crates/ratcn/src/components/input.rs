@@ -28,7 +28,8 @@ use ratatui::{
 use crate::{
     BorderStyle, Theme,
     color::{
-        FIELD_FOCUS_STEP, FIELD_HOVER_STEP, TEXT_FLOOR, away_from, disabled_well, readable, step,
+        FIELD_FOCUS_STEP, FIELD_HOVER_STEP, TEXT_FLOOR, away_from, blendable, disabled_well,
+        readable, step,
     },
     geometry::fixed_height,
     runtime::{
@@ -112,21 +113,34 @@ impl InputStyle {
     /// rows are.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let (disabled_foreground, disabled_background) =
-            disabled_well(theme.muted_foreground, theme.field, theme.surface);
+        let (disabled_foreground, disabled_background) = disabled_well(
+            theme.muted_foreground,
+            theme.field,
+            blendable(theme.surface, theme.background),
+        );
         let away = away_from(theme.background);
+        let focused_background = step(theme.field, away, FIELD_FOCUS_STEP);
         let hovered_background = step(theme.field, away, FIELD_HOVER_STEP);
         Self {
             foreground: theme.foreground,
             background: theme.field,
-            focused_background: step(theme.field, away, FIELD_FOCUS_STEP),
+            focused_background,
             hovered_background,
             placeholder_foreground: theme.muted_foreground,
             adornment_foreground: theme.muted_foreground,
             disabled_foreground,
             disabled_background,
-            // The hovered well is the hardest of the three to read it on.
-            invalid_foreground: readable(theme.destructive, hovered_background, TEXT_FLOOR),
+            // The title and the border are drawn on the surface, not the well.
+            invalid_foreground: readable(
+                theme.destructive,
+                &[
+                    theme.surface,
+                    theme.field,
+                    focused_background,
+                    hovered_background,
+                ],
+                TEXT_FLOOR,
+            ),
             cursor_foreground: theme.background,
             cursor_background: theme.cursor,
             selection_foreground: theme.primary_foreground,
@@ -184,9 +198,13 @@ impl InputStyle {
             } else {
                 text
             },
-            selection: Style::default()
-                .fg(self.selection_foreground)
-                .bg(self.selection_background),
+            selection: if disabled {
+                text
+            } else {
+                Style::default()
+                    .fg(self.selection_foreground)
+                    .bg(self.selection_background)
+            },
             border: Style::default().fg(if invalid && !disabled {
                 self.invalid_foreground
             } else {
@@ -2152,7 +2170,7 @@ mod tests {
              ffffff\n\
              a: #FAFAFA on #1F1F1F NONE\n\
              b: #FAFAFA on #2F2F2F NONE\n\
-             c: #0A0A0A on #737373 NONE\n\
+             c: #0A0A0A on #8C8C8C NONE\n\
              d: #FAFAFA on #383838 NONE\n\
              e: #666666 on #191919 NONE\n\
              f: #FF7578 on #1F1F1F NONE\n"

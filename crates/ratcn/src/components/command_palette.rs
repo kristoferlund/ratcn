@@ -22,7 +22,10 @@ use std::{borrow::Cow, fmt, sync::Arc};
 
 use crate::{
     BorderStyle, InputState, ListItem, Theme,
-    color::{FIELD_FOCUS_STEP, FIELD_HOVER_STEP, ROW_FOCUS_STEP, away_from, disabled_well, step},
+    color::{
+        FIELD_FOCUS_STEP, FIELD_HOVER_STEP, ROW_FOCUS_STEP, away_from, blendable, disabled_well,
+        step,
+    },
     linear_nav::{self, Axis, NavOutcome},
     list_core::{PressedItem, RowViewport, WheelHold},
     runtime::{
@@ -173,15 +176,19 @@ impl CommandPaletteStyle {
     #[must_use]
     pub fn from_theme(t: &Theme) -> Self {
         let away = away_from(t.background);
-        let (disabled_foreground, disabled_background) =
-            disabled_well(t.muted_foreground, t.field, t.surface);
+        let (disabled_foreground, disabled_background) = disabled_well(
+            t.muted_foreground,
+            t.field,
+            blendable(t.surface, t.background),
+        );
         let focused_background = step(t.field, away, FIELD_FOCUS_STEP);
+        let hovered_background = step(t.field, away, FIELD_HOVER_STEP);
         Self {
             foreground: t.foreground,
             muted_foreground: t.muted_foreground,
             background: t.field,
             focused_background,
-            hovered_background: step(t.field, away, FIELD_HOVER_STEP),
+            hovered_background,
             focused_row_foreground: t.foreground,
             focused_row_background: step(t.field, away, ROW_FOCUS_STEP),
             border: t.border,

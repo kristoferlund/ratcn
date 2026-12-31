@@ -26,7 +26,7 @@ use ratatui::{
 
 use crate::{
     Theme,
-    color::{away_from, disabled_well, state_colors},
+    color::{away_from, blendable, disabled_well, state_colors},
     geometry::fixed_height,
     linear_nav::{self, Axis},
     runtime::{
@@ -84,8 +84,11 @@ impl SliderStyle {
             theme.primary,
             away_from(theme.background),
         );
-        let (disabled_foreground, _) =
-            disabled_well(theme.muted_foreground, theme.field, theme.surface);
+        let (disabled_foreground, _) = disabled_well(
+            theme.muted_foreground,
+            theme.field,
+            blendable(theme.surface, theme.background),
+        );
         Self {
             track: theme.border,
             fill: theme.primary,

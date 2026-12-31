@@ -29,7 +29,7 @@ use ratatui::{
 use crate::{
     Theme,
     button_shape::filled_middle,
-    color::{FIELD_FOCUS_STEP, FIELD_HOVER_STEP, away_from, disabled_well, step},
+    color::{FIELD_FOCUS_STEP, FIELD_HOVER_STEP, away_from, blendable, disabled_well, step},
     linear_nav::{Axis, step_key},
     runtime::{
         Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, KeyEvent, MeasuredComponent,
@@ -89,8 +89,11 @@ impl CycleStyle {
     /// hover — with the value keeping the theme's foreground on them.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let (disabled_foreground, disabled_background) =
-            disabled_well(theme.muted_foreground, theme.field, theme.surface);
+        let (disabled_foreground, disabled_background) = disabled_well(
+            theme.muted_foreground,
+            theme.field,
+            blendable(theme.surface, theme.background),
+        );
         let away = away_from(theme.background);
         Self {
             foreground: theme.muted_foreground,

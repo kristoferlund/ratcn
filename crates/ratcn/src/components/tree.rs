@@ -14,8 +14,8 @@ use ratatui::{
 use crate::{
     ListItem, Theme,
     color::{
-        FIELD_FOCUS_STEP, FIELD_HOVER_STEP, LINE_FLOOR, ROW_FOCUS_STEP, away_from, disabled_well,
-        readable, step,
+        FIELD_FOCUS_STEP, FIELD_HOVER_STEP, LINE_FLOOR, ROW_FOCUS_STEP, away_from, blendable,
+        disabled_well, readable, step,
     },
     linear_nav::{self, Axis, NavOutcome},
     list_core::{self, PressedItem, RowIntent, RowViewport, WheelHold},
@@ -139,8 +139,11 @@ impl TreeStyle {
     /// [`ListStyle::from_theme`](crate::ListStyle::from_theme) does.
     #[must_use]
     pub fn from_theme(theme: &Theme) -> Self {
-        let (disabled_foreground, disabled_background) =
-            disabled_well(theme.muted_foreground, theme.field, theme.surface);
+        let (disabled_foreground, disabled_background) = disabled_well(
+            theme.muted_foreground,
+            theme.field,
+            blendable(theme.surface, theme.background),
+        );
         let away = away_from(theme.background);
         let focused_background = step(theme.field, away, FIELD_FOCUS_STEP);
         let hovered_background = step(theme.field, away, FIELD_HOVER_STEP);
@@ -155,7 +158,11 @@ impl TreeStyle {
             focused_row_background,
             selected_focused_foreground: theme.foreground,
             selected_focused_background: focused_row_background,
-            selected_marker: readable(theme.primary, hovered_background, LINE_FLOOR),
+            selected_marker: readable(
+                theme.primary,
+                &[theme.field, focused_background, hovered_background],
+                LINE_FLOOR,
+            ),
             unselected_marker: theme.muted_foreground,
             disabled_foreground,
             disabled_background,
