@@ -38,6 +38,14 @@ pub const FIELD_HOVER_STEP: f64 = 1.4;
 /// hovered well around it.
 pub const ROW_FOCUS_STEP: f64 = 1.8;
 
+/// How far a line that carries the state by itself, such as an outline button's
+/// border, moves on focus at least. Larger than a fill's step, because a line is
+/// a sliver of a cell.
+pub const LINE_FOCUS_STEP: f64 = 2.0;
+
+/// The line counterpart to [`HOVER_STEP`], measured from rest.
+pub const LINE_HOVER_STEP: f64 = 3.0;
+
 /// How far a disabled well blends from the field toward the surface behind it:
 /// halfway, so it recedes from an enabled well and still shows on a dialog.
 const DISABLED_DIM: u16 = 50;
@@ -318,6 +326,54 @@ pub fn state_colors(label: Color, fill: Color, toward: Color) -> [(Color, Color)
         }
         let label = blendable(label, away_from(moved));
         (dim(readable(label, &[moved], TEXT_FLOOR), label, 0), moved)
+    })
+}
+
+/// The color of a line while focused, then while hovered, for a control whose
+/// border carries its state because it has no fill to move.
+///
+/// Both are `accent` in its own hue, as light or as dark as it takes to be
+/// [`LINE_FOCUS_STEP`] and [`LINE_HOVER_STEP`] from `line`, the color at rest.
+/// An `accent` that stands further out than that keeps its place, as far as it
+/// leaves hover room to be as much stronger again. `toward` is the end
+/// [`away_from`] the screen. Where `line` is already too near that end for the
+/// full steps, the two share the room there is.
+#[must_use]
+pub fn line_states(line: Color, accent: Color, toward: Color) -> [Color; 2] {
+    let between = LINE_HOVER_STEP / LINE_FOCUS_STEP;
+    let (Some(room), Some(rest), Some(end)) =
+        (contrast(line, toward), luminance(line), luminance(toward))
+    else {
+        return [accent, step(accent, toward, between)];
+    };
+    // How far a color is past the line, on the side `toward` is on.
+    let past = |color: Color| {
+        let ratio = contrast(color, line).unwrap_or(1.0);
+        let beyond = luminance(color).is_some_and(|light| (light > rest) == (end > rest));
+        if beyond { ratio } else { ratio.recip() }
+    };
+    let between = between.min(room.sqrt());
+    let furthest = room / between;
+    let focused = past(accent).clamp(LINE_FOCUS_STEP.min(furthest), furthest);
+    [focused, focused * between].map(|ratio| {
+        // An untouched color keeps its name, so the terminal paints its own.
+        if (past(accent) - ratio).abs() < f64::EPSILON {
+            return accent;
+        }
+        let bright = if end > rest {
+            brightest(accent)
+        } else {
+            accent
+        };
+        [
+            (away_from(toward), accent),
+            (accent, bright),
+            (bright, toward),
+        ]
+        .into_iter()
+        .flat_map(|(from, to)| (0..=100).map(move |amount| dim(from, to, amount)))
+        .find(|blend| past(*blend) >= ratio)
+        .unwrap_or(toward)
     })
 }
 
