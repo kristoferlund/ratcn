@@ -46,15 +46,18 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `focused_invalid_foreground` and `hovered_invalid_foreground` fields.
   `DialogStyle::from_theme` and
   `ToasterStyle::from_theme` are no longer `const`.
+- **Breaking:** `Theme::terminal()` is gone, from `Theme::presets()` too. It drew
+  the terminal's own text on fields that were always dark, so on a light terminal
+  it was black on black. Use `Theme::adaptive`, which solves a theme from the
+  terminal's colors, or `ratcn::terminal` to have them queried for you.
 - Focus and hover are easier to see. Buttons, tabs, fields and cursor rows move
   by the same contrast in every theme, light and adaptive ones included, where a
   red button on a light terminal used to barely change. Their labels stay at
   4.5:1 or more on the moved fill.
 - An outline Button's border is at least 2:1 from rest on focus and 3:1 on hover,
   in every preset and adaptive theme with room for it. Hover used to be fainter
-  than focus.
-  Use it at `Large`: a `Small` one has no room for a border, so it looks the same
-  in every state.
+  than focus. Use it at `Large`: a `Small` one has no room for a border, so it
+  looks the same in every state.
 - Disabled controls show inside a Dialog, where their fill used to be the
   dialog's own color, and disabled text is at least 3:1. A disabled default or
   destructive Button and selected tab are quieter than before, and a disabled
@@ -65,7 +68,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   invalid Checkbox stays in its error color there.
 - The Nord, Solarized, Gruvbox, Tokyo Night and Default presets adjust the few
   colors that were too faint, such as Solarized's white on blue. Every preset
-  that sets its own colors now holds WCAG AA text contrast in every state.
+  now holds WCAG AA text contrast in every state.
 - `Theme::adaptive` keeps body text and reds closer to the terminal's own, and
   its borders are visible on a dialog. It keeps the terminal's background even
   when every color in the palette is the same, where it used to turn dark.

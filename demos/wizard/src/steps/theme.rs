@@ -74,7 +74,7 @@ pub fn declare(ctx: &mut DeclareCtx<'_, AppState, AppMsg>) {
     );
 
     ctx.paint_widget(
-        Paragraph::new("Seven presets ship with ratcn.")
+        Paragraph::new("Six presets ship with ratcn.")
             .style(Style::default().fg(theme.muted_foreground))
             .wrap(Wrap { trim: true }),
         intro,
