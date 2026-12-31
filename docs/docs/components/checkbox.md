@@ -69,8 +69,10 @@ Two options are a Checkbox wearing its states as labels; three or more are a
 ## Invalid
 
 `.invalid(true)` paints the label and marker in the theme's destructive color,
-such as when terms must be accepted before a form is sent. It is a look and
-nothing more: what counts as invalid is your decision.
+such as when terms must be accepted before a form is sent. Focused or hovered,
+the color pales as far as the fill needs to keep it readable, which on a few
+themes, Nord among them, leaves little red. It is a look and nothing more: what
+counts as invalid is your decision.
 
 ```rust
 Checkbox::new("I accept the terms")
