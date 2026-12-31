@@ -14,11 +14,14 @@ build.
 Install the CLI, create a Cargo package, and initialize it:
 
 ```sh
-cargo install cargo-ratcn
+cargo install cargo-ratcn --locked
 cargo new my-app
 cd my-app
 cargo ratcn init
 ```
+
+`--locked` installs the CLI with the dependency versions it was tested with.
+Without it, Cargo before 1.100 picks newer ones that may need a newer Rust.
 
 `init` adds `ratcn` and a compatible `ratatui` to the project, and offers to
 write a first app for you. It never touches a `main.rs` you have already written.

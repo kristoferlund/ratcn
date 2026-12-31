@@ -15,7 +15,7 @@ edit code when you upgrade. Requires Rust 1.88.
 The `cargo-ratcn` CLI sets up a terminal project:
 
 ```sh
-cargo install cargo-ratcn
+cargo install cargo-ratcn --locked
 cargo new my-app
 cd my-app
 cargo ratcn init
