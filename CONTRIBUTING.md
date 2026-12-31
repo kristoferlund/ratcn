@@ -81,6 +81,7 @@ can look fine and still not fit; the comparison is what shows it.
   Use `crate::color` for contrast, hover over focus, disabled over both, and
   well versus filled-control shifts. Compare actual cells at rest, focused,
   hovered, selected, disabled and unbound, including light and terminal themes.
+  Add the widget to the `gallery` demo and look at it beside the others there.
   Don't conflate missing bindings with `.disabled(true)`.
 - [ ] **Sizing.** Measure intrinsic controls with `MeasuredComponent` and cell
   widths. Share geometry between paint and hit tests, including markers,

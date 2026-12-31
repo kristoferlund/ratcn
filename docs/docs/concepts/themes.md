@@ -41,6 +41,27 @@ own holds them as far as the colors you pick allow: a field that is already whit
 cannot get lighter. `ratcn::color` has the helpers, for deriving the same states
 in a component of your own.
 
+## Seeing a theme on every component
+
+To see how a theme looks across the library, run the gallery. It lays out the
+components side by side, each at rest, focused, hovered, disabled and invalid,
+with a dropdown to switch themes:
+
+```sh
+git clone https://github.com/kristoferlund/ratcn
+cd ratcn
+cargo run -p gallery
+```
+
+- `←` and `→` step through the themes, and `t` opens the dropdown.
+- `↑` and `↓` scroll, and `PageUp` and `PageDown` scroll by a page.
+- `d` puts everything on the `surface` color, as inside a dialog.
+- `Ctrl+C` quits.
+
+Besides the presets, it offers *This terminal*, the theme
+[solved from your terminal's own colors](#solving-one-from-two-colors), and
+*Unthemed*, what the paint-only widgets look like without a theme.
+
 ## Using a preset
 
 Choose one built-in preset directly:

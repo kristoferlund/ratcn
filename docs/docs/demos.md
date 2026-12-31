@@ -5,7 +5,8 @@ description: "Every ratcn demo, what it shows, and how to run it, from single-co
 # Demos
 
 Every demo in the repository runs in your terminal, and all but
-[the film](#watch-the-film) run in the browser from the same source. Start with
+[the film](#watch-the-film) and [the gallery](#see-every-component-at-once) run
+in the browser from the same source. Start with
 the live showcase, then explore the code behind it.
 
 ## Try the live showcase
@@ -40,7 +41,7 @@ WebAssembly.
 ## Watch the film
 
 `ui-f-state` is a short film about the idea ratcn is built on, with a
-synthesized soundtrack. It is the one demo that runs in the terminal only:
+synthesized soundtrack. It runs in the terminal only:
 
 ```sh
 cargo run --release -p ui-f-state
@@ -57,6 +58,17 @@ counter it has been drawing becomes a live one.
   whichever is installed. Without one the film is silent, as it is with
   `-- --mute`.
 - It is laid out for about 130×42 cells, and 80×24 is the minimum.
+
+## See every component at once
+
+`gallery` lays out the components side by side in every state, with a dropdown to
+switch themes. It runs in the terminal only:
+
+```sh
+cargo run -p gallery
+```
+
+See [Themes](./concepts/themes#seeing-a-theme-on-every-component) for its keys.
 
 ## Browsing them all
 

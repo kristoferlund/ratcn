@@ -1,0 +1,16 @@
+[package]
+name = "gallery"
+publish = false
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+demo-shared.workspace = true
+ratatui.workspace = true
+ratcn.workspace = true
+
+# `App::new` is the demo's entry point; a `Default` forwarding to it would be a
+# second, surprising one.
+[lints.clippy]
+new_without_default = "allow"
