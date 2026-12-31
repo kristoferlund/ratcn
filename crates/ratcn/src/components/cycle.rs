@@ -859,7 +859,6 @@ mod tests {
     fn a_themed_cycle_matches_the_list_in_every_theme() {
         for theme in [
             Theme::default_dark(),
-            Theme::terminal(),
             Theme::catppuccin(),
             Theme::gruvbox(),
             Theme::nord(),

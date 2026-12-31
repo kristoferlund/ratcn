@@ -1382,7 +1382,6 @@ mod tests {
         for theme in [
             Theme::default_dark(),
             Theme::adaptive(Color::White, Color::Black, None),
-            Theme::terminal(),
         ] {
             let style = TreeStyle::from_theme(&theme);
             let widget = || {

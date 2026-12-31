@@ -523,7 +523,7 @@ mod tests {
             Toast::new("new"),
             DEFAULT_DURATION.saturating_sub(Duration::from_millis(10)),
         );
-        let toaster = ToasterWidget::new(&toasts, DEFAULT_DURATION).themed(&Theme::terminal());
+        let toaster = ToasterWidget::new(&toasts, DEFAULT_DURATION).themed(&Theme::default_dark());
         let visible = toaster.visible().collect::<Vec<_>>();
 
         assert_eq!(visible.len(), 1);
@@ -537,7 +537,7 @@ mod tests {
         toasts.push(Toast::new("two"), Duration::ZERO);
         toasts.push(Toast::new("three"), Duration::ZERO);
         let toaster = ToasterWidget::new(&toasts, Duration::ZERO)
-            .themed(&Theme::terminal())
+            .themed(&Theme::default_dark())
             .max_visible_toasts(2);
         let visible = toaster.visible().collect::<Vec<_>>();
 
