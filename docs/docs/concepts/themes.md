@@ -54,13 +54,17 @@ cargo run -p gallery
 ```
 
 - `←` and `→` step through the themes, and `t` opens the dropdown.
-- `↑` and `↓` scroll, and `PageUp` and `PageDown` scroll by a page.
-- `d` puts everything on the `surface` color, as inside a dialog.
+- `↑` and `↓` scroll, `PageUp` and `PageDown` scroll by a page, and `Home` and
+  `End` go to the top and the bottom.
+- `d` puts a themed page on the `surface` color, as inside a dialog, and back.
 - `Ctrl+C` quits.
 
-Besides the presets, it offers *This terminal*, the theme
-[solved from your terminal's own colors](#solving-one-from-two-colors), and
-*Unthemed*, what the paint-only widgets look like without a theme.
+Besides the presets, it offers *Unthemed*, what the paint-only widgets look like
+without a theme, and *This terminal*, the theme
+[solved from your terminal's own colors](#solving-one-from-two-colors). That
+one is missing if your terminal does not report its colors.
+
+Canvas is not in it, since your app draws what a Canvas shows.
 
 ## Using a preset
 

@@ -61,7 +61,7 @@ counter it has been drawing becomes a live one.
 
 ## See every component at once
 
-`gallery` lays out the components side by side in every state, with a dropdown to
+`gallery` lays out the components side by side in their states, with a dropdown to
 switch themes. It runs in the terminal only:
 
 ```sh
@@ -153,7 +153,7 @@ trunk serve
 
 Each demo's `lib.rs` is its reusable entry point; larger demos split their
 implementation across modules. The `main.rs` Trunk builds is the same one that
-runs natively. Each demo's `Cargo.toml` adds ratcn's `ratzilla`
+runs natively. The `Cargo.toml` of a demo that runs in the browser adds ratcn's `ratzilla`
 feature for `wasm32`, and the host they all share, `demos/shared`, enables
 ratcn's `termina` feature for the native build. See
 [Host integration](./concepts/host-integration) for how that wiring works.
