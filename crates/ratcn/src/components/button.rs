@@ -9,7 +9,9 @@ use ratatui::{
 };
 
 use crate::button_shape::{BOTTOM_CAP, TOP_CAP, cap_row, filled_middle, label_style, shape_width};
-use crate::color::{away_from, blendable, disabled_fill, disabled_well, nearest_to, state_colors};
+use crate::color::{
+    away_from, blendable, disabled_fill, disabled_well, line_states, nearest_to, state_colors,
+};
 use crate::geometry::fixed_height;
 use crate::runtime::{
     Component, DeclareCtx, Event, EventCtx, EventResult, KeyCode, MeasuredComponent, MouseButton,
@@ -51,11 +53,14 @@ pub enum ButtonVariant {
     /// Filled with the theme's primary color. The main action on a screen.
     #[default]
     Default,
-    /// Border only, no fill until focused or hovered. A secondary action that
-    /// should stay quiet.
+    /// Border only, never a fill: focus and hover change the border's color. A
+    /// secondary action that should stay quiet.
     ///
-    /// A `Small` button is a single row with no space for a border, so at that
-    /// size it looks like [`Ghost`](Self::Ghost).
+    /// Use it at [`ButtonSize::Large`]. A `Small` button is a single row with no
+    /// space for a border, so there it is plain text that looks the same
+    /// focused, hovered and at rest. Pick another variant for a `Small` button:
+    /// [`Secondary`](Self::Secondary), or [`Ghost`](Self::Ghost) for a quieter
+    /// one.
     Outline,
     /// Filled with the muted secondary color. Less emphasis than `Default`.
     Secondary,
@@ -192,15 +197,26 @@ impl ButtonStyle {
                     blendable(theme.surface, theme.background),
                 ),
             ),
-            // An outline button is a ghost button with an edge, so it answers
-            // focus and hover at every size, the borderless `Small` included.
-            ButtonVariant::Outline => Self {
-                border: Some(theme.border),
-                focused_border: Some(theme.primary),
-                hovered_border: Some(theme.primary),
-                disabled_border: Some(theme.border),
-                ..Self::from_theme(theme, ButtonVariant::Ghost)
-            },
+            // An outline button is its border. That is what answers focus and
+            // hover, and the surface behind shows through in every state.
+            ButtonVariant::Outline => {
+                let [focused, hovered] = line_states(theme.border, theme.primary, raised);
+                Self {
+                    foreground: theme.foreground,
+                    background: Color::Reset,
+                    border: Some(theme.border),
+                    focused_foreground: theme.foreground,
+                    focused_background: Color::Reset,
+                    focused_border: Some(focused),
+                    hovered_foreground: theme.foreground,
+                    hovered_background: Color::Reset,
+                    hovered_border: Some(hovered),
+                    disabled_foreground: quiet_disabled.0,
+                    disabled_background: Color::Reset,
+                    disabled_border: Some(theme.border),
+                    border_style: BorderStyle::Single,
+                }
+            }
             ButtonVariant::Ghost => Self {
                 foreground: theme.foreground,
                 background: Color::Reset,
@@ -941,8 +957,8 @@ mod tests {
     }
 
     // Emphasis is carried entirely by color now that the bold modifier is gone,
-    // so every variant must change something visible on focus and on hover, in
-    // what a `Small` button has room for: its label and its fill.
+    // so every variant must change something visible on focus and on hover. For
+    // `Outline` that is its border, which only a `Large` button draws.
     #[test]
     fn every_variant_changes_color_on_focus_and_hover() {
         let theme = Theme::default_dark();
@@ -959,13 +975,11 @@ mod tests {
             let hovered = style.resolve(false, true, false);
 
             assert!(
-                (focused.foreground, focused.background)
-                    != (resting.foreground, resting.background),
+                (focused.border, focused.background) != (resting.border, resting.background),
                 "{variant:?} is indistinguishable when focused"
             );
             assert!(
-                (hovered.foreground, hovered.background)
-                    != (resting.foreground, resting.background),
+                (hovered.border, hovered.background) != (resting.border, resting.background),
                 "{variant:?} is indistinguishable when hovered"
             );
         }
@@ -986,6 +1000,39 @@ mod tests {
             buffer.cell((2, 0)).expect("button content cell").bg,
             theme.secondary
         );
+    }
+
+    #[test]
+    fn an_outline_shows_its_state_in_the_border_and_never_fills() {
+        for theme in Theme::presets() {
+            let style = ButtonStyle::from_theme(theme, ButtonVariant::Outline);
+            for size in [ButtonSize::Small, ButtonSize::Large] {
+                for (focused, hovered, border) in [
+                    (false, false, style.border),
+                    (true, false, style.focused_border),
+                    (false, true, style.hovered_border),
+                ] {
+                    let area = Rect::new(0, 0, 8, size.height());
+                    let mut buffer = Buffer::empty(area);
+                    buffer.set_style(area, Style::default().bg(theme.surface));
+                    ButtonWidget::new("Save")
+                        .themed(theme)
+                        .outline()
+                        .size(size)
+                        .focused(focused)
+                        .hovered(hovered)
+                        .render(area, &mut buffer);
+
+                    let state = format!("{} {size:?} {focused} {hovered}", theme.name);
+                    for cell in buffer.content() {
+                        assert_eq!(cell.bg, theme.surface, "{state} fills");
+                    }
+                    if size == ButtonSize::Large {
+                        assert_eq!(Some(buffer[(0, 0)].fg), border, "{state}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -971,7 +971,7 @@ impl Hues {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::color::HOVER_STEP;
+    use crate::color::{HOVER_STEP, LINE_FOCUS_STEP, LINE_HOVER_STEP};
     use crate::{
         BarChartStyle, ButtonStyle, ButtonVariant, CheckboxStyle, CommandPaletteStyle, CycleStyle,
         DialogStyle, InputStyle, ListStyle, MenuStyle, SelectStyle, SliderStyle, TableStyle,
@@ -2078,21 +2078,59 @@ mod tests {
                 button.hovered_background,
             );
         }
+        // An outline button has no fill, so its border has to do the telling.
+        let outline = ButtonStyle::from_theme(theme, ButtonVariant::Outline);
+        if let (Some(rest), Some(focused), Some(hovered)) = (
+            outline.border,
+            outline.focused_border,
+            outline.hovered_border,
+        ) {
+            let room = contrast(rest, away_from(theme.background));
+            let between = (LINE_HOVER_STEP / LINE_FOCUS_STEP).min(room.sqrt());
+            for (moved, ratio, floor) in [
+                (
+                    "focused from rest",
+                    contrast(focused, rest),
+                    LINE_FOCUS_STEP.min(room / between),
+                ),
+                (
+                    "hovered from rest",
+                    contrast(hovered, rest),
+                    LINE_HOVER_STEP.min(room),
+                ),
+                // Focus can overshoot by a channel, which counts near black.
+                (
+                    "hovered from focused",
+                    contrast(hovered, focused),
+                    between * 0.95,
+                ),
+            ] {
+                assert!(
+                    ratio >= floor - 1e-9,
+                    "{} outline button: {moved} is {ratio:.3}:1, below {floor:.3}:1",
+                    theme.name
+                );
+            }
+            for backdrop in [theme.background, theme.surface] {
+                for line in [focused, hovered] {
+                    let ratio = contrast(line, backdrop);
+                    assert!(
+                        ratio >= LINE_FLOOR,
+                        "{} outline button: an active border is {ratio:.3}:1",
+                        theme.name
+                    );
+                }
+            }
+        }
         // Without a fill to compare at rest, a raised control is compared with
         // the quiet fill it raises to, and has to show on what is behind it.
         let ghost = ButtonStyle::from_theme(theme, ButtonVariant::Ghost);
-        let outline = ButtonStyle::from_theme(theme, ButtonVariant::Outline);
         let checkbox = CheckboxStyle::from_theme(theme);
         for (role, focused, hovered) in [
             (
                 "ghost button",
                 ghost.focused_background,
                 ghost.hovered_background,
-            ),
-            (
-                "outline button",
-                outline.focused_background,
-                outline.hovered_background,
             ),
             (
                 "checkbox",
