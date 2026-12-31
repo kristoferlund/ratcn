@@ -54,7 +54,8 @@ pub enum ButtonVariant {
     #[default]
     Default,
     /// Border only, never a fill: focus and hover change the border's color. A
-    /// secondary action that should stay quiet.
+    /// secondary action that should stay quiet. Without a theme every variant
+    /// paints as [`ButtonStyle::fallback`], which does fill.
     ///
     /// Use it at [`ButtonSize::Large`]. A `Small` button is a single row with no
     /// space for a border, so there it is plain text that looks the same
@@ -122,7 +123,8 @@ impl ButtonStyle {
     /// [`Theme`].
     ///
     /// Plain ANSI colors paint on any terminal, including ones without
-    /// truecolor. Every fallback style in the crate reads the same way: cyan is
+    /// truecolor. There is one for all the variants, a border at rest and a fill
+    /// on focus and hover. Every fallback style in the crate reads the same way: cyan is
     /// focus or the cursor, gray is the pointer, green is selected, and what is
     /// written on those fills is black. Many terminals paint a bright color like
     /// its plain one, so no two states differ by brightness alone. Use [`from_theme`](Self::from_theme) whenever a theme is
@@ -150,8 +152,11 @@ impl ButtonStyle {
     ///
     /// Focus and hover colors are computed from the base fill rather than being
     /// separate theme entries, so a custom theme only has to supply the base
-    /// colors. Every variant moves by the same contrast in every theme, and a
-    /// label that would be hard to read on the moved fill moves with it.
+    /// colors. Every fill moves by the same contrast in every theme, and a
+    /// label that would be hard to read on the moved fill moves with it. An
+    /// outline moves its border instead, by at least as much as
+    /// [`LINE_FOCUS_STEP`](crate::color::LINE_FOCUS_STEP) and
+    /// [`LINE_HOVER_STEP`](crate::color::LINE_HOVER_STEP) where there is room.
     ///
     /// This is what [`Button`] and [`ButtonWidget`] call for you. Call it
     /// directly when you want a variant's colors as a starting point to tweak.
@@ -200,7 +205,11 @@ impl ButtonStyle {
             // An outline button is its border. That is what answers focus and
             // hover, and the surface behind shows through in every state.
             ButtonVariant::Outline => {
-                let [focused, hovered] = line_states(theme.border, theme.primary, raised);
+                let [focused, hovered] = line_states(
+                    theme.border,
+                    theme.primary,
+                    blendable(theme.surface, theme.background),
+                );
                 Self {
                     foreground: theme.foreground,
                     background: Color::Reset,

@@ -44,8 +44,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `MenuStyle` new `active_trigger_foreground` and `active_indicator` fields,
   `CommandPaletteStyle` a new `focused_row_foreground` and `CheckboxStyle` new
   `focused_invalid_foreground` and `hovered_invalid_foreground` fields.
-  `DialogStyle::from_theme` and
-  `ToasterStyle::from_theme` are no longer `const`.
+  `DialogStyle::from_theme`, `ToasterStyle::from_theme` and
+  `ToasterWidget::themed` are no longer `const`.
 - **Breaking:** `Theme::terminal()` is gone, from `Theme::presets()` too. It drew
   the terminal's own text on fields that were always dark, so on a light terminal
   it was black on black. Use `Theme::adaptive`, which solves a theme from the
@@ -65,7 +65,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Error text, destructive menu items and selection markers are at least as
   readable as other text and markers, and so are Dialog titles. On a cursor row,
   or a focused or hovered Checkbox, the marker takes the label's color. An
-  invalid Checkbox stays in its error color there.
+  invalid Checkbox keeps its error color there, as far as it can be read.
 - The Nord, Solarized, Gruvbox, Tokyo Night and Default presets adjust the few
   colors that were too faint, such as Solarized's white on blue. Every preset
   now holds WCAG AA text contrast in every state.

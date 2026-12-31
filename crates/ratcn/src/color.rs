@@ -332,48 +332,80 @@ pub fn state_colors(label: Color, fill: Color, toward: Color) -> [(Color, Color)
 /// The color of a line while focused, then while hovered, for a control whose
 /// border carries its state because it has no fill to move.
 ///
-/// Both are `accent` in its own hue, as light or as dark as it takes to be
-/// [`LINE_FOCUS_STEP`] and [`LINE_HOVER_STEP`] from `line`, the color at rest.
-/// An `accent` that stands further out than that keeps its place, as far as it
-/// leaves hover room to be as much stronger again. `toward` is the end
-/// [`away_from`] the screen. Where `line` is already too near that end for the
-/// full steps, the two share the room there is.
+/// `line` is the color at rest and `page` what it is drawn on. Both states are
+/// `accent` in its own hue, as light or as dark as it takes to be
+/// [`LINE_FOCUS_STEP`] and [`LINE_HOVER_STEP`] from `line`, further away from
+/// `page`. An `accent` that stands further out than that keeps its place, as far
+/// as it leaves hover room to be as much stronger again.
+///
+/// A line that is already near black or white has no room to move on, so it
+/// moves back toward `page` instead, never closer than [`LINE_FLOOR`]. Where
+/// neither way has room for the full steps, the two states share what there is.
+///
+/// Without channels to read (see [`resolve_rgb`]) in `line` or `accent`, focus
+/// is `accent` as it is, and hover a step or the whole way from it.
 #[must_use]
-pub fn line_states(line: Color, accent: Color, toward: Color) -> [Color; 2] {
+pub fn line_states(line: Color, accent: Color, page: Color) -> [Color; 2] {
+    let (black, white) = (Color::Rgb(0, 0, 0), Color::Rgb(255, 255, 255));
+    let end = |light: bool| if light { white } else { black };
     let between = LINE_HOVER_STEP / LINE_FOCUS_STEP;
-    let (Some(room), Some(rest), Some(end)) =
-        (contrast(line, toward), luminance(line), luminance(toward))
+    let page = blendable(page, nearest_to(page));
+    let (Some(rest), Some(behind), Some(reach)) =
+        (luminance(line), luminance(page), luminance(accent))
     else {
-        return [accent, step(accent, toward, between)];
+        let away = end(!is_light(page));
+        let moved = step(accent, away, between);
+        let hovered = match contrast(accent, moved) {
+            Some(ratio) if ratio >= between => moved,
+            Some(_) => step(accent, nearest_to(page), between),
+            None => away,
+        };
+        return [accent, hovered];
     };
-    // How far a color is past the line, on the side `toward` is on.
-    let past = |color: Color| {
-        let ratio = contrast(color, line).unwrap_or(1.0);
-        let beyond = luminance(color).is_some_and(|light| (light > rest) == (end > rest));
-        if beyond { ratio } else { ratio.recip() }
+    let ratio = |a: f64, b: f64| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+
+    let stands = ratio(rest, behind);
+    let outward = if stands >= LINE_FLOOR {
+        rest > behind
+    } else {
+        !is_light(page)
+    };
+    let from_page = ratio(rest, if outward { 1.0 } else { 0.0 });
+    // A blend step can overshoot by a few channels, so stop short of the floor.
+    let toward_page = stands / (LINE_FLOOR * 1.05);
+    let (lighter, room) = if from_page < LINE_HOVER_STEP && toward_page > from_page {
+        (!outward, toward_page)
+    } else {
+        (outward, from_page)
+    };
+
+    // How far a color is past the line, in the direction it moves.
+    let past = |light: f64| {
+        let moved = ratio(light, rest);
+        if (light > rest) == lighter {
+            moved
+        } else {
+            moved.recip()
+        }
     };
     let between = between.min(room.sqrt());
     let furthest = room / between;
-    let focused = past(accent).clamp(LINE_FOCUS_STEP.min(furthest), furthest);
-    [focused, focused * between].map(|ratio| {
+    let focused = past(reach).clamp(LINE_FOCUS_STEP.min(furthest), furthest);
+    [focused, focused * between].map(|target| {
         // An untouched color keeps its name, so the terminal paints its own.
-        if (past(accent) - ratio).abs() < f64::EPSILON {
+        if (past(reach) - target).abs() < f64::EPSILON {
             return accent;
         }
-        let bright = if end > rest {
-            brightest(accent)
-        } else {
-            accent
-        };
+        let vivid = if lighter { brightest(accent) } else { accent };
         [
-            (away_from(toward), accent),
-            (accent, bright),
-            (bright, toward),
+            (end(!lighter), accent),
+            (accent, vivid),
+            (vivid, end(lighter)),
         ]
         .into_iter()
         .flat_map(|(from, to)| (0..=100).map(move |amount| dim(from, to, amount)))
-        .find(|blend| past(*blend) >= ratio)
-        .unwrap_or(toward)
+        .find(|blend| luminance(*blend).is_some_and(|light| past(light) >= target))
+        .unwrap_or_else(|| end(lighter))
     })
 }
 
@@ -381,12 +413,14 @@ pub fn line_states(line: Color, accent: Color, toward: Color) -> [Color; 2] {
 /// that have no fill of their own.
 ///
 /// `muted` and `field` are the theme's; `surface` is the furthest-forward layer
-/// the control can sit on, or the background when the terminal owns that. The
-/// fill lands between the two, so it recedes from
-/// an enabled well without disappearing into a dialog, and the text recedes
-/// from muted text as far as [`DISABLED_FLOOR`] lets it.
+/// the control can sit on, or the background when the terminal owns that. When
+/// it owns both, they are taken as black, as [`away_from`] does. The fill lands
+/// between the two, so it recedes from an enabled well without disappearing into
+/// a dialog, and the text recedes from muted text as far as [`DISABLED_FLOOR`]
+/// lets it.
 #[must_use]
 pub fn disabled_well(muted: Color, field: Color, surface: Color) -> (Color, Color) {
+    let surface = blendable(surface, nearest_to(surface));
     let fill = dim(field, surface, DISABLED_DIM);
     let text = dim(muted, surface, DISABLED_DIM);
     (readable(text, &[fill, surface], DISABLED_FLOOR), fill)
@@ -397,6 +431,7 @@ pub fn disabled_well(muted: Color, field: Color, surface: Color) -> (Color, Colo
 /// button still reads as destructive.
 #[must_use]
 pub fn disabled_fill(muted: Color, fill: Color, surface: Color) -> (Color, Color) {
+    let surface = blendable(surface, nearest_to(surface));
     let fill = dim(fill, surface, DISABLED_FILL_DIM);
     (readable(muted, &[fill], DISABLED_FLOOR), fill)
 }
@@ -416,6 +451,91 @@ mod tests {
             Color::Rgb(255, 255, 255)
         );
         assert_eq!(dim(color, toward, 101), toward);
+    }
+
+    const BLACK: Color = Color::Rgb(0, 0, 0);
+    const WHITE: Color = Color::Rgb(255, 255, 255);
+    const DARK: Color = Color::Rgb(10, 10, 10);
+
+    fn ratio(a: Color, b: Color) -> f64 {
+        contrast(a, b).expect("both have channels")
+    }
+
+    #[test]
+    fn a_line_takes_the_accents_hue_two_and_three_steps_from_rest() {
+        let line = Color::Rgb(100, 100, 100);
+        for (page, accent) in [
+            (DARK, Color::Rgb(38, 90, 210)),
+            (WHITE, Color::Rgb(120, 160, 240)),
+        ] {
+            let [focused, hovered] = line_states(line, accent, page);
+            assert!(ratio(focused, line) >= 2.0, "{focused:?}");
+            assert!(ratio(hovered, line) >= 3.0, "{hovered:?}");
+            assert!(ratio(hovered, page) > ratio(focused, page));
+            assert!(ratio(focused, page) > ratio(line, page));
+            for state in [focused, hovered] {
+                let (red, _, blue) = resolve_rgb(state).expect("channels");
+                assert!(blue > red, "{state:?} is not blue");
+            }
+        }
+    }
+
+    #[test]
+    fn a_strong_accent_is_the_focused_line_as_it_is() {
+        let line = Color::Rgb(100, 100, 100);
+        let accent = Color::Rgb(140, 190, 250);
+        assert!(ratio(accent, line) > 2.5, "further out than the least step");
+        let [focused, hovered] = line_states(line, accent, DARK);
+        assert_eq!(focused, accent);
+        assert!(ratio(hovered, focused) >= 1.5);
+    }
+
+    /// White on dark and black on light cannot get any stronger.
+    #[test]
+    fn a_line_with_no_room_moves_back_and_stays_visible() {
+        for (line, page) in [
+            (Color::White, DARK),
+            (WHITE, DARK),
+            (Color::Rgb(254, 254, 254), DARK),
+            (Color::Black, Color::Rgb(250, 250, 250)),
+            // A gray that counts as dark by its luminance.
+            (Color::Black, Color::Rgb(180, 180, 180)),
+        ] {
+            for accent in [Color::LightCyan, Color::Rgb(170, 0, 0), line] {
+                let [focused, hovered] = line_states(line, accent, page);
+                let states = format!("{line:?} on {page:?}: {focused:?}, {hovered:?}");
+                assert!(ratio(focused, line) >= 2.0, "{states}");
+                assert!(ratio(hovered, line) >= 3.0, "{states}");
+                assert!(ratio(focused, page) >= 3.0, "{states}");
+                assert!(ratio(hovered, page) >= 3.0, "{states}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_without_channels_still_shows_both_states() {
+        let gray = Color::Rgb(100, 100, 100);
+        for (line, accent, page) in [
+            (gray, Color::Indexed(33), DARK),
+            (gray, Color::Indexed(33), WHITE),
+            (Color::Reset, Color::White, Color::Reset),
+            (Color::Reset, Color::LightBlue, Color::Reset),
+            (Color::Reset, Color::Black, WHITE),
+        ] {
+            let [focused, hovered] = line_states(line, accent, page);
+            assert_eq!(focused, accent);
+            assert_ne!(hovered, focused);
+            assert!(contrast(hovered, focused).is_none_or(|apart| apart >= 1.5));
+        }
+    }
+
+    #[test]
+    fn a_disabled_control_recedes_when_the_terminal_owns_every_layer() {
+        let field = Color::Rgb(31, 31, 31);
+        let (_, well) = disabled_well(Color::Gray, field, Color::Reset);
+        let (_, fill) = disabled_fill(Color::Gray, Color::LightRed, Color::Reset);
+        assert!(ratio(well, BLACK) < ratio(field, BLACK));
+        assert!(ratio(fill, BLACK) < ratio(Color::LightRed, BLACK));
     }
 
     #[test]
