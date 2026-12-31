@@ -7,13 +7,20 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
+Focus and hover you can see, and text you can read, in every theme.
+
 ### Changed
 
+- **Breaking:** Most components copied with `cargo ratcn add` from 0.2.1 use
+  color helpers that are gone, and no longer compile. Port them as described
+  below, or copy them again with `--force`, which overwrites your edits.
 - **Breaking:** `ButtonStyle`, `CommandPaletteStyle`, `DialogStyle`,
   `InputStyle`, `MenuStyle`, `SelectStyle`, `TextAreaStyle` and `TooltipStyle`
   have a new `border_style` field. A literal that sets it to
   `BorderStyle::Rounded` for Menu, Select and Tooltip, and `Single` for the
-  rest, looks as it did in 0.2.1.
+  rest, keeps the border it had in 0.2.1.
 - **Breaking:** A layer the frame cuts off paints at the area it was declared
   with, so clicks land on what shows. `PaintCtx::with_buffer` and `widget` pass
   that whole area rather than the visible part; to fit a layer to the frame,
@@ -28,28 +35,39 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `Tree::item_focus` passes its message the value and the
   resulting scroll offset, as List and Table do. Write `|value, _| ...` to keep
   ignoring it.
-- Disabled controls share one look. A disabled Checkbox, Cycle, Input, TextArea,
-  unselected tab, and secondary, outline or ghost Button dims like a disabled
-  List, so a filled Input no longer looks like an empty one.
-- Dialog, CommandPalette and toasts have rounded borders by default, like the
-  Select, Menu and Tooltip that already float above the content. Set
-  `border_style` to `BorderStyle::Single` for the old look.
 - **Breaking:** `ratcn::color` expresses states as contrast ratios. `FOCUS_STEP`,
   `HOVER_STEP`, `FIELD_FOCUS_STEP`, `FIELD_HOVER_STEP` and `ROW_FOCUS_STEP`
   replace the `*_SHIFT` percentages: write `step(color, toward, FOCUS_STEP)` for
-  `dim(color, toward, FOCUS_SHIFT)`. `state_colors` replaces `ghost_fills`, and
-  `line_states` does the same for a control that shows its state in a border.
+  `dim(color, toward, FOCUS_SHIFT)`.
+- **Breaking:** `ROW_FOCUS_STEP` measures a cursor row from the resting field,
+  where `ROW_FOCUS_SHIFT` measured from the focused one: write
+  `step(theme.field, toward, ROW_FOCUS_STEP)`.
+- **Breaking:** `color::ghost_fills(secondary, background)` is now
+  `state_colors(label, secondary, away_from(background))`, which returns the
+  label and the fill for focus, then for hover. `line_states` does the same for
+  a control that shows its state in a border.
+- **Breaking:** `color::DISABLED_DIM` is gone. `disabled_well`, for a field, and
+  `disabled_fill`, for a filled control such as a button, return the text and the
+  fill of the disabled state.
 - **Breaking:** `SelectStyle` has new `active_value_foreground`,
-  `active_placeholder_foreground` and `active_invalid_foreground` fields,
-  `MenuStyle` new `active_trigger_foreground` and `active_indicator` fields,
-  `CommandPaletteStyle` a new `focused_row_foreground` and `CheckboxStyle` new
-  `focused_invalid_foreground` and `hovered_invalid_foreground` fields.
-  `DialogStyle::from_theme`, `ToasterStyle::from_theme` and
+  `active_placeholder_foreground` and `active_invalid_foreground` fields, and
+  `MenuStyle` new `active_trigger_foreground` and `active_indicator` fields. For
+  the old look, give each the color of the field without `active_` in its name.
+- **Breaking:** `CommandPaletteStyle` has a new `focused_row_foreground`, which
+  was `foreground` before, and `CheckboxStyle` new `focused_invalid_foreground`
+  and `hovered_invalid_foreground` fields.
+- **Breaking:** `DialogStyle::from_theme`, `ToasterStyle::from_theme` and
   `ToasterWidget::themed` are no longer `const`.
 - **Breaking:** `Theme::terminal()` is gone, from `Theme::presets()` too. It drew
   the terminal's own text on fields that were always dark, so on a light terminal
   it was black on black. Use `Theme::adaptive`, which solves a theme from the
   terminal's colors, or `ratcn::terminal` to have them queried for you.
+- Disabled controls share one look. A disabled Checkbox, Cycle, Input, TextArea,
+  unselected tab, and secondary, outline or ghost Button dims like a disabled
+  List, so one with text no longer looks like an empty Input you can type in.
+- Dialog, CommandPalette and toasts have rounded borders by default, like the
+  Select, Menu and Tooltip that already float above the content. Set
+  `border_style` to `BorderStyle::Single` for the old look.
 - Focus and hover are easier to see. Buttons, tabs, fields and cursor rows move
   by the same contrast in every theme, light and adaptive ones included, where a
   red button on a light terminal used to barely change. Their labels stay at
@@ -527,7 +545,8 @@ See the [full version comparison][0.0.2] for all API removals and smaller change
 
 First public release.
 
-[Unreleased]: https://github.com/kristoferlund/ratcn/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/kristoferlund/ratcn/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/kristoferlund/ratcn/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/kristoferlund/ratcn/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/kristoferlund/ratcn/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/kristoferlund/ratcn/compare/v0.1.0...v0.1.1
